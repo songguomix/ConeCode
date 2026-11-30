@@ -13,7 +13,8 @@ import { resetNativeToolFallback } from './chat.store';
 import { useCodeChangesStore } from './codeChanges.store';
 import { useComputerStore } from './computer.store';
 import type { ComputerFrame, ComputerRequest } from '../core/computer/computer';
-import type { AIModel, Message } from '../types';
+import { estimateChatMessageTokens } from '../core/model/context';
+import type { AIModel, ChatMessage, Message } from '../types';
 
 // End-to-end exercise of runAgentLoop against a fake provider, which is the only
 // way to catch breakage BETWEEN the pieces the unit tests cover individually.
@@ -959,7 +960,8 @@ describe('runAgentLoop with native tool calling', () => {
   });
 
   it('does not compact a history whose wire payload already elides old tool output and inline images', async () => {
-    useModelStore.setState({ models: new Map([['p1', [{ ...model, contextWindow: 18_000 }]]]) });
+    // Leave room for the system prompt and native tool definitions as well.
+    useModelStore.setState({ models: new Map([['p1', [{ ...model, contextWindow: 26_000 }]]]) });
     const image = 'data:image/png;base64,' + 'A'.repeat(60_000);
     useChatStore.setState({
       messages: [
@@ -987,12 +989,12 @@ describe('runAgentLoop with native tool calling', () => {
   ] as const)('compacts reasoning history only when %s will replay it', async (_, type, baseUrl, id, reasoningEffort, shouldCompact) => {
     const providerState = useProviderStore.getState();
     const previousEffort = useChatStore.getState().reasoningEffort;
-    const thinking = 'Intermediate analysis about the file. '.repeat(800);
+    const thinking = 'Intermediate analysis about the file. '.repeat(2300);
     useProviderStore.setState({ providers: [{
       id: 'p1', name: type, type, baseUrl, apiKey: '', defaultModel: id, timeout: 1000,
       enabled: true, createdAt: 0, updatedAt: 0,
     }] });
-    useModelStore.setState({ models: new Map([['p1', [{ ...model, id, contextWindow: 5_000 }]]]) });
+    useModelStore.setState({ models: new Map([['p1', [{ ...model, id, contextWindow: 24_000 }]]]) });
     useChatStore.setState({
       reasoningEffort,
       messages: [
@@ -1038,6 +1040,109 @@ describe('runAgentLoop with native tool calling', () => {
     expect(streamCalls[0].messages[0].content).toContain('compress');
     expect(created.some((message) => message.isSummary)).toBe(true);
     expect(created.some((message) => message.content === 'main answer')).toBe(true);
+  });
+
+  it('fits the /compact request into the model window even with oversized history', async () => {
+    const smallModel = { ...model, contextWindow: 4096, maxOutputTokens: 1024 };
+    useModelStore.setState({ models: new Map([['p1', [smallModel]]]) });
+    const messages: Message[] = [
+      { id: 'request', conversationId: 'conv1', role: 'user', content: 'Summarize the logs.', createdAt: 1 },
+      { id: 'logs', conversationId: 'conv1', role: 'assistant', content: '日志'.repeat(6000), createdAt: 2 },
+    ];
+    useChatStore.setState({ messages });
+    queued = [textResponse('Log summary.')];
+
+    await useChatStore.getState().compactConversation('p1', smallModel.id);
+
+    expect(streamCalls).toHaveLength(1);
+    const [{ messages: request, maxTokens }] = streamCalls;
+    expect(estimateChatMessageTokens(request) + maxTokens).toBeLessThanOrEqual(smallModel.contextWindow);
+    expect(request[1].content).toContain(messages[0].content);
+    expect(useChatStore.getState().messages.slice(0, 2)).toEqual(messages);
+    expect(created).toContainEqual(expect.objectContaining({ isSummary: true, summaryUpToId: 'logs' }));
+  });
+
+  it('automatically compacts a growing tool run and resumes with the latest tool reply', async () => {
+    const smallModel = { ...model, contextWindow: 24_000, maxOutputTokens: 1_024 };
+    useModelStore.setState({ models: new Map([['p1', [smallModel]]]) });
+    const paths = Array.from({ length: 9 }, (_, index) => `/proj/module-${index}.ts`);
+    for (const [index, path] of paths.entries()) {
+      files.set(path, `Module ${index}\n${'const value = 1;\n'.repeat(700)}`);
+    }
+    let reads = 0;
+    let lastReadAtCompaction: number | undefined;
+    window.electronAPI.chat.stream = vi.fn(async (params) => {
+      streamCalls.push(params);
+      if (params.emitChunks === false) {
+        lastReadAtCompaction ??= reads - 1;
+        return textResponse('Reviewed the earlier modules and recorded their exports.');
+      }
+      if (reads >= paths.length) return textResponse('Finished reviewing all modules.');
+      const index = reads++;
+      return toolCallResponse('read_file', { path: paths[index] }, `module-${index}`);
+    });
+
+    await useChatStore.getState().sendMessage('Read and review each module.', 'p1', smallModel.id);
+
+    const compactIndex = streamCalls.findIndex((call) => call.emitChunks === false);
+    expect(compactIndex).toBeGreaterThan(0);
+    const continuation = streamCalls.slice(compactIndex + 1).find((call) => call.emitChunks !== false);
+    const messages = continuation.messages as ChatMessage[];
+    expect(messages).toContainEqual(expect.objectContaining({
+      role: 'system', content: expect.stringContaining('Reviewed the earlier modules'),
+    }));
+    expect(messages.find((message) => message.role !== 'system')?.role).toBe('user');
+    const lastCallId = `module-${lastReadAtCompaction}`;
+    const toolReplyIndex = messages.findIndex((message) => message.tool_call_id === lastCallId);
+    expect(toolReplyIndex).toBeGreaterThan(0);
+    expect(messages[toolReplyIndex - 1]).toMatchObject({
+      role: 'assistant', tool_calls: [expect.objectContaining({ id: lastCallId })],
+    });
+    expect(messages[toolReplyIndex]).toMatchObject({
+      role: 'tool', content: expect.stringContaining(files.get(paths[lastReadAtCompaction!])!),
+    });
+    expect(useChatStore.getState().messages).toContainEqual(expect.objectContaining({ toolCallId: 'module-0' }));
+    expect(created).toContainEqual(expect.objectContaining({ content: 'Finished reviewing all modules.' }));
+    expect(useChatStore.getState().error).toBeNull();
+  });
+
+  it.each([
+    { result: 'continues after the retry', rejectsRetry: false },
+    { result: 'reports a second rejection', rejectsRetry: true },
+  ])('compacts once after a provider context-length rejection and $result', async ({ rejectsRetry }) => {
+    // The transcript is well below the advertised window, so only the
+    // provider's response can trigger a compaction in this conversation.
+    const earlierHistory = Array.from({ length: 14 }, (_, index): Message => ({
+      id: `history-${index}`, conversationId: 'conv1', role: index % 2 === 0 ? 'user' : 'assistant',
+      content: `Earlier exchange ${index}.`, createdAt: index,
+    }));
+    useChatStore.setState({ messages: earlierHistory });
+    const contextError = new Error('API error 400: {"error":{"code":"context_length_exceeded","message":"Messages and tools exceed the input limit."}}');
+    let mainRequests = 0;
+    window.electronAPI.chat.stream = vi.fn(async (params) => {
+      streamCalls.push(params);
+      if (params.emitChunks === false) return textResponse('Earlier discussion summarized.');
+      mainRequests++;
+      if (mainRequests === 1 || rejectsRetry) throw contextError;
+      return textResponse('Finished after compaction.');
+    });
+
+    await useChatStore.getState().sendMessage('Continue the task.', 'p1', model.id);
+
+    expect(streamCalls.map((call) => call.emitChunks === false)).toEqual([false, true, false]);
+    expect(streamCalls[0].messages).toContainEqual(expect.objectContaining({ content: earlierHistory[0].content }));
+    expect(streamCalls[2].messages).not.toContainEqual(expect.objectContaining({ content: earlierHistory[0].content }));
+    expect(streamCalls[2].messages).toContainEqual(expect.objectContaining({
+      role: 'system', content: expect.stringContaining('Earlier discussion summarized.'),
+    }));
+    expect(streamCalls[2].messages).toContainEqual(expect.objectContaining({ role: 'user', content: 'Continue the task.' }));
+    expect(created.filter((message) => message.isSummary)).toHaveLength(1);
+    if (rejectsRetry) {
+      expect(useChatStore.getState().error).toContain('context_length_exceeded');
+    } else {
+      expect(useChatStore.getState().error).toBeNull();
+      expect(created).toContainEqual(expect.objectContaining({ content: 'Finished after compaction.' }));
+    }
   });
 
   it('does not start the main answer after the user stops automatic compaction', async () => {
@@ -1400,6 +1505,59 @@ describe('runAgentLoop with native tool calling', () => {
     expect(useChatStore.getState().continuableConvId).toBe('conv1');
     // The notice is visible in the transcript, never sent to the model.
     expect(useChatStore.getState().messages.some((m) => (m as any).isLocalNotice)).toBe(true);
+  });
+
+  it('keeps the provider prefix and bounds command output after manual approval', async () => {
+    const claude = { ...model, id: 'claude-sonnet-4', name: 'Claude Sonnet 4' };
+    useModelStore.setState({ models: new Map([['p1', [claude]]]), selectedModelId: claude.id });
+    useSettingsStore.setState({ autoIncludeFileContext: true });
+    useWorkspaceStore.setState({
+      selectedFile: '/proj/editor.ts',
+      fileContent: 'const editorSnapshot = "keep this visible";',
+      contextFiles: [{ path: '/proj/requirements.md', content: 'Keep these requirements visible.' }],
+    });
+    const stdout = `Command log start\n${'Verbose test output\n'.repeat(5_000)}Command log end`;
+    const runCommand = vi.fn(async () => ({ success: true, stdout, stderr: '', exitCode: 0 }));
+    window.electronAPI.exec = { run: runCommand, spawn: vi.fn() };
+    queued = [
+      toolCallResponse('read_file', { path: '/proj/a.ts' }, 'read-before-command'),
+      toolCallResponse('exec', { command: 'npm test' }, 'manual-command'),
+      textResponse('The test command finished.'),
+    ];
+
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 10, 24, 10, 1).getTime());
+    try {
+      await useChatStore.getState().sendMessage('Read a.ts and run the tests.', 'p1', claude.id);
+      expect(streamCalls).toHaveLength(2);
+      expect(runCommand).not.toHaveBeenCalled();
+      const proposal = useCodeChangesStore.getState().changes.find((change) => change.status === 'pending');
+      expect(proposal).toMatchObject({ kind: 'exec', newCode: 'npm test' });
+
+      clock.mockReturnValue(new Date(2026, 10, 24, 10, 3).getTime());
+      await useCodeChangesStore.getState().applyChange(proposal!.id);
+      await vi.waitFor(() => {
+        expect(streamCalls).toHaveLength(3);
+        expect(useChatStore.getState().isStreaming).toBe(false);
+      });
+    } finally {
+      clock.mockRestore();
+    }
+
+    const stableMessages = (index: number) => (streamCalls[index].messages as ChatMessage[])
+      .filter((message) => !message.runtimeContext)
+      .map((message) => ({ ...message, cacheControl: undefined }));
+    const beforeApproval = stableMessages(1);
+    const resumed = stableMessages(2);
+    expect(resumed.slice(0, beforeApproval.length)).toEqual(beforeApproval);
+    expect(beforeApproval).toContainEqual(expect.objectContaining({ role: 'tool', tool_call_id: 'read-before-command' }));
+    expect(JSON.stringify(resumed)).toContain('const editorSnapshot');
+    expect(JSON.stringify(resumed)).toContain('Keep these requirements visible.');
+    expect(resumed).toContainEqual(expect.objectContaining({ role: 'tool', tool_call_id: 'manual-command' }));
+
+    const result = resumed.find((message) => typeof message.content === 'string' && message.content.includes('Command log start'));
+    expect(result?.content).toContain('Command log end');
+    expect(result!.content.length).toBeLessThan(stdout.length);
+    expect(created).toContainEqual(expect.objectContaining({ isToolResult: true, content: expect.stringContaining(stdout) }));
   });
 
   it('auto-runs commands under an approval override without touching settings', async () => {

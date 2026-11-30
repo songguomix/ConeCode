@@ -1,25 +1,15 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { useChatStore, useModelStore, useWorkspaceStore, useSettingsStore, useLanguageStore } from '../../stores';
-import { contextMessagesForUsage } from '../../stores/chat.store';
+import { useChatStore, useModelStore, useProviderStore, useWorkspaceStore, useSettingsStore, useLanguageStore } from '../../stores';
+import { buildApiMessages } from '../../stores/chat.store';
 import { estimateTokens, SYSTEM_PROMPT_TOKENS } from '../../core/tokens';
-import { effectiveContextWindow } from '../../core/model/context';
-import type { Message } from '../../types';
+import { effectiveContextWindow, estimateChatMessageTokens } from '../../core/model/context';
+import { resolveEffort } from '../../core/model/resolveEffort';
+import { reasoningReplayFor } from '../../core/providers/reasoningReplay';
 
 // Donut geometry. Drawn in a 36x36 viewBox, rendered small in the control bar.
 const RADIUS = 15;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
-
-// Appends create a new transcript array, but keep its existing messages.
-const messageTokenEstimates = new WeakMap<Message, number>();
-
-function estimateMessageTokens(message: Message): number {
-  const cached = messageTokenEstimates.get(message);
-  if (cached !== undefined) return cached;
-  const tokens = estimateTokens(message.content) + estimateTokens(message.reasoning_content);
-  messageTokenEstimates.set(message, tokens);
-  return tokens;
-}
 
 function severityColor(pct: number): string {
   if (pct >= 0.9) return '#ef4444'; // red
@@ -38,6 +28,7 @@ export default function ContextMeter() {
   const { t } = useLanguageStore();
 
   const messages = useChatStore((s) => s.messages);
+  const reasoningEffort = useChatStore((s) => s.reasoningEffort);
   const [streamedTokens, streamingContent, streamingReasoningContent] = useChatStore(useShallow((s) => {
     const run = s.activeConversationId ? s.streamingRuns[s.activeConversationId] : undefined;
     return run?.streamedTokens === undefined
@@ -45,6 +36,7 @@ export default function ContextMeter() {
       : [run.streamedTokens, undefined, undefined] as const;
   }));
   const selectedModel = useModelStore((s) => s.getSelectedModel());
+  const provider = useProviderStore((s) => s.providers.find((item) => item.id === selectedModel?.providerId));
 
   const { selectedFile, fileContent, selectedFileIsImage, contextFiles } = useWorkspaceStore(useShallow((s) => ({
     selectedFile: s.selectedFile,
@@ -52,26 +44,29 @@ export default function ContextMeter() {
     selectedFileIsImage: s.selectedFileIsImage,
     contextFiles: s.contextFiles,
   })));
-  const { autoIncludeFileContext, maxContextFileSize, fullContext } = useSettingsStore(useShallow((s) => ({
+  const { autoIncludeFileContext, maxContextFileSize, fullContext, costLock } = useSettingsStore(useShallow((s) => ({
     autoIncludeFileContext: s.autoIncludeFileContext,
     maxContextFileSize: s.maxContextFileSize,
     fullContext: s.fullContext,
+    costLock: s.costLock,
   })));
 
-  // Only count the live request context. Compacted transcript messages remain
-  // visible, but are excluded here just as they are in buildApiMessages().
-  const messageTokens = useMemo(
-    () => contextMessagesForUsage(messages).reduce((sum, message) => sum + estimateMessageTokens(message), 0),
-    [messages]
-  );
+  // Count the same retained log text, image parts and reasoning that the
+  // selected provider receives.
+  const messageTokens = useMemo(() => {
+    const reasoning = provider?.type === 'anthropic' || provider?.type === 'gemini' || !selectedModel
+      ? 'none' : reasoningReplayFor(provider, selectedModel.id);
+    // Auto effort can retain signed thinking from earlier tool turns.
+    const includeAnthropicThinking = provider?.type === 'anthropic' && (reasoningEffort === 'auto'
+      || resolveEffort(reasoningEffort, '', selectedModel?.reasoningEfforts) !== 'low');
+    return estimateChatMessageTokens(buildApiMessages(messages), reasoning, includeAnthropicThinking);
+  }, [messages, selectedModel, provider, reasoningEffort, costLock]);
   const compactionCount = useMemo(
     () => messages.reduce((count, m) => count + (m.isSummary ? 1 : 0), 0),
     [messages]
   );
 
-  // Attached context mirrors what buildSystemMessages() actually sends: the
-  // auto-included open file plus manually attached files, each truncated to the
-  // configured cap.
+  // The open file and manual attachments use the configured context size cap.
   const fileTokens = useMemo(() => {
     const cap = (s: string) => (s.length > maxContextFileSize ? s.slice(0, maxContextFileSize) : s);
     let total = 0;

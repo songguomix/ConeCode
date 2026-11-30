@@ -279,13 +279,14 @@ describe('workspace context', () => {
       clock.mockReturnValue(Date.parse('2026-11-14T08:05:00Z'));
       useWorkspaceStore.setState({ selectedFile: '/proj/src/b.ts', fileContent: 'new editor text' });
       const second = await requestMessages({ autoIncludeFileContext: true });
-      const { cacheControl: firstMarker, ...historyMessage } = first[first.length - 2];
+      const { cacheControl: firstMarker, ...historyMessage } = first[first.length - 3];
       expect(firstMarker).toEqual({ type: 'ephemeral' });
-      expect(second.slice(0, first.length - 1)).toEqual([...first.slice(0, -2), historyMessage]);
-      expect(JSON.stringify(first[first.length - 1])).toContain('old editor text');
-      expect(JSON.stringify(second[second.length - 1])).toContain('new editor text');
-      expect(JSON.stringify(second.slice(0, -1))).not.toContain('old editor text');
-      expect(second[second.length - 1]).toMatchObject({ role: 'user' });
+      expect(second.slice(0, first.length - 2)).toEqual([...first.slice(0, -3), historyMessage]);
+      expect(first[first.length - 2].content).toContain('old editor text');
+      expect(second[second.length - 2].content).toContain('new editor text');
+      expect(JSON.stringify(second)).not.toContain('old editor text');
+      expect(second[second.length - 1]).toMatchObject({ role: 'user', runtimeContext: true });
+      expect(second[second.length - 1].content).toContain('Environment:');
     } finally {
       clock.mockRestore();
     }

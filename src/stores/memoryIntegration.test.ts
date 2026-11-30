@@ -123,12 +123,11 @@ describe('memory learning', () => {
     await useChatStore.getState().sendMessage('hello', 'p1', 'm1');
 
     const messages = streamCalls[0].messages;
-    const runtime = messages[messages.length - 1];
-    expect(runtime.role).toBe('user');
-    expect(runtime.content).toContain('Prefers blunt, very short answers');
-    expect(runtime.content).toContain('Often forgets to await async calls');
-    const prefix = JSON.stringify(messages.slice(0, -1));
-    expect(prefix).not.toContain('Prefers blunt, very short answers');
+    const reference = messages[messages.length - 2];
+    expect(reference.role).toBe('user');
+    expect(reference.content).toContain('Prefers blunt, very short answers');
+    expect(reference.content).toContain('Often forgets to await async calls');
+    expect(JSON.stringify(messages.filter((message: unknown) => message !== reference))).not.toContain('Prefers blunt, very short answers');
     // Another project's memory must not leak into this workspace.
     expect(JSON.stringify(messages)).not.toContain('Belongs to a different project');
   });

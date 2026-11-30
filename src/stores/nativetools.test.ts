@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { extractToolCalls, toolCallToAction, buildApiMessages, contextMessagesForUsage, isToolUnsupportedError, truncateToolResult, toolResultLimitForBatch, orderForDisplay, conversationContinuable, TOOL_RESULTS_KEPT_LIVE } from './chat.store';
+import { extractToolCalls, toolCallToAction, buildApiMessages, contextMessagesForUsage, isToolUnsupportedError, truncateToolResult, toolResultLimitForBatch, orderForDisplay, conversationContinuable, MAX_TOOL_RESULT_CHARS, TOOL_RESULTS_KEPT_LIVE } from './chat.store';
 import type { Message } from '../types';
 
 const msg = (m: Partial<Message>): Message => ({
@@ -213,17 +213,33 @@ describe('buildApiMessages', () => {
 
   it('shares the tool-result budget with prompt-mode user tool results', () => {
     const big = 'P'.repeat(5000);
-    // Nine long results trigger the eviction of the oldest group. The oldest
-    // prompt-mode result collapses like a native one.
+    // The oldest prompt-mode result collapses along with the oldest native
+    // results once the user starts the next turn.
     const out = buildApiMessages([
       msg({ role: 'user', content: `old prompt result ${big}`, isToolResult: true }),
       ...Array.from({ length: TOOL_RESULTS_KEPT_LIVE }, (_, i) =>
         msg({ role: 'tool', content: `result ${i} ${big}`, toolCallId: `t${i}`, isToolResult: true })),
-      msg({ role: 'assistant', content: 'ok' }),
+      msg({ role: 'user', content: 'Continue with the next task.' }),
     ]);
     expect(out[0].content.length).toBeLessThan(1000);
     expect(out[0].content).toContain('elided');
     expect(out[0].content).toContain('old prompt result'); // head is kept
+  });
+
+  it('frees room in batches when a single user turn fills the tool output budget', () => {
+    const results = Array.from({ length: TOOL_RESULTS_KEPT_LIVE + 2 }, (_, index) => msg({
+      role: 'user', isToolResult: true, content: String(index).padEnd(MAX_TOOL_RESULT_CHARS, 'x'),
+    }));
+    const user = msg({ content: 'Run the tests.' });
+    const before = buildApiMessages([user, ...results.slice(0, -2)]);
+    const after = buildApiMessages([user, ...results.slice(0, -1)]);
+    const next = buildApiMessages([user, ...results]);
+
+    expect(before[1].content).toBe(results[0].content);
+    expect(after[1].content).toContain('older tool result elided');
+    expect(after[after.length - 1].content).toBe(results[results.length - 2].content);
+    expect(next.slice(0, after.length)).toEqual(after);
+    expect(next[next.length - 1].content).toBe(results[results.length - 1].content);
   });
 
   it('replaces inline base64 images in text with a stub', () => {

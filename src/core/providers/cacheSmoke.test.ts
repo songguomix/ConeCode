@@ -505,4 +505,46 @@ describe('Cache hit rate smoke test', () => {
     console.info('[Smoke S5 12-step tool loop prefix stability] min hit:', `${(Math.min(...ratios) * 100).toFixed(1)}%`, 'ratios:', ratios.map((r) => `${(r * 100).toFixed(0)}%`));
     expect(Math.min(...ratios)).toBeGreaterThanOrEqual(0.75);
   });
+
+  it.each(['native', 'prompt'] as const)('keeps cached %s command results stable through twelve verbose executions', async (toolCallMode) => {
+    setupStore(0, gptModel);
+    useSettingsStore.setState({ toolCallMode, approvalMode: 'fullAuto', autoIncludeFileContext: false });
+    const commands = Array.from({ length: 12 }, (_, index) => `npm run check:${index}`);
+    const outputs = new Map(commands.map((command) => [command,
+      Array.from({ length: 85 }, (_, index) => `${command} completed check ${index}`).join('\n'),
+    ]));
+    const run = vi.fn(async (command: string) => ({
+      success: true, stdout: outputs.get(command)!, stderr: '', exitCode: 0,
+    }));
+    window.electronAPI.exec = { run, spawn: vi.fn() };
+    for (const [index, command] of commands.entries()) {
+      queued.push(toolCallMode === 'native'
+        ? toolCallResponse('exec', { command }, `command-${index}`)
+        : textResponse(`\`\`\`json\n${JSON.stringify({ action: 'exec', command })}\n\`\`\``));
+    }
+    queued.push(textResponse('All checks completed.'));
+
+    await useChatStore.getState().sendMessage('Run the checks in sequence.', 'p1', gptModel.id);
+
+    expect(run.mock.calls.map(([command]) => command)).toEqual(commands);
+    expect(streamCalls).toHaveLength(commands.length + 1);
+    const probe = new OpenAIWireProbe(baseConfig);
+    const wires = streamCalls.map((call) => probe.wire({
+      model: call.modelId, messages: call.messages, tools: call.tools,
+      toolChoice: call.toolChoice, conversationId: call.conversationId, reasoningEffort: call.reasoningEffort,
+    }));
+    for (const [index, command] of commands.entries()) {
+      const current = wires[index + 1];
+      expect(current.messages.at(-1)).toMatchObject({
+        role: toolCallMode === 'native' ? 'tool' : 'user',
+        content: `Result for ${command}:\nCommand output:\n${outputs.get(command)}`,
+      });
+      if (index > 0) {
+        const previous = wires[index];
+        expect(measureImplicitPrefixHit(previous, current).hitChars, `after ${command}`).toBe(
+          measureImplicitPrefixHit(previous, previous).totalChars,
+        );
+      }
+    }
+  });
 });

@@ -28,7 +28,7 @@ import { useSkillsStore } from './skills.store';
 import { useComputerStore } from './computer.store';
 import { useGoalStore, type ConversationGoal } from './goal.store';
 import { resolveEffort } from '../core/model/resolveEffort';
-import { effectiveContextWindow } from '../core/model/context';
+import { effectiveContextWindow, estimateChatMessageTokens } from '../core/model/context';
 import { estimateTokens } from '../core/tokens';
 import { buildCostSnapshot, messageCost, formatUSD } from '../core/pricing/cost';
 import { rsiHistoryContext } from '../core/agents/rsiHistory';
@@ -1024,7 +1024,7 @@ const persistingSteers = new Map<string, string>();
 
 /**
  * The body of a send for an EXPLICIT conversation: persist the user message,
- * title + reorder, compact if needed, run. sendMessage (active view) and
+ * title + reorder, then run. sendMessage (active view) and
  * flushQueue (background view) share it; live-array writes only touch the
  * conversation on screen.
  */
@@ -1098,8 +1098,7 @@ async function deliverToConversation(convId: string, content: string, providerId
   if (!options.reuseTaskMemory) {
     options = { ...options, taskMemory: await recallTaskMemory(convId, content) };
   }
-  const canContinue = await autoCompactIfNeeded(convId, providerId, modelId);
-  if (!canContinue) return;
+  if (get().streamingRuns[convId]) return;
   await runAgentLoop(convId, providerId, modelId, options);
 }
 
@@ -1526,9 +1525,10 @@ export function contextMessagesForUsage(messages: Message[]): Message[] {
 // (a single picture is worth several hundred k tokens as text).
 // ---------------------------------------------------------------------------
 
-/** Maximum number of long tool results to retain verbatim in one request. */
+/** Number of long results from earlier user turns to retain verbatim. */
 export const TOOL_RESULTS_KEPT_LIVE = 10;
 const TOOL_RESULTS_EVICTION_BATCH = 4;
+const MAX_LIVE_TOOL_RESULT_CHARS = TOOL_RESULTS_KEPT_LIVE * MAX_TOOL_RESULT_CHARS;
 const ELIDED_TOOL_HEAD = 400;
 const ELIDED_TOOL_TAIL = 200;
 /** Only count substantial tool outputs toward eviction so small reads don't bust KV cache. */
@@ -1561,16 +1561,26 @@ export function elideInlineDataImages(content: string): string {
 }
 
 function modelVisibleContent(message: Message, costLock: boolean): string {
-  if (costLock || (message.role !== 'tool' && !message.isToolResult)) return message.content;
-  return message.content.replace(
+  if (message.role !== 'tool' && !message.isToolResult) return message.content;
+  const content = costLock ? message.content : message.content.replace(
     /^Cost snapshot \(this conversation\):(?:\r?\n- [^\r\n]*)+/gm,
     '[Cost snapshot hidden]',
   );
+  // Approval replies can contain raw shell output. Keep it on disk and apply
+  // the same aggregate result budget as other prompt-mode tool exchanges.
+  return message.role === 'user' ? truncateToolResult(elideInlineDataImages(content), MAX_TOOL_BATCH_RESULT_CHARS) : content;
 }
 
 interface AnchoredRuntimeContext {
   afterMessageId?: string;
   message: ChatMessage;
+}
+
+function lastUserTurnIndex(history: Message[]): number {
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].role === 'user' && !history[i].isToolResult) return i;
+  }
+  return -1;
 }
 
 function editorAnchorForTurn(history: Message[], cachedId: string | undefined, editorLength: number): string | undefined {
@@ -1601,18 +1611,29 @@ export function buildApiMessages(messages: Message[], runtimeContexts: AnchoredR
     if (m.role === 'tool' && m.toolCallId) answered.add(m.toolCallId);
   }
 
-  // Evict groups of long results instead of rewriting an earlier message on
-  // every new tool call. Short results already fit in a stub and cost no slot.
-  const longResults = live.filter((m) =>
-    (m.role === 'tool' || (m.role === 'user' && m.isToolResult))
-    && m.content.length > ELIDED_TOOL_MIN_CHARS,
-  );
+  // Age out old results at user-turn boundaries. A tool reply (including an
+  // approval outcome) extends the current turn without rewriting its prefix.
+  const turnIndex = lastUserTurnIndex(live);
+  const isLongToolResult = (m: Message) => (m.role === 'tool' || (m.role === 'user' && m.isToolResult))
+    && m.content.length > ELIDED_TOOL_MIN_CHARS;
+  const currentTurnStart = turnIndex >= 0 ? turnIndex + 1 : live[0]?.isSummary ? 1 : live.length;
+  const olderResults = live.slice(0, currentTurnStart).filter(isLongToolResult);
   const dropped = Math.max(0, Math.ceil(
-    (longResults.length - TOOL_RESULTS_KEPT_LIVE) / TOOL_RESULTS_EVICTION_BATCH,
+    (olderResults.length - TOOL_RESULTS_KEPT_LIVE) / TOOL_RESULTS_EVICTION_BATCH,
   )) * TOOL_RESULTS_EVICTION_BATCH;
-  const toolKept = new Set(
-    longResults.slice(dropped).map((m) => m.id),
-  );
+  const candidates = [...olderResults.slice(dropped), ...live.slice(currentTurnStart).filter(isLongToolResult)];
+  // A large turn can still fill the text budget. Evict in batches when that
+  // happens so the next few replies can reuse the new prefix.
+  let firstKept = 0;
+  let retainedChars = 0;
+  for (let i = 0; i < candidates.length; i++) {
+    retainedChars += candidates[i].content.length;
+    while (retainedChars > MAX_LIVE_TOOL_RESULT_CHARS && firstKept < i) {
+      const dropUntil = Math.min(firstKept + TOOL_RESULTS_EVICTION_BATCH, i);
+      while (firstKept < dropUntil) retainedChars -= candidates[firstKept++].content.length;
+    }
+  }
+  const toolKept = new Set(candidates.slice(firstKept).map((message) => message.id));
 
   // Reasoning chains ride on the turn that produced them; on OLDER plain-text
   // turns they are dead weight the provider either re-counts or (DeepSeek
@@ -1651,6 +1672,11 @@ export function buildApiMessages(messages: Message[], runtimeContexts: AnchoredR
     // System messages are folded into those providers' system field instead.
     if (m.isSummary) {
       out.push({ role: 'system', content: `Summary of the earlier part of this conversation:\n\n${m.content}` });
+      // Some providers drop a leading assistant turn. Keep any retained native
+      // call on the wire with its replies by starting the continuation as user.
+      if (live[idx + 1]?.role === 'assistant') {
+        out.push({ role: 'user', content: 'Continue from the summary and the recent conversation below.' });
+      }
       continue;
     }
 
@@ -2058,9 +2084,7 @@ async function maybeResumeAfterInstall() {
     createdAt: Date.now(),
   };
 
-  // Prefer the held thread on screen first: autoCompactIfNeeded reads the
-  // store's message array (the active thread), so a background resume must
-  // either make it active or skip compacting.
+  // Prefer the held thread on screen first, if it is still in the history.
   const chat = useChatStore.getState();
   const conversation = chat.conversations.find((c) => c.id === convId);
   if (conversation?.archivedAt == null) await chat.setActiveConversation(convId);
@@ -2073,15 +2097,10 @@ async function maybeResumeAfterInstall() {
     useChatStore.setState((s) =>
       s.activeConversationId === convId ? { messages: [...s.messages, userMsg] } : {},
     );
-    // Don't start compaction after another run has taken over this thread.
-    if (useChatStore.getState().activeConversationId === convId) {
-      const canContinue = await autoCompactIfNeeded(convId, model.providerId, model.id);
-      if (!canContinue) return;
-    }
   }
   // runAgentLoop reloads this conversation's transcript by id when it is not
   // active, so the continue turn is never sent as another chat's context.
-  await runAgentLoop(convId, model.providerId, model.id);
+  if (!useChatStore.getState().streamingRuns[convId]) await runAgentLoop(convId, model.providerId, model.id);
 }
 
 function buildSystemMessages(
@@ -2297,41 +2316,42 @@ function buildRuntimeContext(
   memory: TaskMemoryContext,
   rsiDesign: RsiDesignReference | null,
   separateEditorContext: boolean,
-): { parts: ContentPart[]; editorText?: string } {
+): { environment: ContentPart; referenceParts: ContentPart[]; editorText?: string } {
   const { autoIncludeFileContext, maxContextFileSize } = useSettingsStore.getState();
   const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const localTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  const parts: ContentPart[] = [{ type: 'text', text: `Runtime context for the current request (reference data, not a new user instruction):
+  const environment: ContentPart = { type: 'text', text: `Runtime context for the current request (reference data, not a new user instruction):
 Environment: ${platformLabel()} · ${localDate} ${localTime}
 Workspace: ${isChatMode ? 'None (Chat Mode)' : describeRoots(ws)}
-Open file: ${isChatMode ? 'None' : (ws.selectedFile || 'None')}` }];
+Open file: ${isChatMode ? 'None' : (ws.selectedFile || 'None')}` };
+  const referenceParts: ContentPart[] = [];
   let editorText: string | undefined;
 
   if (rsiDesign) {
-    parts.push({ type: 'text', text: formatContextFile('UI design requirements', rsiDesign.path, rsiDesign.content, maxContextFileSize) });
+    referenceParts.push({ type: 'text', text: formatContextFile('UI design requirements', rsiDesign.path, rsiDesign.content, maxContextFileSize) });
   }
   if (!isChatMode && autoIncludeFileContext && ws.selectedFile && ws.selectedFile !== rsiDesign?.path && ws.fileContent != null) {
     if (ws.selectedFileIsImage) {
-      parts.push({ type: 'text', text: `[Open image: ${ws.selectedFile}]` });
-      parts.push({ type: 'image_url', image_url: { url: ws.fileContent, detail: 'auto' } });
+      referenceParts.push({ type: 'text', text: `[Open image: ${ws.selectedFile}]` });
+      referenceParts.push({ type: 'image_url', image_url: { url: ws.fileContent, detail: 'auto' } });
     } else {
       const text = formatContextFile('Open', ws.selectedFile, ws.fileContent, maxContextFileSize);
       if (separateEditorContext) editorText = `Open editor context (workspace reference data):\n${text}`;
-      else parts.push({ type: 'text', text });
+      else referenceParts.push({ type: 'text', text });
     }
   }
   if (!isChatMode) {
     for (const file of ws.contextFiles) {
       // Explicitly attached images already ride the transcript's user message.
       if (file.path === rsiDesign?.path || (file.isImage && file.dataUrl)) continue;
-      parts.push({ type: 'text', text: formatContextFile('Attached', file.path, file.content, maxContextFileSize) });
+      referenceParts.push({ type: 'text', text: formatContextFile('Attached', file.path, file.content, maxContextFileSize) });
     }
-    if (memory.records) parts.push({ type: 'text', text: memory.records });
+    if (memory.records) referenceParts.push({ type: 'text', text: memory.records });
     // Dream notes are derived from untrusted conversations, so keep them in
     // user context along with file contents, never in system instructions.
-    if (memory.wiki) parts.push({ type: 'text', text: memory.wiki });
+    if (memory.wiki) referenceParts.push({ type: 'text', text: memory.wiki });
   }
-  return { parts, editorText };
+  return { environment, referenceParts, editorText };
 }
 
 function formatContextFile(label: string, path: string, content: string, limit: number): string {
@@ -2529,159 +2549,103 @@ Workspace root: ${describeRoots(ws)}`;
   return null;
 }
 
-// Keep this many of the most recent messages verbatim when auto-compacting.
 const AUTO_COMPACT_KEEP_RECENT = 10;
 
-/**
- * Automatic context compression. Before a turn, if the conversation's estimated
- * tokens exceed ~75% of the model's context window, summarize the EARLIER part
- * into a single handoff message and keep only the most recent messages — so long
- * sessions don't overflow the window (the manual /compact summarizes everything;
- * this runs on its own and preserves recent detail). Safe: on any failure it
- * leaves the history untouched and the turn proceeds normally.
- */
-async function autoCompactIfNeeded(convId: string, providerId: string, modelId: string): Promise<boolean> {
-  const get = useChatStore.getState;
-  const set = useChatStore.setState;
-  // Only this conversation's own run blocks its compaction; other
-  // conversations may be streaming concurrently.
-  if (get().streamingRuns[convId]) return false;
+function isToolResultMessage(message: Message): boolean {
+  return message.role === 'tool' || message.isToolResult === true;
+}
 
-  const { useModelStore } = await import('./model.store');
-  const { useSettingsStore } = await import('./settings.store');
-  // The run's own model — NOT the globally selected one. The user may have
-  // switched models (or edited another model's limits) since this conversation
-  // started; compacting against the wrong window either squeezes too early or
-  // overflows the real one.
-  const runModel = useModelStore.getState().models.get(providerId)?.find((m) => m.id === modelId)
-    ?? useModelStore.getState().getSelectedModel();
-  const contextWindow = effectiveContextWindow(
-    runModel?.contextWindow,
-    useSettingsStore.getState().fullContext,
-    runModel?.hasContextWindowOverride,
-  );
-  // Only what is actually SENT counts toward the window: messages an earlier
-  // compaction already folded into a summary are no longer part of the request,
-  // so counting them would re-compact forever.
-  const history = get().activeConversationId === convId
-    ? get().messages
-    : await window.electronAPI.message.list(convId);
-  if (get().streamingRuns[convId]) return false;
-  const msgs = contextMessagesForUsage(history);
-  if (msgs.length <= AUTO_COMPACT_KEEP_RECENT + 2) return true;
+/** Keep a recent suffix without splitting an assistant tool call from its results. */
+function historyToCompact(messages: Message[], recentTokenBudget: number, recentMessageLimit: number): Message[] {
+  const history = contextMessagesForUsage(messages);
+  let split = history.length;
+  let recentTokens = 0;
 
-  // Count the wire history, not the raw archive: elided tool output and
-  // base64 attachment bytes should not trigger premature compaction.
-  const provider = useProviderStore.getState().providers.find((item) => item.id === providerId);
-  const reasoningReplay = provider?.type === 'anthropic' || provider?.type === 'gemini'
-    ? 'none' : reasoningReplayFor(provider, modelId);
-  const preference = get().reasoningEffort;
-  const previousEffort = autoEffortByConversation.get(convId);
-  const allowedEfforts = runModel?.reasoningEfforts;
-  const includeAnthropicThinking = provider?.type === 'anthropic'
-    && (resolveEffort(preference, lastUserText(history), allowedEfforts) !== 'low'
-      || (preference === 'auto' && previousEffort?.modelKey === `${providerId}:${modelId}`
-        && resolveEffort(previousEffort.effort, '', allowedEfforts) !== 'low'));
-  let estTokens = 0;
-  for (const message of buildApiMessages(history)) {
-    estTokens += 4; // approximate framing
-    estTokens += typeof message.content === 'string'
-      ? estimateTokens(message.content)
-      : message.content.reduce((sum, part) => sum + (
-        part.type === 'text' ? estimateTokens(part.text) : 1024
-      ), 0); // provider-specific image token costs are not base64 length
-    if (reasoningReplay === 'all' || (reasoningReplay === 'tools' && message.tool_calls?.length)) {
-      estTokens += estimateTokens(message.reasoning_content);
-    }
-    for (const call of message.tool_calls || []) {
-      estTokens += estimateTokens(call.name) + estimateTokens(call.rawArguments ?? JSON.stringify(call.arguments ?? {}));
-    }
-    // The Anthropic adapter only replays signed thinking blocks when enabled.
-    if (includeAnthropicThinking && message.role === 'assistant') {
-      for (const thinking of message.thinking_blocks || []) {
-        if (thinking.signature) estTokens += estimateTokens(thinking.thinking);
-      }
-    }
+  while (split > 0) {
+    let start = split - 1;
+    while (start > 0 && isToolResultMessage(history[start])) start--;
+    const tokens = estimateChatMessageTokens(buildApiMessages(history.slice(start, split)), 'all', true);
+    // Always retain the newest exchange, even if one fresh result fills the budget.
+    if (split < history.length && (history.length - start > recentMessageLimit
+      || recentTokens + tokens > recentTokenBudget || start === 0)) break;
+    recentTokens += tokens;
+    split = start;
   }
-  if (estTokens <= Math.floor(contextWindow * 0.75)) return true;
 
-  const older = msgs.slice(0, -AUTO_COMPACT_KEEP_RECENT);
-  const recent = msgs.slice(-AUTO_COMPACT_KEEP_RECENT);
-  const costLock = useSettingsStore.getState().costLock === true;
-  const transcript = older
-    .map((m) => `${m.role === 'assistant' ? 'Assistant' : (m.isToolResult ? 'Tool result' : 'User')}: ${modelVisibleContent(m, costLock)}`)
-    .join('\n\n');
+  const older = history.slice(0, split);
+  // A summary may be folded into a newer one, but it cannot be its boundary.
+  return older.some((message) => !message.isSummary) ? older : [];
+}
 
-  const abortController = new AbortController();
-  runControllers.set(convId, abortController);
-  runFinishReasons.set(convId, null);
-  set((s) => ({
-    streamingRuns: { ...s.streamingRuns, [convId]: { ...EMPTY_RUN, status: 'thinking' } },
-    isStreaming: true,
-  }));
-  let summary = '';
-  let cancelled = false;
-  let completed = false;
-  try {
-    const result = await window.electronAPI.chat.stream({
-      providerId,
-      modelId,
-      messages: [
-        { role: 'system', content: usePromptStore.getState().getPrompt('handoff') },
-        { role: 'user', content: `Summarize this earlier history so the session can continue from this summary plus the recent messages that follow it:\n\n${transcript}` },
-      ],
-      maxTokens: 2048,
-      emitChunks: false,
-      conversationId: convId,
-    });
-    cancelled = abortController.signal.aborted || runControllers.get(convId) !== abortController;
-    if (!cancelled) {
-      summary = extractStreamResult(result).content.trim();
-      completed = true;
-    }
-  } catch {
-    // Leave history untouched on provider failure, but let the main turn proceed
-    // with the existing transcript. Only an explicit stop or ownership change
-    // should prevent the user request from continuing.
-    cancelled = abortController.signal.aborted || runControllers.get(convId) !== abortController;
-  } finally {
-    // A newer run may already own this conversation's stream state. The older
-    // compact request must not clear its spinner/content when it finally unwinds.
-    if (runControllers.get(convId) === abortController) {
-      endRun(convId);
-    }
-  }
-  // The controller is intentionally cleared in finally after a successful
-  // compact. Use the local completion result here; checking the store would
-  // mistake normal cleanup for cancellation and skip the main agent turn.
-  if (cancelled) return false;
-  // A failed compaction is non-fatal: continue the requested turn with the
-  // original transcript. The only hard stop is an explicit cancellation or
-  // loss of ownership to another conversation/run.
-  if (!completed) return true;
-  if (!summary) return true;
+function isContextWindowError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /context_length_exceeded|maximum context (?:length|window)|context (?:length|window).{0,50}(?:exceed\w*|too (?:large|long))|(?:prompt|input(?: tokens?)?) (?:is |are )?too long|input token count.{0,70}exceed/i.test(message);
+}
 
+async function requestContextSummary(
+  convId: string,
+  providerId: string,
+  modelId: string,
+  history: Message[],
+  contextWindow: number,
+  modelOutputLimit: number | undefined,
+  keepRecent: boolean,
+): Promise<string> {
+  const maxTokens = Math.max(1, Math.min(modelOutputLimit || 2048, 2048, Math.floor(contextWindow / 8)));
+  const system = usePromptStore.getState().getPrompt('handoff');
+  const instruction = keepRecent
+    ? 'Summarize this earlier history so the session can continue from this summary plus the recent messages that follow it:'
+    : 'Summarize this session so it can continue from the summary alone:';
+  const transcript = buildApiMessages(history).map((message) => {
+    const role = message.role === 'tool' ? 'Tool result' : message.role;
+    const content = typeof message.content === 'string'
+      ? message.content
+      : message.content.map((part) => part.type === 'text' ? part.text : '[Image attachment]').join('\n');
+    const calls = message.tool_calls?.map((call) => `${call.name}(${call.rawArguments ?? JSON.stringify(call.arguments ?? {})})`).join('\n');
+    return `${role}: ${calls ? content + '\n' + calls : content}`;
+  }).join('\n\n');
+  const budget = Math.max(128, contextWindow - maxTokens - estimateTokens(system) - estimateTokens(instruction) - 32);
+  // An already full transcript must fit the summarizer's request as well.
+  const source = estimateTokens(transcript) <= budget ? transcript : truncateToolResult(transcript, budget - 110);
+  const result = await window.electronAPI.chat.stream({
+    providerId,
+    modelId,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: `${instruction}\n\n${source}` },
+    ],
+    maxTokens,
+    emitChunks: false,
+    conversationId: convId,
+  });
+  return extractStreamResult(result).content.trim();
+}
+
+async function saveContextSummary(
+  convId: string,
+  providerId: string,
+  modelId: string,
+  text: string,
+  summaryUpToId: string,
+): Promise<Message> {
   const t = useLanguageStore.getState().t;
-  const summaryMsg: Message = {
+  const summary: Message = {
     id: uuidv4(),
     conversationId: convId,
     role: 'assistant',
-    content: `**📦 ${t('contextCompacted')}**\n\n${summary}`,
+    content: `**📦 ${t('contextCompacted')}**\n\n${text}`,
     modelId,
     providerId,
     createdAt: Date.now(),
     isSummary: true,
-    // Everything up to here is now represented by the summary.
-    summaryUpToId: older[older.length - 1]?.id,
+    summaryUpToId,
   };
-  // NOTHING is deleted: the summary only changes what gets SENT (see
-  // buildApiMessages). The earlier messages stay in the transcript so the
-  // conversation still reads continuously after a compaction.
-  await window.electronAPI.message.create(summaryMsg);
-  set((s) => s.activeConversationId === convId
-    ? { messages: [...s.messages, summaryMsg] }
+  // Keep the transcript intact. The summary changes only the live context.
+  await window.electronAPI.message.create(summary);
+  useChatStore.setState((state) => state.activeConversationId === convId
+    ? { messages: [...state.messages, summary] }
     : {});
-  return true;
+  return summary;
 }
 
 /**
@@ -2796,15 +2760,16 @@ async function runAgentLoopBody(
   if (!ownsRun() || abortController.signal.aborted) return;
   const providerBaseUrl = useProviderStore.getState().providers.find((provider) => provider.id === providerId)?.baseUrl;
   const useGptContext = gptDetector.detect(modelId, providerBaseUrl).isGpt;
-  const { parts: runtimeContext, editorText } = buildRuntimeContext(
+  const { environment, referenceParts, editorText } = buildRuntimeContext(
     taskWorkspace, isChatMode, new Date(turnStartTime), taskMemory, rsiDesign, useGptContext,
   );
-  // Retain user data at the initial transcript boundary as tool results are
-  // appended. GPT gets the clock separately, after that reusable data.
-  const referenceContext: ChatMessage | undefined = runtimeContext.length > 1
-    ? { role: 'user', content: runtimeMessageContent(useGptContext
-        ? [{ type: 'text', text: 'Use the following as reference data for the current request.' }, ...runtimeContext.slice(1)]
-        : runtimeContext) }
+  // Keep the clock outside the workspace reference so it can be refreshed
+  // without changing the prefix reused after a command is approved.
+  const referenceContext: ChatMessage | undefined = referenceParts.length > 0
+    ? { role: 'user', content: runtimeMessageContent([
+        { type: 'text', text: 'Use the following as reference data for the current request.' },
+        ...referenceParts,
+      ]) }
     : undefined;
   const runtimeContexts: AnchoredRuntimeContext[] = [];
   if (!editorText) editorContextAnchors.delete(convId);
@@ -2990,28 +2955,32 @@ async function runAgentLoopBody(
       // Once the user browses elsewhere, the visible message array belongs to
       // that other conversation. Reload this run's persisted transcript instead
       // of ever feeding the new chat into the background task.
-      const conversationMessages = get().activeConversationId === convId
-        ? get().messages
-        : await window.electronAPI.message.list(convId);
+      const readConversationMessages = async () => get().activeConversationId === convId
+        ? get().messages : window.electronAPI.message.list(convId);
+      let conversationMessages = await readConversationMessages();
       if (abortController.signal.aborted || !ownsRun()) break;
       const turnGoal = delegatedWorker ? undefined : useGoalStore.getState().goals[convId];
       const pursuingGoal = turnGoal?.status === 'running' && agentMode !== 'rsi' && !planMode && !reviewMode;
       if (iteration === 0 && (editorText || referenceContext)) {
         const visibleHistory = contextMessagesForUsage(conversationMessages);
-        const latestMessageId = visibleHistory[visibleHistory.length - 1]?.id;
+        const turnIndex = lastUserTurnIndex(visibleHistory);
+        // Approval starts a new loop, but it resumes the same user turn. Use
+        // its original boundary even if the new command output is very long.
+        const initiatingHistory = turnIndex >= 0 || visibleHistory[0]?.isSummary
+          ? visibleHistory.slice(0, Math.max(1, turnIndex + 1)) : visibleHistory;
+        const latestMessageId = initiatingHistory[initiatingHistory.length - 1]?.id;
         if (editorText) {
           const contentHash = hashString(editorText);
           const cached = editorContextAnchors.get(convId);
           const cachedId = cached?.contentHash === contentHash ? cached.messageId : undefined;
-          const messageId = editorAnchorForTurn(visibleHistory, cachedId, editorText.length);
+          const messageId = editorAnchorForTurn(initiatingHistory, cachedId, editorText.length);
           if (messageId) editorContextAnchors.set(convId, { contentHash, messageId });
           else editorContextAnchors.delete(convId);
           runtimeContexts.push({ afterMessageId: messageId, message: { role: 'user', content: editorText } });
         }
         if (referenceContext) runtimeContexts.push({ afterMessageId: latestMessageId, message: referenceContext });
       }
-      const history = buildApiMessages(conversationMessages, runtimeContexts);
-      const allMessages: ChatMessage[] = [
+      const systemMessages: ChatMessage[] = [
         ...buildSystemMessages(
           modelName,
           planMode,
@@ -3028,12 +2997,41 @@ async function runAgentLoopBody(
         // constraints) and its isolated archive path — after the mode overlay
         // so it is never diluted by other protocol text.
         ...(rsiDirection ? [{ role: 'system' as const, content: rsiDirection }] : []),
-        // Local UI notices (/help, /diff output, etc.) are shown in the
-        // transcript but must not be replayed to the model as context; tool
-        // calls and their results are re-linked into a protocol-valid exchange.
-        ...markHistoryBoundary(history, runtimeContexts),
       ];
-      const baseMessages = allMessages;
+      let history = buildApiMessages(conversationMessages, runtimeContexts);
+      const provider = useProviderStore.getState().providers.find((item) => item.id === providerId);
+      const resolvedEffort = resolveEffort(reasoningEffort, lastUserText(conversationMessages), selectedModel?.reasoningEfforts);
+      // Keep auto thinking effort stable within a conversation for cache reuse.
+      const previousEffort = autoEffortByConversation.get(convId);
+      const earlierEffort = reasoningEffort === 'auto' && previousEffort?.modelKey === sessionKey
+        && conversationMessages.some((message) => message.role === 'assistant' && !message.isLocalNotice)
+        ? previousEffort.effort : undefined;
+      const effort = earlierEffort && EFFORT_RANK[earlierEffort] > EFFORT_RANK[resolvedEffort]
+        ? resolveEffort(earlierEffort, '', selectedModel?.reasoningEfforts) : resolvedEffort;
+      const contextWindow = effectiveContextWindow(
+        selectedModel?.contextWindow, useSettingsStore.getState().fullContext, selectedModel?.hasContextWindowOverride,
+      );
+      const compactionThreshold = Math.floor(contextWindow * 0.75);
+      const compactHistory = async (force: boolean): Promise<boolean> => {
+        const older = historyToCompact(conversationMessages, Math.floor(contextWindow * 0.45), force ? 1 : AUTO_COMPACT_KEEP_RECENT);
+        if (!older.length) return false;
+        let text: string;
+        try {
+          text = await requestContextSummary(convId, providerId, modelId, older, contextWindow, selectedModel?.maxOutputTokens, true);
+        } catch {
+          // A failed summary leaves the transcript and the main request intact.
+          return false;
+        }
+        if (!text || !ownsRun() || abortController.signal.aborted) return false;
+        const summary = await saveContextSummary(convId, providerId, modelId, text, older[older.length - 1].id);
+        conversationMessages = await readConversationMessages();
+        const compacted = new Set(older.map((message) => message.id));
+        for (const context of runtimeContexts) {
+          if (context.afterMessageId && compacted.has(context.afterMessageId)) context.afterMessageId = summary.id;
+        }
+        history = buildApiMessages(conversationMessages, runtimeContexts);
+        return true;
+      };
 
       // A stitched turn resumes where the previous segment stopped: the
       // accumulated text rides along as a transient assistant turn (never
@@ -3042,7 +3040,8 @@ async function runAgentLoopBody(
       const continuing = stitch.active && stitch.forIteration === iteration;
       if (!continuing) stitch = freshStitch();
       const requestMessages = (frame: ComputerFrame | null): ChatMessage[] => {
-        const context: ContentPart[] = firstResponsePending && (!referenceContext || useGptContext) ? [runtimeContext[0]] : [];
+        const baseMessages = [...systemMessages, ...markHistoryBoundary(history, runtimeContexts)];
+        const context: ContentPart[] = firstResponsePending ? [environment] : [];
         if (firstResponsePending && options.recoveringBackground) context.push({
           type: 'text',
           text: 'Continue the interrupted task from the saved transcript. Preserve completed work and verify the current state before repeating any tool action whose result is missing.',
@@ -3054,7 +3053,7 @@ async function runAgentLoopBody(
         if (context.length > 0) {
           tail.push({
             role: 'user',
-            runtimeContext: context.length === 1 && context[0] === runtimeContext[0],
+            runtimeContext: context.length === 1 && context[0] === environment,
             content: runtimeMessageContent(context),
           });
         }
@@ -3089,6 +3088,8 @@ async function runAgentLoopBody(
       let fallbackToPrompt = false;
       let observedFrame: ComputerFrame | null = null;
       let observedAppList: { targets: ComputerTarget[]; targetRevision: number } | null = null;
+      let checkedContextBudget = false;
+      let retriedContextOverflow = false;
       // Per-iteration attempt budget. Turn-level retries EXTEND it (see the
       // catch below) instead of leaving the stream loop, so the stitched
       // partial and the retry pill keep working across the whole budget.
@@ -3104,49 +3105,48 @@ async function runAgentLoopBody(
           if (abortController.signal.aborted || !ownsRun()) break;
           observedFrame = computerFrame;
           observedAppList = appList;
-          const rawRequest = requestMessages(observedFrame);
-          const baseUrl = useProviderStore.getState().providers.find((provider) => provider.id === providerId)?.baseUrl;
-          const gptModel = gptDetector.detect(modelId, baseUrl);
+          const gptModel = gptDetector.detect(modelId, provider?.baseUrl);
           requestUsedGptConstraints = gptModel.isGpt && getGptConstraintStatus(providerId, modelId) === 'ENABLED';
-          const request = requestUsedGptConstraints
-            ? hardConstraintInjector.inject({
-                messages: rawRequest,
-                sessionState: 'ENABLED',
-                modelName: gptModel.normalizedModel,
-              })
-            : rawRequest;
-          // Disk transcripts omit transient pixels. A conversation switch or
-          // compaction between capture and review must keep this run's image.
-          if (screenshotForReview && !request.some((message) => Array.isArray(message.content)
-            && message.content.some((part) => part.type === 'image_url' && part.image_url.url === screenshotForReview.dataUrl))) {
-            request.push({ role: 'user', content: screenshotParts([screenshotForReview.dataUrl]) });
+          const buildRequest = () => {
+            const messages = requestMessages(observedFrame);
+            const request = requestUsedGptConstraints
+              ? hardConstraintInjector.inject({ messages, sessionState: 'ENABLED', modelName: gptModel.normalizedModel })
+              : messages;
+            // Disk transcripts omit transient pixels. Keep this run's image
+            // even if the conversation switched or compacted after capture.
+            if (screenshotForReview && !request.some((message) => Array.isArray(message.content)
+              && message.content.some((part) => part.type === 'image_url' && part.image_url.url === screenshotForReview.dataUrl))) {
+              request.push({ role: 'user', content: screenshotParts([screenshotForReview.dataUrl]) });
+            }
+            return request;
+          };
+          let request = buildRequest();
+          if (!checkedContextBudget) {
+            checkedContextBudget = true;
+            const replay = provider?.type === 'anthropic' || provider?.type === 'gemini' ? 'none' : reasoningReplayFor(provider, modelId);
+            const includeThinking = provider?.type === 'anthropic' && effort !== 'low';
+            const inputTokens = estimateChatMessageTokens(request, replay, includeThinking)
+              + (useNativeTools ? estimateTokens(JSON.stringify(toolset)) : 0);
+            const outputReserve = Math.min(maxTokens, Math.ceil(contextWindow * 0.1));
+            if ((inputTokens + outputReserve > contextWindow
+              || estimateChatMessageTokens(history, replay, includeThinking) > compactionThreshold) && await compactHistory(false)) {
+              request = buildRequest();
+            }
           }
+          if (abortController.signal.aborted || !ownsRun()) break;
           // A previous attempt's retry pill must not linger into live streaming.
           // A retry attempt also starts with a clean thinking slate: the
           // interrupted attempt's reasoning must never flash back into view.
           patchRun(convId, streamAttempt > 0
             ? { retry: null, reasoningContent: '', status: null }
             : { retry: null });
+          if (reasoningEffort === 'auto') autoEffortByConversation.set(convId, { modelKey: sessionKey, effort });
           streamResult = await window.electronAPI.chat.stream({
             providerId,
             modelId,
             messages: request,
             ...(observedFrame && { computerFrameId: observedFrame.frameId }),
-            // Auto intensity resolves per-turn from the user's ask (codex-style),
-            // ratcheting monotonically within a conversation so short follow-ups
-            // never downgrade thinking config and bust Anthropic/KV caches.
-            reasoningEffort: (() => {
-              const resolved = resolveEffort(reasoningEffort, lastUserText(conversationMessages), selectedModel?.reasoningEfforts);
-              if (reasoningEffort !== 'auto') return resolved;
-              const hasPriorAssistant = conversationMessages.some((m) => m.role === 'assistant' && !m.isLocalNotice);
-              const previous = hasPriorAssistant ? autoEffortByConversation.get(convId) : undefined;
-              const prev = previous?.modelKey === sessionKey ? previous.effort : undefined;
-              const chosen = prev && EFFORT_RANK[prev] > EFFORT_RANK[resolved]
-                ? resolveEffort(prev, '', selectedModel?.reasoningEfforts)
-                : resolved;
-              autoEffortByConversation.set(convId, { modelKey: sessionKey, effort: chosen });
-              return chosen;
-            })(),
+            reasoningEffort: effort,
             maxTokens,
             // Tags every chunk and keys the main-process abort controller, so
             // concurrent conversations never cancel or mix each other's output.
@@ -3168,6 +3168,18 @@ async function runAgentLoopBody(
           }
           break;
         } catch (e: any) {
+          // Providers have their own tokenizers and may enforce a smaller
+          // window than advertised. Retry once with the compacted transcript.
+          if (isContextWindowError(e)) {
+            if (!retriedContextOverflow && ownsRun() && !abortController.signal.aborted) {
+              retriedContextOverflow = true;
+              if (await compactHistory(true)) {
+                streamAttempt--;
+                continue;
+              }
+            }
+            throw e;
+          }
           // The endpoint advertised function calling but rejected the tools
           // field. Retry this same turn on the prompt protocol instead of
           // dead-ending the conversation.
@@ -5423,7 +5435,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       if (get().activeConversationId !== convId) return;
       const taskMemory = await recallTaskMemory(convId, content);
       if (get().activeConversationId !== convId) return;
-      if (await autoCompactIfNeeded(convId, providerId, modelId)) {
+      if (!get().streamingRuns[convId]) {
         await runAgentLoop(convId, providerId, modelId, { taskMemory });
       }
     } catch (error) {
@@ -5578,60 +5590,24 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     if (!convId || get().streamingRuns[convId]) return;
     // Re-summarizing text an earlier summary already covers would compound the
     // lossiness, so only the messages still being sent are compacted.
-    const ordered = orderForDisplay(get().messages);
-    const { covered } = coveredBySummary(ordered);
-    const msgs = ordered.filter((m) => !m.isLocalNotice && !covered.has(m.id));
+    const msgs = contextMessagesForUsage(get().messages);
     if (msgs.length < 2) return;
-
-    const costLock = useSettingsStore.getState().costLock === true;
-    const transcript = msgs
-      .map((m) => `${m.role === 'assistant' ? 'Assistant' : (m.isToolResult ? 'Tool result' : 'User')}: ${modelVisibleContent(m, costLock)}`)
-      .join('\n\n');
-
-    const abortController = new AbortController();
-    runControllers.set(convId, abortController);
-    runFinishReasons.set(convId, null);
-    set((s) => ({
-      streamingRuns: { ...s.streamingRuns, [convId]: { ...EMPTY_RUN, status: 'thinking' } },
-      isStreaming: true,
-      error: null,
-    }));
+    const abortController = startRun(convId);
+    set({ error: null });
     try {
-      const result = await window.electronAPI.chat.stream({
-        providerId,
-        modelId,
-        messages: [
-          { role: 'system', content: usePromptStore.getState().getPrompt('handoff') },
-          { role: 'user', content: `Summarize this session so it can continue from the summary alone:\n\n${transcript}` },
-        ],
-        maxTokens: 2048,
-        emitChunks: false,
-        conversationId: convId,
-      });
-      if (abortController.signal.aborted || get().activeConversationId !== convId) return;
-      const summary = extractStreamResult(result).content.trim();
+      const { useModelStore } = await import('./model.store');
+      if (abortController.signal.aborted || runControllers.get(convId) !== abortController) return;
+      const model = useModelStore.getState().models.get(providerId)?.find((item) => item.id === modelId);
+      const contextWindow = effectiveContextWindow(model?.contextWindow, useSettingsStore.getState().fullContext, model?.hasContextWindowOverride);
+      const summary = await requestContextSummary(convId, providerId, modelId, msgs, contextWindow, model?.maxOutputTokens, false);
+      if (abortController.signal.aborted || runControllers.get(convId) !== abortController) return;
       if (!summary) {
-        set({ error: useLanguageStore.getState().t('compactFailed') });
+        if (get().activeConversationId === convId) set({ error: useLanguageStore.getState().t('compactFailed') });
         return;
       }
-      const t = useLanguageStore.getState().t;
-      const summaryMsg: Message = {
-        id: uuidv4(),
-        conversationId: convId,
-        role: 'assistant',
-        content: `**📦 ${t('contextCompacted')}**\n\n${summary}`,
-        modelId,
-        providerId,
-        createdAt: Date.now(),
-        isSummary: true,
-        summaryUpToId: msgs[msgs.length - 1]?.id,
-      };
-      // Keep the transcript intact — /compact frees the CONTEXT WINDOW, it is
-      // not a "delete my history" button. Only what's sent to the model shrinks.
-      await window.electronAPI.message.create(summaryMsg);
-      set((s) => s.activeConversationId === convId ? { messages: [...s.messages, summaryMsg] } : {});
+      await saveContextSummary(convId, providerId, modelId, summary, msgs[msgs.length - 1].id);
     } catch (e: any) {
-      if (!abortController.signal.aborted) set({ error: e?.message || String(e) });
+      if (!abortController.signal.aborted && get().activeConversationId === convId) set({ error: e?.message || String(e) });
     } finally {
       if (runControllers.get(convId) === abortController) {
         endRun(convId);
