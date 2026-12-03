@@ -327,6 +327,8 @@ export default function ScreenshotOverlay({ onClose, onConfirm, onReady }: {
   const redoRef = useRef<Shape[]>([]);
   const [textDraft, setTextDraft] = useState<TextEdit | null>(null);
   const textDraftRef = useRef<TextEdit | null>(null);
+  const composingText = useRef(false);
+  const compositionEndedAt = useRef(-Infinity);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [savedTick, setSavedTick] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -382,6 +384,7 @@ export default function ScreenshotOverlay({ onClose, onConfirm, onReady }: {
   }, []);
 
   const updateTextDraft = useCallback((next: TextEdit | null) => {
+    if (!next) composingText.current = false;
     textDraftRef.current = next;
     setTextDraft(next);
   }, []);
@@ -399,8 +402,8 @@ export default function ScreenshotOverlay({ onClose, onConfirm, onReady }: {
   const commitText = useCallback(() => {
     const current = textDraftRef.current;
     if (!current) return;
+    const text = textAreaRef.current?.value ?? current.text;
     updateTextDraft(null);
-    const text = current.text.replace(/\s+$/, '');
     if (!text.trim()) return;
     pushShape({
       kind: 'text',
@@ -523,15 +526,15 @@ export default function ScreenshotOverlay({ onClose, onConfirm, onReady }: {
   }, [phase, img, fit?.x, fit?.y, fit?.w, fit?.h, box.w, box.h]);
 
   const textOpen = textDraft !== null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!textOpen) return;
     const el = textAreaRef.current;
     if (!el) return;
-    el.focus();
+    el.focus({ preventScroll: true });
     el.setSelectionRange(el.value.length, el.value.length);
   }, [textOpen]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = textAreaRef.current;
     if (!el) return;
     el.style.height = 'auto';
@@ -596,13 +599,15 @@ export default function ScreenshotOverlay({ onClose, onConfirm, onReady }: {
 
   const startText = useCallback((p: Point) => {
     if (!sel) return;
+    const x = Math.min(p.x, Math.max(0, sel.w - 2 * TEXT_SIZE));
+    const y = Math.min(p.y, Math.max(0, sel.h - Math.ceil(TEXT_SIZE * TEXT_LINE_HEIGHT)));
     updateTextDraft({
-      x: p.x,
-      y: p.y,
+      x,
+      y,
       text: '',
       color,
       fontSize: TEXT_SIZE,
-      maxWidth: Math.max(24, sel.w - p.x - 2),
+      maxWidth: Math.max(1, sel.w - x),
     });
   }, [sel, color, updateTextDraft]);
 
@@ -610,6 +615,7 @@ export default function ScreenshotOverlay({ onClose, onConfirm, onReady }: {
     if (!sel) return;
     setPaletteOpen(false);
     if (tool === 'text') {
+      e.preventDefault();
       // A click that ends the current text box must not immediately open a
       // fresh one under the same pointer (the old textarea's blur would then
       // commit the new, empty draft and remove it).
@@ -734,7 +740,8 @@ export default function ScreenshotOverlay({ onClose, onConfirm, onReady }: {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || e.keyCode === 229 || composingText.current ||
+        (e.target === textAreaRef.current && performance.now() - compositionEndedAt.current < 60)) return;
       const target = e.target as HTMLElement | null;
       const inText = target instanceof HTMLTextAreaElement;
       if (e.key === 'Escape') {
@@ -894,12 +901,20 @@ export default function ScreenshotOverlay({ onClose, onConfirm, onReady }: {
                   const current = textDraftRef.current;
                   if (current) updateTextDraft({ ...current, text: e.target.value });
                 }}
-                onBlur={commitText}
+                aria-label={t('toolText')}
+                onCompositionStart={() => { composingText.current = true; }}
+                onCompositionEnd={(e) => {
+                  composingText.current = false;
+                  compositionEndedAt.current = performance.now();
+                  const current = textDraftRef.current;
+                  if (current) updateTextDraft({ ...current, text: e.currentTarget.value });
+                }}
                 onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing) return;
+                  e.stopPropagation();
+                  if (composingText.current || e.nativeEvent.isComposing || e.keyCode === 229 ||
+                    performance.now() - compositionEndedAt.current < 60) return;
                   if (e.key === 'Escape') {
                     e.preventDefault();
-                    e.stopPropagation();
                     cancelText();
                   } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                     e.preventDefault();
@@ -909,11 +924,12 @@ export default function ScreenshotOverlay({ onClose, onConfirm, onReady }: {
                 rows={1}
                 spellCheck={false}
                 placeholder={t('screenshotTextPlaceholder')}
-                className="absolute z-20 resize-none overflow-hidden bg-transparent p-0 m-0 border-0 shadow-none select-text placeholder:text-[#9a9a9a]"
+                className="absolute z-20 resize-none overflow-x-hidden overflow-y-auto bg-transparent p-0 m-0 border-0 shadow-none select-text placeholder:text-[#9a9a9a]"
                 style={{
                   left: sel.x + textDraft.x,
                   top: sel.y + textDraft.y,
                   width: textDraft.maxWidth,
+                  maxHeight: sel.h - textDraft.y,
                   color: textDraft.color,
                   caretColor: textDraft.color,
                   fontSize: textDraft.fontSize,

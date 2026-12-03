@@ -588,7 +588,7 @@ function Sidebar() {
                         </button>
                       )}
                       <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
-                        isCurrent ? 'bg-[var(--accent)] text-white shadow-2xs' : 'bg-[var(--bg-3)] text-[var(--text-muted)]'
+                        isCurrent ? 'bg-[var(--accent)] text-on-solid shadow-2xs' : 'bg-[var(--bg-3)] text-[var(--text-muted)]'
                       }`}>
                         {items.length}
                       </span>

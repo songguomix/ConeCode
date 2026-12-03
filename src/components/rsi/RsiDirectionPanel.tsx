@@ -352,7 +352,7 @@ function RsiDirectionPanel({ onSaved }: RsiDirectionPanelProps) {
         </div>
 
         {/* 2-Column Responsive Grid for Secondary RL Guidance */}
-        <div className="grid gap-3.5" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))' }}>
+        <div className="rsi-direction-fields">
           {/* Priorities & Weights */}
           <div className="p-3 rounded-2xl border border-[var(--glass-border)] bg-[color-mix(in_srgb,var(--glass-card)_60%,transparent)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--accent)_15%,transparent)] transition-all shadow-2xs min-w-0">
             <div className="flex items-center justify-between gap-2 mb-1">
@@ -471,7 +471,7 @@ function RsiDirectionPanel({ onSaved }: RsiDirectionPanelProps) {
             type="button"
             onClick={() => void save()}
             disabled={!changed || saving}
-            className="px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12.5px] font-semibold transition-all active:scale-95 disabled:opacity-40 disabled:pointer-events-none shadow-xs cursor-pointer"
+            className="px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-on-solid text-[12.5px] font-semibold transition-all active:scale-95 disabled:opacity-40 disabled:pointer-events-none shadow-xs cursor-pointer"
           >
             {saving ? <span className="inline-flex items-center gap-1.5"><FiLoader size={12} className="animate-spin" />{t('rsiSaving')}</span> : t('rsiDirectionSave')}
           </button>

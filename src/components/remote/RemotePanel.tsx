@@ -176,7 +176,7 @@ export default function RemotePanel() {
             className={`w-full py-2.5 rounded-xl text-[13px] font-medium transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
               st.running
                 ? 'bg-[var(--bg-3)] text-[var(--text-secondary)] hover:bg-[var(--bg-4)]'
-                : 'bg-[var(--accent)] text-white hover:opacity-90'
+                : 'bg-[var(--accent)] text-on-solid hover:opacity-90'
             }`}>
             {busy ? t('serverStarting') : st.running ? t('stopServer') : t('startServer')}
           </button>

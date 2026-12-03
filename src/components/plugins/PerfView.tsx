@@ -31,7 +31,7 @@ export default function PerfView() {
           className={`px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors shrink-0 cursor-pointer ${
             enabled
               ? 'bg-[var(--bg-3)] text-[var(--text-secondary)] hover:bg-[var(--bg-4)]'
-              : 'bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]'
+              : 'bg-[var(--accent)] text-on-solid hover:bg-[var(--accent-hover)]'
           }`}
         >
           {t(enabled ? 'monitorOff' : 'monitorOn')}

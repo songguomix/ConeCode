@@ -122,7 +122,7 @@ export default function HandoffPanel({ onClose }: { onClose: () => void }) {
                   <FiFolder size={12} /> {t('handoffReveal')}
                 </button>
                 <button onClick={onClose}
-                  className="px-3.5 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[12.5px] font-medium hover:bg-[var(--accent-hover)] transition-colors cursor-pointer">
+                  className="px-3.5 py-1.5 rounded-lg bg-[var(--accent)] text-on-solid text-[12.5px] font-medium hover:bg-[var(--accent-hover)] transition-colors cursor-pointer">
                   {t('dismiss')}
                 </button>
               </div>
@@ -167,7 +167,7 @@ export default function HandoffPanel({ onClose }: { onClose: () => void }) {
                           on ? 'border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                             : 'border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--bg-3)]'
                         }`}>
-                        <span className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 ${on ? 'bg-[var(--accent)] border-[var(--accent)] text-white' : 'border-[var(--border)]'}`}>
+                        <span className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 ${on ? 'bg-[var(--accent)] border-[var(--accent)] text-on-solid' : 'border-[var(--border)]'}`}>
                           {on && <FiCheck size={11} />}
                         </span>
                         {t(key)}
@@ -177,7 +177,7 @@ export default function HandoffPanel({ onClose }: { onClose: () => void }) {
                   <button
                     onClick={() => void exportNow()}
                     disabled={phase === 'busy'}
-                    className="w-full px-3 py-2.5 rounded-xl bg-[var(--accent)] text-white text-[13px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                    className="w-full px-3 py-2.5 rounded-xl bg-[var(--accent)] text-on-solid text-[13px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
                   >
                     {t('handoffExport')}
                   </button>

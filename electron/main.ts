@@ -253,6 +253,9 @@ function reshowMainAfterShot(): void {
   }
 }
 
+// Keep the macOS input method's candidate window above the annotation editor.
+const shotWindowLevel = process.platform === 'darwin' ? 'floating' : 'screen-saver';
+
 function ensureShotOverlay(): BrowserWindow {
   if (shotOverlay && !shotOverlay.isDestroyed()) return shotOverlay;
   const display = screen.getPrimaryDisplay();
@@ -291,7 +294,7 @@ function ensureShotOverlay(): BrowserWindow {
   shotOverlay = win;
   win.setBounds(b);
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setAlwaysOnTop(true, shotWindowLevel);
   shotOverlayLoaded = false;
   shotOverlayLoading = new Promise<void>((resolve) => {
     let done = false;
@@ -341,7 +344,7 @@ async function prepareShotOverlay(display: Electron.Display): Promise<BrowserWin
   }
   if (win.isDestroyed()) throw new Error('screenshot overlay was destroyed');
   win.setBounds(display.bounds);
-  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setAlwaysOnTop(true, shotWindowLevel);
   return win;
 }
 
@@ -2281,7 +2284,7 @@ function registerIPC() {
     return { ok: true };
   });
   ipcMain.handle('screenshot:save', async (_, dataUrl: string) => {
-    // The overlay sits at screen-saver level: drop it below the save dialog
+    // The overlay stays above ordinary windows: drop it below the save dialog
     // while the dialog is up, otherwise the dialog opens underneath it.
     const lowered = !!shotOverlay && !shotOverlay.isDestroyed();
     if (lowered) shotOverlay?.setAlwaysOnTop(false);
@@ -2296,7 +2299,7 @@ function registerIPC() {
       return { ok: true, path: filePath };
     } finally {
       if (lowered && shotOverlay && !shotOverlay.isDestroyed()) {
-        shotOverlay.setAlwaysOnTop(true, 'screen-saver');
+        shotOverlay.setAlwaysOnTop(true, shotWindowLevel);
         shotOverlay.focus();
       }
     }

@@ -154,7 +154,7 @@ export default function CodeReviewPanel() {
         {rootPath && (
           <div className="p-3 border-t border-[var(--glass-border)] shrink-0">
             <button onClick={() => void startReview()} disabled={busy || !selectedModel || (scope !== 'uncommitted' && !target.trim())}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold hover:bg-[var(--accent-hover)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-all">
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[var(--accent)] text-on-solid text-xs font-semibold hover:bg-[var(--accent-hover)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-all">
               <FiShield size={13} /> {busy ? t('reviewPreparing') : t('startReview')}
             </button>
           </div>

@@ -233,7 +233,7 @@ export default function ComputerPanel() {
                   </div>
                   <button
                     onClick={panic}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-[var(--error)] text-white text-[13px] font-medium hover:opacity-90 transition-opacity cursor-pointer"
+                    className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-[var(--error)] text-on-solid text-[13px] font-medium hover:opacity-90 transition-opacity cursor-pointer"
                   >
                     <FiSlash size={13} /> {t('computerStopNow')}
                   </button>

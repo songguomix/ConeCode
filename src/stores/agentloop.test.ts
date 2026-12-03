@@ -1,7 +1,7 @@
 import { useGoalStore } from './goal.store';
 import { useGithubPushStore } from './githubPush.store';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { useChatStore } from './chat.store';
+import { orderForDisplay, useChatStore } from './chat.store';
 import { useModelStore } from './model.store';
 import { useProviderStore } from './provider.store';
 import { useLanguageStore } from './language.store';
@@ -729,6 +729,26 @@ describe('runAgentLoop with native tool calling', () => {
     expect(useChatStore.getState().isStreaming).toBe(false);
   });
 
+  it.each(['read_file', 'view_image'])('sends local image pixels to the next model turn with %s', async (tool) => {
+    useModelStore.setState({ models: new Map([['p1', [{ ...model, supportsVision: true }]]]) });
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXGQAAAAASUVORK5CYII=';
+    const read = vi.fn(async () => png);
+    vi.stubGlobal('Image', class { decode() { return Promise.resolve(); } });
+    window.electronAPI.fs.readFileBase64 = read;
+    queued = [toolCallResponse(tool, { path: 'preview.png' }), textResponse('inspected')];
+    try {
+      await useChatStore.getState().sendMessage('inspect the image', 'p1', model.id);
+    } finally { vi.unstubAllGlobals(); }
+    expect(read).toHaveBeenCalledWith('/proj/preview.png');
+    expect(streamCalls[1].messages).toContainEqual(expect.objectContaining({
+      role: 'user', content: expect.arrayContaining([expect.objectContaining({ type: 'image_url', image_url: expect.objectContaining({ url: png }) })]),
+    }));
+    expect(useChatStore.getState().messages.find((m) => m.toolName === tool)?.images).toEqual([png]);
+    const result = created.find((m) => m.toolName === tool);
+    expect(result.images).toBeUndefined();
+    expect(result.content).not.toContain('base64');
+  });
+
   it('runs several parallel tool calls and answers every call id', async () => {
     let activeReads = 0;
     let maxActiveReads = 0;
@@ -1032,13 +1052,30 @@ describe('runAgentLoop with native tool calling', () => {
         content: 'x'.repeat(120), createdAt: index,
       })),
     });
-    queued = [textResponse('compact summary'), textResponse('main answer')];
+    let finishSummary!: (response: ReturnType<typeof textResponse>) => void;
+    window.electronAPI.chat.stream = vi.fn(async (params: any) => {
+      streamCalls.push(params);
+      if (params.emitChunks === false) return new Promise((resolve) => { finishSummary = resolve; });
+      return textResponse('main answer');
+    });
+    const sending = useChatStore.getState().sendMessage('trigger compaction', 'p1', 'gpt-test');
+    await vi.waitFor(() => expect(streamCalls).toHaveLength(1));
+    const running = useChatStore.getState();
+    const pending = running.streamingRuns.conv1.pendingSummary!;
+    expect(pending).toMatchObject({ isSummary: true, summaryKind: 'auto', content: '' });
+    expect(created.some((m) => m.isSummary)).toBe(false);
+    expect(running.messages.some((m) => m.isSummary)).toBe(false);
+    const position = orderForDisplay(running.messages, pending).findIndex((m) => m.id === pending.id);
+    expect(position).toBeGreaterThan(0);
+    finishSummary(textResponse('compact summary'));
+    await sending;
 
-    await useChatStore.getState().sendMessage('trigger compaction', 'p1', 'gpt-test');
-
+    const completed = orderForDisplay(useChatStore.getState().messages);
+    expect(completed[position]).toMatchObject({ id: pending.id, content: 'compact summary' });
+    expect(completed.filter((m) => m.isSummary)).toHaveLength(1);
     expect(streamCalls).toHaveLength(2);
     expect(streamCalls[0].messages[0].content).toContain('compress');
-    expect(created.some((message) => message.isSummary)).toBe(true);
+    expect(created).toContainEqual(expect.objectContaining({ isSummary: true, summaryKind: 'auto', content: 'compact summary' }));
     expect(created.some((message) => message.content === 'main answer')).toBe(true);
   });
 
@@ -1050,16 +1087,29 @@ describe('runAgentLoop with native tool calling', () => {
       { id: 'logs', conversationId: 'conv1', role: 'assistant', content: '日志'.repeat(6000), createdAt: 2 },
     ];
     useChatStore.setState({ messages });
-    queued = [textResponse('Log summary.')];
-
-    await useChatStore.getState().compactConversation('p1', smallModel.id);
+    let finishSummary!: (reply: ReturnType<typeof textResponse>) => void;
+    window.electronAPI.chat.stream = vi.fn(async (params: any) => {
+      streamCalls.push(params);
+      return new Promise((resolve) => { finishSummary = resolve; });
+    });
+    const run = useChatStore.getState().compactConversation('p1', smallModel.id);
+    const pending = useChatStore.getState().streamingRuns.conv1.pendingSummary!;
+    expect(pending).toMatchObject({ content: '', summaryKind: 'manual', summaryUpToId: 'logs' });
+    const initial = orderForDisplay(messages, pending);
+    await vi.waitFor(() => expect(streamCalls).toHaveLength(1));
+    finishSummary(textResponse('Log summary.'));
+    await run;
+    const final = orderForDisplay(useChatStore.getState().messages);
+    expect(final.map((m) => m.id)).toEqual(initial.map((m) => m.id));
+    expect(final[2]).toMatchObject({ id: pending.id, content: 'Log summary.', summaryKind: 'manual' });
+    expect(useChatStore.getState().streamingRuns.conv1).toBeUndefined();
 
     expect(streamCalls).toHaveLength(1);
     const [{ messages: request, maxTokens }] = streamCalls;
     expect(estimateChatMessageTokens(request) + maxTokens).toBeLessThanOrEqual(smallModel.contextWindow);
     expect(request[1].content).toContain(messages[0].content);
     expect(useChatStore.getState().messages.slice(0, 2)).toEqual(messages);
-    expect(created).toContainEqual(expect.objectContaining({ isSummary: true, summaryUpToId: 'logs' }));
+    expect(created).toContainEqual(expect.objectContaining({ isSummary: true, summaryKind: 'manual', summaryUpToId: 'logs' }));
   });
 
   it('automatically compacts a growing tool run and resumes with the latest tool reply', async () => {
@@ -1161,7 +1211,10 @@ describe('runAgentLoop with native tool calling', () => {
 
     const sending = useChatStore.getState().sendMessage('trigger compaction', 'p1', 'gpt-test');
     await vi.waitFor(() => expect(streamCalls).toHaveLength(1));
+    expect(useChatStore.getState().streamingRuns.conv1.pendingSummary).toBeDefined();
     useChatStore.getState().stopGeneration();
+    expect(useChatStore.getState().streamingRuns.conv1).toBeUndefined();
+    expect(useChatStore.getState().messages.some((m) => m.isSummary)).toBe(false);
     release(textResponse('summary that should be discarded'));
     await sending;
 
@@ -1178,6 +1231,7 @@ describe('runAgentLoop with native tool calling', () => {
         first = false;
         throw new Error('compaction unavailable');
       }
+      expect(useChatStore.getState().streamingRuns.conv1.pendingSummary).toBeUndefined();
       return textResponse('main answer after compaction failure');
     });
     useModelStore.setState({ models: new Map([['p1', [{ ...model, contextWindow: 100 }]]]) });

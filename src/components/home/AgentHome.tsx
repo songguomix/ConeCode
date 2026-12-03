@@ -329,7 +329,7 @@ function EmptyCard({
       {body && <p className="text-xs text-[var(--text-muted)] max-w-md leading-relaxed">{body}</p>}
       {action && (
         <button onClick={action.onClick}
-          className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] shadow-xs transition-colors cursor-pointer">
+          className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] text-on-solid text-xs font-medium hover:bg-[var(--accent-hover)] shadow-xs transition-colors cursor-pointer">
           {action.label}
         </button>
       )}

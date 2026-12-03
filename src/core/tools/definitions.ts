@@ -38,13 +38,19 @@ const str = (description: string): JsonSchema => ({ type: 'string', description 
 export const BUILTIN_TOOLS: ToolDefinition[] = [
   {
     name: 'read_file',
-    description: 'Read a file from disk and return its full contents. Always use an absolute path.',
+    description: 'Read text from a local file. For PNG, JPEG, WebP or GIF, the image itself is returned for visual inspection. Use an absolute path.',
     parameters: {
       type: 'object',
       properties: { path: str('Absolute path to the file') },
       required: ['path'],
     },
     promptExample: '{"action": "read_file", "path": "/absolute/path"}',
+  },
+  {
+    name: 'view_image',
+    description: 'Inspect a local PNG, JPEG, WebP or GIF directly with the vision model. Use this for existing images instead of opening an app, taking a screenshot or printing base64.',
+    parameters: { type: 'object', properties: { path: str('Local image path, absolute or relative to the open project') }, required: ['path'] },
+    promptExample: '{"action": "view_image", "path": "/absolute/path/image.png"}',
   },
   {
     name: 'list_dir',
@@ -601,7 +607,7 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   {
     name: 'auto_screenshot',
     description:
-      'Official auto-screenshot plugin tool. Captures a screenshot of the ConeCode app window, active preview page, or display and attaches it to the conversation so you can visually inspect ALL modified UI/page locations after edits.',
+      'Capture a new image of the live window, preview or display only when the user asks for a live capture. For existing files use view_image. Images already attached to a message can be inspected directly.',
     parameters: {
       type: 'object',
       properties: {
@@ -623,7 +629,7 @@ export const MUTATING_TOOLS = new Set(BUILTIN_TOOLS.filter((tl) => tl.mutating).
 
 /** Exact Plan Mode allowlist, shared by schema filtering and the executor gate. */
 export const PLAN_MODE_TOOLS = new Set([
-  'read_file', 'list_dir', 'search', 'glob', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'background_status', 'git_status', 'git_diff',
+  'read_file', 'view_image', 'list_dir', 'search', 'glob', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'background_status', 'git_status', 'git_diff',
   'web_fetch', 'web_search', 'use_skill', 'spawn_agent', 'ask_user', 'generate_image', 'auto_screenshot', 'memory_search',
 ]);
 

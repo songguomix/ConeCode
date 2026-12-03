@@ -1,3 +1,4 @@
+import { rsiCanStart } from '../agents/rsiStart';
 // Renderer-side bridge between the live ConeCode stores and the phone. The
 // renderer stays the single source of truth (it runs the agent loop and owns
 // every store); this module just (1) publishes a compact state snapshot to the
@@ -21,8 +22,6 @@ import { requestRsiAction } from './rsiControl';
 import { useUIStore } from '../../stores/ui.store';
 import { activateWorkspaceView } from '../workspace/activateView';
 import { isChatConversation, isRsiConversation, isUnarchivedConversation } from '../workspace/conversations';
-import { rsiCanStart } from '../agents/rsiStart';
-import { useComputerStore } from '../../stores/computer.store';
 import { useGoalStore } from '../../stores/goal.store';
 import { useLanguageStore } from '../../stores/language.store';
 import { BUILTIN_COMMANDS, findCommand, parseSlashInput } from '../commands';
@@ -97,7 +96,6 @@ function buildSnapshot() {
   const installLabel = activeInstallLabel(useInstallGateStore.getState().jobs);
   const { t } = useLanguageStore.getState();
   const goal = chat.activeConversationId ? useGoalStore.getState().goals[chat.activeConversationId] : undefined;
-  const computer = useComputerStore.getState();
   const rsi = activeConversation?.rsi;
   const conversations = chat.conversations.map((conversation) => ({
     id: conversation.id,
@@ -163,7 +161,7 @@ function buildSnapshot() {
     viewMode: chat.agentMode === 'rsi' ? 'rsi' : useUIStore.getState().viewMode,
     rsi: rsi ? {
       ...rsi,
-      canStart: !activeRun && rsiCanStart({ isMac: computer.platform === 'darwin', screenRecording: computer.screenRecording, accessibility: computer.accessibility, hasModel: !!model }),
+      canStart: rsiCanStart(!!model, !!activeRun),
     } : null,
     agentMode: chat.agentMode,
     planMode: chat.planMode,
@@ -208,7 +206,6 @@ function structuralSig(): string {
     chat.agentMode, chat.planMode, chat.reviewMode, chat.error,
     useUIStore.getState().viewMode,
     JSON.stringify(chat.conversations.find((c) => c.id === chat.activeConversationId)?.rsi || null),
-    useComputerStore.getState().screenRecording, useComputerStore.getState().accessibility,
     lastMsg?.isQuestion, JSON.stringify(lastMsg?.questionOptions || []),
     activeInstallLabel(useInstallGateStore.getState().jobs),
     chat.continuableConvId,
@@ -734,7 +731,6 @@ export function initRemoteBridge() {
   useUIStore.subscribe((state, previous) => {
     if (state.viewMode !== previous.viewMode) publishSoon();
   });
-  useComputerStore.subscribe(publishSoon);
   useInstallGateStore.subscribe(publishSoon);
   useGoalStore.subscribe(publishSoon);
   useLanguageStore.subscribe(publishSoon);

@@ -637,7 +637,7 @@ function EditorPanel() {
         subtitle={selectedFile}
         actions={modified && !selectedFileIsImage ? (
           <button onClick={() => void handleSave()}
-            className="px-2 py-1 rounded-lg bg-[var(--accent)] text-white text-xs hover:bg-[var(--accent-hover)] flex items-center gap-1 transition-colors">
+            className="px-2 py-1 rounded-lg bg-[var(--accent)] text-on-solid text-xs hover:bg-[var(--accent-hover)] flex items-center gap-1 transition-colors">
             <FiSave size={12} /> {t('save')}
           </button>
         ) : undefined}
@@ -941,7 +941,7 @@ function formatSize(bytes: number): string {
 }
 
 const KIND_BADGE: Record<string, string> = {
-  snippet: 'bg-[var(--accent)] text-white',
+  snippet: 'bg-[var(--accent)] text-on-solid',
   keyword: 'bg-[color-mix(in_srgb,var(--syntax-keyword)_20%,transparent)] text-[var(--syntax-keyword)]',
   path: 'bg-[color-mix(in_srgb,var(--syntax-type)_20%,transparent)] text-[var(--syntax-type)]',
   word: 'bg-[var(--bg-4)] text-[var(--text-muted)]',

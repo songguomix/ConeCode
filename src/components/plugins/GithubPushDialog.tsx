@@ -154,7 +154,7 @@ function PushForm({ pending }: { pending: PendingPush }) {
       </div>}
       <div className="flex flex-wrap justify-end gap-2 pt-1">
         <button type="button" onClick={cancel} className={buttonClass}>{t('cancel')}</button>
-        <button type="submit" disabled={!canPush} className="cursor-pointer rounded-lg bg-[var(--accent)] px-3 py-2 text-sm text-white transition-colors disabled:cursor-not-allowed disabled:opacity-40">
+        <button type="submit" disabled={!canPush} className="cursor-pointer rounded-lg bg-[var(--accent)] px-3 py-2 text-sm text-on-solid transition-colors disabled:cursor-not-allowed disabled:opacity-40">
           {t('pluginPushProject')}
         </button>
       </div>

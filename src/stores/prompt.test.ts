@@ -323,9 +323,9 @@ describe('workspace context', () => {
     expect(context).toContain('Open file: None');
   });
 
-  it('requires screenshot verification and scrap-and-redo for poor UI results', async () => {
+  it('uses existing images for inspection and limits capture to explicit requests', async () => {
     const p = await prompt();
-    expect(p).toContain('inspect a screenshot');
-    expect(p).toContain('scrap and redo it cleanly');
+    expect(p).toContain('read local images or visual test artifacts with view_image');
+    expect(p).toContain('only for an explicitly requested live capture');
   });
 });

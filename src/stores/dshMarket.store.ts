@@ -6,6 +6,8 @@ import type {
   PluginDetail,
   RepositoryInspection,
 } from '../core/dsh-market/types';
+import { marketText } from '../core/dsh-market/marketI18n';
+import { useLanguageStore } from './language.store';
 import type { ElectronAPI } from '../types/ipc.types';
 
 type Tab = 'discover' | 'installed' | 'sources';
@@ -81,9 +83,13 @@ interface DshMarketStore {
 let subscribed = false;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
+function text(key: string, params?: Record<string, string>) {
+  return marketText(useLanguageStore.getState().locale, key, params);
+}
+
 function api() {
   const bridge = window.electronAPI?.dshMarket;
-  if (!bridge) throw new Error('DSH plugin market requires the Electron desktop runtime.');
+  if (!bridge) throw new Error(text('desktopRequired'));
   return bridge;
 }
 
@@ -291,10 +297,10 @@ export const useDshMarketStore = create<DshMarketStore>((set, get) => {
     install: async (pluginId, version, acceptRisk, allowScripts) => {
       const selection = detailRequest;
       const profileId = get().snapshot?.profile.id;
-      if (!profileId) throw new Error('No active profile');
+      if (!profileId) throw new Error(text('noProfile'));
       set({ operationLog: '' });
       await run(() => api().install(profileId, pluginId, version, { acceptRisk, allowScripts }), {
-        notice: `Installed ${pluginId}`,
+        notice: text('installedNotice', { name: pluginId }),
       });
       await refreshSelected(selection, pluginId, version);
     },
@@ -302,33 +308,33 @@ export const useDshMarketStore = create<DshMarketStore>((set, get) => {
     update: async (pluginId, version) => {
       const selection = detailRequest;
       const profileId = get().snapshot?.profile.id;
-      if (!profileId) throw new Error('No active profile');
+      if (!profileId) throw new Error(text('noProfile'));
       set({ operationLog: '' });
-      await run(() => api().install(profileId, pluginId, version), { notice: `Updated ${pluginId} to ${version}` });
+      await run(() => api().install(profileId, pluginId, version), { notice: text('updatedNotice', { name: pluginId, version }) });
       await refreshSelected(selection, pluginId, version);
     },
 
     rollback: async (pluginId, version) => {
       const selection = detailRequest;
       const profileId = get().snapshot?.profile.id;
-      if (!profileId) throw new Error('No active profile');
-      await run(() => api().rollback(profileId, pluginId, version), { notice: `Rolled back ${pluginId}` });
+      if (!profileId) throw new Error(text('noProfile'));
+      await run(() => api().rollback(profileId, pluginId, version), { notice: text('rollbackNotice', { name: pluginId }) });
       await refreshSelected(selection, pluginId);
     },
 
     uninstall: async (pluginId, deleteData) => {
       const profileId = get().snapshot?.profile.id;
-      if (!profileId) throw new Error('No active profile');
-      await run(() => api().uninstall(profileId, pluginId, deleteData), { notice: `Uninstalled ${pluginId}` });
+      if (!profileId) throw new Error(text('noProfile'));
+      await run(() => api().uninstall(profileId, pluginId, deleteData), { notice: text('uninstalledNotice', { name: pluginId }) });
       if (get().selectedPluginId === pluginId) clearSelection();
     },
 
     setEnabled: async (pluginId, enabled) => {
       const selection = detailRequest;
       const profileId = get().snapshot?.profile.id;
-      if (!profileId) throw new Error('No active profile');
+      if (!profileId) throw new Error(text('noProfile'));
       await run(() => api().setEnabled(profileId, pluginId, enabled), {
-        notice: `${enabled ? 'Enabled' : 'Disabled'} ${pluginId}`,
+        notice: text(enabled ? 'enabledNotice' : 'disabledNotice', { name: pluginId }),
       });
       await refreshSelected(selection, pluginId);
     },
@@ -336,13 +342,13 @@ export const useDshMarketStore = create<DshMarketStore>((set, get) => {
     saveConfig: async (pluginId, configs) => {
       const selection = detailRequest;
       const profileId = get().snapshot?.profile.id;
-      if (!profileId) throw new Error('No active profile');
-      await run(() => api().saveConfig(profileId, pluginId, configs), { notice: `Configuration saved for ${pluginId}` });
+      if (!profileId) throw new Error(text('noProfile'));
+      await run(() => api().saveConfig(profileId, pluginId, configs), { notice: text('savedNotice', { name: pluginId }) });
       await refreshSelected(selection, pluginId);
     },
 
     cancel: async (requestId) => {
-      await run(() => api().cancel(requestId), { notice: 'Cancellation requested' });
+      await run(() => api().cancel(requestId), { notice: text('cancelNotice') });
     },
 
     loadLogs: async (pluginId) => {
@@ -374,7 +380,7 @@ export const useDshMarketStore = create<DshMarketStore>((set, get) => {
       try {
         const source = await api().addRemoteSource(url, title);
         await get().refresh();
-        set({ sourceBusy: null, notice: `Added catalog: ${source.title}` });
+        set({ sourceBusy: null, notice: text('addCatalogNotice', { name: source.title }) });
       } catch (error) {
         set({ error: messageOf(error), sourceBusy: null });
         throw error;
@@ -386,14 +392,14 @@ export const useDshMarketStore = create<DshMarketStore>((set, get) => {
       try {
         const source = await api().addLocalSource();
         await get().refresh();
-        set({ sourceBusy: null, notice: source ? `Added catalog: ${source.title}` : null });
+        set({ sourceBusy: null, notice: source ? text('addCatalogNotice', { name: source.title }) : null });
       } catch (error) {
         set({ error: messageOf(error), sourceBusy: null });
       }
     },
 
     removeSource: async (sourceId) => {
-      await run(() => api().removeSource(sourceId), { notice: `Removed catalog ${sourceId}` });
+      await run(() => api().removeSource(sourceId), { notice: text('removeCatalogNotice', { name: sourceId }) });
     },
 
     inspectLocal: async () => {
@@ -408,10 +414,10 @@ export const useDshMarketStore = create<DshMarketStore>((set, get) => {
 
     installRepository: async ({ url, commit, subdir }, acceptRisk, allowScripts) => {
       const profileId = get().snapshot?.profile.id;
-      if (!profileId) throw new Error('No active profile');
+      if (!profileId) throw new Error(text('noProfile'));
       set({ operationLog: '' });
       await run(() => api().installRepository(profileId, url, commit, subdir, { acceptRisk, allowScripts }), {
-        notice: `Installed repository ${url}`,
+        notice: text('installedNotice', { name: url }),
       });
       set({ tab: 'installed' });
     },
@@ -419,11 +425,11 @@ export const useDshMarketStore = create<DshMarketStore>((set, get) => {
     installLocal: async (acceptRisk, allowScripts) => {
       const profileId = get().snapshot?.profile.id;
       const preview = get().localPreview;
-      if (!profileId || !preview) throw new Error('No local plugin selected');
+      if (!profileId || !preview) throw new Error(text('noLocalPlugin'));
       const directory = preview.version.source.path;
-      if (!directory) throw new Error('Local source path is missing');
+      if (!directory) throw new Error(text('noLocalPath'));
       await run(() => api().installLocal(profileId, directory, { acceptRisk, allowScripts }), {
-        notice: `Installed local plugin ${preview.plugin.name}`,
+        notice: text('installedNotice', { name: preview.plugin.name }),
       });
       set({ localPreview: null, tab: 'installed' });
     },
@@ -431,32 +437,32 @@ export const useDshMarketStore = create<DshMarketStore>((set, get) => {
     clearLocalPreview: () => set({ localPreview: null }),
 
     switchProfile: async (profileId) => {
-      await run(() => api().switchProfile(profileId), { notice: `Switched to profile ${profileId}` });
+      await run(() => api().switchProfile(profileId), { notice: text('switchProfileNotice', { name: profileId }) });
       clearSelection();
       void refreshWorkspaceTools();
     },
 
     createProfile: async (profileId, name) => {
-      await run(() => api().createProfile(profileId, name), { notice: `Created profile ${profileId}` });
+      await run(() => api().createProfile(profileId, name), { notice: text('createProfileNotice', { name: profileId }) });
     },
 
     restartRuntime: async () => {
-      await run(() => api().restartRuntime(), { notice: 'DSH runtime restarted' });
+      await run(() => api().restartRuntime(), { notice: text('restartNotice') });
     },
 
     invokeTool: async (pluginId, toolName, args, rowId) => {
       const profileId = get().snapshot?.profile.id;
-      if (!profileId) throw new Error('No active profile');
+      if (!profileId) throw new Error(text('noProfile'));
       const result = await api().invokeTool(profileId, pluginId, toolName, args, rowId);
-      if (!result.ok) throw new Error(result.error || 'Tool execution failed');
+      if (!result.ok) throw new Error(result.error || text('toolFailed'));
       return result.rendered ?? JSON.stringify(result.value, null, 2) ?? '';
     },
 
     invokeCommand: async (pluginId, commandName, rawInput, rowId) => {
       const profileId = get().snapshot?.profile.id;
-      if (!profileId) throw new Error('No active profile');
+      if (!profileId) throw new Error(text('noProfile'));
       const result = await api().invokeCommand(profileId, pluginId, commandName, rawInput, rowId);
-      if (!result.ok) throw new Error(result.error || 'Command execution failed');
+      if (!result.ok) throw new Error(result.error || text('commandFailed'));
       return result.rendered ?? JSON.stringify(result.value, null, 2) ?? '';
     },
 

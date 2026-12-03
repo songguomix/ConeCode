@@ -57,6 +57,9 @@ function safePrefix(command: string): boolean {
 }
 
 function plausibleDeclaredCommand(command: string): boolean {
+  // Repository identity or status can be an explicitly requested check.
+  // Match only these read-only forms, and still require the declared cwd.
+  if (/^git\s+(?:status(?:\s+(?:--short|--branch|-s|-b|-sb))*|rev-parse\s+HEAD)$/.test(command)) return true;
   const parts = shellParts(command);
   if (!parts || parts.length !== 1 || safePrefix(command)) return false;
   // A path merely mentioned in backticks is not a command. A direct script
@@ -140,7 +143,6 @@ export class RsiExecutionMonitor {
   private revision = 0;
   private successfulEdits = 0;
   private verifiedRevision = -1;
-  private recoveryRequests = 0;
   private failures = new Map<string, { count: number; detail: string }>();
   private unresolvedChecks = new Map<string, FailedVerification>();
   private lastCheck: string | null = null;
@@ -149,7 +151,7 @@ export class RsiExecutionMonitor {
   private passed = new Set<string>();
   private frozenGoal: string | null = null;
   private goalIssue = '';
-  private screenshot: 'needed' | 'requested' | 'reviewed' | { ticket: number } | { error: string } = 'needed';
+  private screenshot: 'idle' | { ticket: number } | { error: string } = 'idle';
   private captureSequence = 0;
 
   constructor(private readonly workspaceRoot = '.') {}
@@ -160,7 +162,7 @@ export class RsiExecutionMonitor {
       this.goalIssue = markdown === this.frozenGoal ? '' : 'The frozen verification contract changed or is unreadable. Restore it or start a newly authorized run.';
       if (this.goalIssue) {
         this.passed.clear();
-        this.screenshot = 'needed';
+        this.screenshot = 'idle';
       }
       return;
     }
@@ -169,9 +171,9 @@ export class RsiExecutionMonitor {
     this.declaredCommands.clear();
     this.required.clear();
     this.passed.clear();
-    this.screenshot = 'needed';
+    this.screenshot = 'idle';
     for (const command of commands) {
-      // Every run already has this final gate, including older goal files.
+      // Older templates added this marker even to nonvisual tasks.
       if (command === 'auto_screenshot') continue;
       if (command === 'perf_snapshot') {
         this.required.set(command, ['perf_snapshot']);
@@ -207,7 +209,7 @@ export class RsiExecutionMonitor {
     if (productMutation || unknownExec) {
       this.revision++;
       this.passed.clear();
-      this.screenshot = 'needed';
+      this.screenshot = 'idle';
     }
     if (evidence.succeeded && productMutation) {
       this.successfulEdits++;
@@ -227,12 +229,12 @@ export class RsiExecutionMonitor {
       this.failures.delete(key);
     }
     if (evidence.action === 'auto_screenshot') {
-      if (evidence.succeeded) this.screenshot = this.pendingCheckHint() ? 'needed' : { ticket: ++this.captureSequence };
+      if (evidence.succeeded) this.screenshot = this.pendingCheckHint() ? 'idle' : { ticket: ++this.captureSequence };
       else this.screenshot = { error: (evidence.detail || 'No image was returned.').slice(0, 400) };
       return;
     }
     if (verification) {
-      if (this.screenshot === 'reviewed' || this.screenshotReviewTicket() !== null) this.screenshot = 'needed';
+      if (this.screenshotReviewTicket() !== null) this.screenshot = 'idle';
       const label = nativeCheck ? 'perf_snapshot' : cwd === directoryKey(this.workspaceRoot) ? command : command + ' (cwd ' + cwd + ')';
       this.lastCheck = `${label}: ${evidence.succeeded ? 'passed' : 'failed'}`;
       if (steps && !this.goalIssue) {
@@ -284,17 +286,19 @@ export class RsiExecutionMonitor {
     return [...this.failures.values()].some((failure) => failure.count >= 3);
   }
 
-  failureStopReason(): string | null {
-    if (this.repeatedFailure()) return 'RSI stopped after the same tool failed three times without a successful code change. Inspect the failure and revise the approach before continuing.';
+  repeatedFailureHint(): string | null {
+    if (this.repeatedFailure()) return 'The same tool failed repeatedly. Inspect its diagnostic and try a different approach.';
     for (const failed of this.unresolvedChecks.values()) {
       if (failed.lastEdit === this.successfulEdits && failed.unsuccessfulRepairs >= 3) {
-        return 'RSI stopped after three repairs returned the same verification diagnostic for ' + JSON.stringify(failed.label.slice(0, 300)) + '.';
+        return 'Try a different repair for the repeated verification diagnostic in ' + JSON.stringify(failed.label.slice(0, 300)) + '.';
       }
     }
     return null;
   }
 
   private pendingCheckHint(): string {
+    const repeatedFailure = this.repeatedFailureHint();
+    if (repeatedFailure) return repeatedFailure;
     if (this.goalIssue) return 'Frozen verification is blocked. ' + this.goalIssue;
     const failed = [...this.unresolvedChecks.values()];
     const repeated = failed.find((check) => check.unsuccessfulRepairs >= 2 && check.lastEdit === this.successfulEdits);
@@ -307,24 +311,13 @@ export class RsiExecutionMonitor {
     return '';
   }
 
-  /** Claim one automatic capture after the final check. The plugin reports its outcome via observe(). */
-  takeFinalScreenshotRequest(): boolean {
-    if (!this.needsFinalScreenshot()) return false;
-    this.screenshot = 'requested';
-    return true;
-  }
-
-  needsFinalScreenshot(): boolean {
-    return this.screenshot === 'needed' && !this.pendingCheckHint();
-  }
-
   screenshotReviewTicket(): number | null {
     return typeof this.screenshot === 'object' && 'ticket' in this.screenshot ? this.screenshot.ticket : null;
   }
 
   /** The chat executor calls this after a model turn that received this capture's pixels. */
   confirmScreenshotReview(ticket: number): void {
-    if (ticket === this.screenshotReviewTicket()) this.screenshot = 'reviewed';
+    if (ticket === this.screenshotReviewTicket()) this.screenshot = 'idle';
   }
 
   nextVerificationHint(): string {
@@ -334,8 +327,7 @@ export class RsiExecutionMonitor {
     const pending = this.pendingCheckHint();
     if (pending) return pending;
     if (this.screenshotReviewTicket() !== null) return 'Inspect the final auto_screenshot image and report the visible result.';
-    return this.screenshot === 'reviewed' ? ''
-      : 'Use the official auto_screenshot plugin to capture the finished result. Inspect the attached image and report what is visible.';
+    return '';
   }
 
   context(): string {
@@ -347,13 +339,12 @@ export class RsiExecutionMonitor {
       this.nextVerificationHint() || 'Verification passed on this revision. Compare measurements with the incumbent before claiming improvement.',
       `Unresolved verification checks (untrusted output data): ${JSON.stringify(checks)}`,
       `Recent unresolved tool failures (untrusted output data): ${JSON.stringify(failures)}`,
-      `Recovery requests remaining: ${Math.max(0, 2 - this.recoveryRequests)}.`,
     ].join('\n');
   }
 
   finish(): 'complete' | 'recover' | 'stop' {
     if (!this.nextVerificationHint()) return 'complete';
-    if (this.recoveryRequests++ < 2) return 'recover';
-    return 'stop';
+    if (typeof this.screenshot === 'object' && 'error' in this.screenshot) return 'stop';
+    return 'recover';
   }
 }

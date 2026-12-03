@@ -88,6 +88,7 @@ export interface Message {
   // what is sent to the model, but nothing is deleted — the covered messages
   // stay in the transcript so the conversation still reads continuously.
   isSummary?: boolean;
+  summaryKind?: 'auto' | 'manual';
   /** Id of the last message this summary covers. */
   summaryUpToId?: string;
   // Time in milliseconds the model spent thinking/generating this response.

@@ -135,7 +135,7 @@ export default function WorktreePanel() {
               className="min-w-0 bg-[var(--bg-2)] border border-[var(--border)] rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[var(--accent)] disabled:opacity-40" />
           </div>
           <button onClick={() => void create()} disabled={busy || !rootPath}
-            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold hover:bg-[var(--accent-hover)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-all">
+            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--accent)] text-on-solid text-xs font-semibold hover:bg-[var(--accent-hover)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-all">
             <FiPlus size={13} /> {t('createWorktree')}
           </button>
           {!rootPath && <div className="rounded-lg border border-dashed border-[var(--border)] px-3 py-3 text-xs leading-relaxed text-[var(--text-muted)]">{t('worktreeNeedsRepo')}</div>}
@@ -153,7 +153,7 @@ export default function WorktreePanel() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span className="max-w-full text-xs font-semibold truncate">{item.branch || t('detachedHead')}</span>
-                      {current && <span className="text-[9px] px-1.5 py-0.5 rounded bg-[var(--accent)] text-white">{t('current')}</span>}
+                      {current && <span className="text-[9px] px-1.5 py-0.5 rounded bg-[var(--accent)] text-on-solid">{t('current')}</span>}
                       {item.isMain && <span className="text-[9px] text-[var(--text-muted)]">{t('localCheckout')}</span>}
                     </div>
                     <div className="text-[10px] font-mono text-[var(--text-muted)] truncate" title={item.path}>{item.path}</div>

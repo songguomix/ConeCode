@@ -33,7 +33,7 @@ function WorkModeSuggestionCard({ onSwitch, onDismiss }: WorkModeSuggestionCardP
         </button>
         <button
           onClick={onSwitch}
-          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] shadow-2xs transition-all active:scale-95 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold bg-[var(--accent)] text-on-solid hover:bg-[var(--accent-hover)] shadow-2xs transition-all active:scale-95 cursor-pointer"
         >
           <FiBriefcase size={11} />
           <span>{t('approveAndSwitchToWork') || t('switchToWorkMode')}</span>

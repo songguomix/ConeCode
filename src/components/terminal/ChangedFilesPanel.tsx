@@ -44,7 +44,7 @@ export default function ChangedFilesPanel() {
           <div className="flex items-center gap-2 min-w-0">
             <FiFolder size={15} className="text-[var(--accent)] shrink-0" />
             <span className="text-[13px] font-serif font-bold text-[var(--text-primary)] truncate tracking-tight">
-              {t('modifiedFiles') || 'Changed Files'}
+              {t('changedFiles')}
             </span>
           </div>
           <button aria-label={t('close')} onClick={closeChangedFiles}

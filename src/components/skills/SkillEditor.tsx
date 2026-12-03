@@ -155,7 +155,7 @@ export default function SkillEditor({
           ))}
         </div>
         <button onClick={save} disabled={!!busy}
-          className="ml-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] disabled:opacity-40">
+          className="ml-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-on-solid text-xs font-medium hover:bg-[var(--accent-hover)] disabled:opacity-40">
           <FiSave size={11} /> {t('save')}
         </button>
       </div>

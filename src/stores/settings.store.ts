@@ -96,7 +96,21 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   approvalOverride: null,
 
   updateSettings: (partial) => {
+    const enteringFullAuto = partial.approvalMode === 'fullAuto' && get().approvalMode !== 'fullAuto';
     set(partial);
+    if (enteringFullAuto) {
+      void import('./codeChanges.store').then(async ({ useCodeChangesStore, needsApproval }) => {
+        const store = useCodeChangesStore.getState();
+        // Only real tool proposals carry an execution context. A legacy
+        // Markdown code sample is a suggestion the user can apply manually.
+        const pending = store.changes.filter((c) => needsApproval(c) && c.modelId && c.providerId)
+          .sort((a, b) => a.createdAt - b.createdAt);
+        for (const change of pending) {
+          if (effectiveApprovalMode() !== 'fullAuto') break;
+          await store.applyChange(change.id);
+        }
+      });
+    }
     void get().saveSettings().catch(() => {});
   },
 

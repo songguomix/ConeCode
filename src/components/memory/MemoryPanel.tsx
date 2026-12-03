@@ -798,7 +798,7 @@ function ExplorerTab({ t, records, projectId, selected, busy, onSelect }: {
           {t('memoryFilterTriage')}
         </label>
         <span className="ml-auto text-[10px] text-[var(--text-muted)] font-mono">{filtered.length}</span>
-        <button onClick={() => setCreating((v) => !v)} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2 py-1 text-[10px] font-medium text-white hover:opacity-90 cursor-pointer">
+        <button onClick={() => setCreating((v) => !v)} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2 py-1 text-[10px] font-medium text-on-solid hover:opacity-90 cursor-pointer">
           {creating ? <FiX size={10} /> : <FiPlus size={10} />} {creating ? t('memoryNewCancel') : t('memoryExplorerNew')}
         </button>
       </div>
@@ -913,7 +913,7 @@ function NewMemoryForm({ t, projectId, onDone }: { t: T; projectId: string | nul
       )}
       {error && <p className="text-[10px] text-[var(--error)]">{error}</p>}
       <div className="flex items-center gap-1.5">
-        <button onClick={() => void submit()} disabled={!content.trim() || (layer !== 'global' && !projectId)} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-white disabled:opacity-40 cursor-pointer">
+        <button onClick={() => void submit()} disabled={!content.trim() || (layer !== 'global' && !projectId)} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-on-solid disabled:opacity-40 cursor-pointer">
           <FiCheck size={10} /> {t('memoryNewSave')}
         </button>
         <button onClick={onDone} className="rounded-lg bg-[var(--bg-2)] border border-[var(--border)] px-2.5 py-1 text-[10px] text-[var(--text-secondary)] cursor-pointer">{t('memoryNewCancel')}</button>
@@ -1060,7 +1060,7 @@ function MemoryDetail({ t, record, records, busy, onSelect }: {
             </label>
           )}
           <div className="flex gap-1.5">
-            <button onClick={() => void save()} disabled={busy || !content.trim() || (record.importance >= 0.85 && !forceEdit)} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-white disabled:opacity-40 cursor-pointer"><FiCheck size={10} /> {t('memoryDetailSave')}</button>
+            <button onClick={() => void save()} disabled={busy || !content.trim() || (record.importance >= 0.85 && !forceEdit)} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-on-solid disabled:opacity-40 cursor-pointer"><FiCheck size={10} /> {t('memoryDetailSave')}</button>
             <button onClick={() => setEditing(false)} className="rounded-lg bg-[var(--bg-2)] border border-[var(--border)] px-2.5 py-1 text-[10px] text-[var(--text-secondary)] cursor-pointer">{t('memoryDetailCancel')}</button>
           </div>
         </div>
@@ -1257,7 +1257,7 @@ function SearchTab({ t, projectId, cloudConfigured, onOpen }: {
               className="search-input w-full rounded-lg bg-[var(--bg-2)] border border-[var(--border)] pl-8 pr-2.5 py-1.5 text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)] placeholder-[var(--text-muted)]"
             />
           </div>
-          <button onClick={() => void run()} disabled={!text.trim() || searching} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-[10px] font-medium text-white disabled:opacity-40 cursor-pointer">
+          <button onClick={() => void run()} disabled={!text.trim() || searching} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-[10px] font-medium text-on-solid disabled:opacity-40 cursor-pointer">
             {searching ? <FiLoader size={10} className="animate-spin" /> : <FiSearch size={10} />} {t('memorySearchButton')}
           </button>
         </div>
@@ -1612,7 +1612,7 @@ function CloudTab({ t, config, security, health, syncStatus, lastSync, conflicts
             <p className="text-[9px] leading-relaxed text-[var(--text-muted)]">{t('memoryDriveHint')}</p>
             <div className="flex flex-wrap gap-1.5">
               {!driveStatus?.connected ? (
-                <button onClick={() => void doConnectDrive()} disabled={!!working || (!driveStatus?.configured && !googleClientId.trim())} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-white disabled:opacity-40 cursor-pointer">
+                <button onClick={() => void doConnectDrive()} disabled={!!working || (!driveStatus?.configured && !googleClientId.trim())} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-on-solid disabled:opacity-40 cursor-pointer">
                   {working === 'drive-connect' ? <FiLoader size={10} className="animate-spin" /> : <FiCloud size={10} />} {t('memoryDriveConnect')}
                 </button>
               ) : (
@@ -1629,7 +1629,7 @@ function CloudTab({ t, config, security, health, syncStatus, lastSync, conflicts
           <p className="text-[9px] leading-relaxed text-[var(--text-muted)]">{t('memoryCloudStorageHint')}</p>
         )}
         <div className="flex flex-wrap gap-1.5">
-          <button onClick={() => void save(false)} disabled={!!working} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-white disabled:opacity-50 cursor-pointer">
+          <button onClick={() => void save(false)} disabled={!!working} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-on-solid disabled:opacity-50 cursor-pointer">
             {working === 'save' ? <FiLoader size={10} className="animate-spin" /> : <FiCheck size={10} />} {t('memoryCloudSave')}
           </button>
           <button onClick={() => void save(true)} disabled={!!working} className="inline-flex items-center gap-1 rounded-lg bg-[var(--bg-2)] border border-[var(--border)] px-2.5 py-1 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer">
@@ -1659,7 +1659,7 @@ function CloudTab({ t, config, security, health, syncStatus, lastSync, conflicts
         </div>
         {syncStatus?.lastError && <p className="mt-2 rounded-lg bg-[color-mix(in_srgb,var(--error)_8%,transparent)] px-2 py-1.5 text-[10px] text-[var(--error)] [overflow-wrap:anywhere]">{t('memoryCloudLastError')}: {syncStatus.lastError}</p>}
         <div className="mt-2 flex flex-wrap gap-1.5">
-          <button onClick={() => void doSync()} disabled={!!working || busy || !config?.enabled} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-white disabled:opacity-50 cursor-pointer">
+          <button onClick={() => void doSync()} disabled={!!working || busy || !config?.enabled} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-on-solid disabled:opacity-50 cursor-pointer">
             {working === 'sync' || busy ? <FiLoader size={10} className="animate-spin" /> : <FiRefreshCw size={10} />} {t('memoryCloudSyncNow')}
           </button>
           <button onClick={() => { void refreshCloudUsage(); void refreshDevices(); }} className="inline-flex items-center gap-1 rounded-lg bg-[var(--bg-2)] border border-[var(--border)] px-2.5 py-1 text-[10px] text-[var(--text-secondary)] cursor-pointer"><FiRefreshCw size={10} /> {t('memoryCloudRefresh')}</button>

@@ -67,7 +67,7 @@ export default function ProjectBriefComposer() {
             <button onClick={cancel} className="ml-auto px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-2)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors">{t('cancel')}</button>
           ) : (
             <button onClick={generateBrief} disabled={!idea.trim() || !model || busy}
-              className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] shadow-xs disabled:opacity-40 transition-all cursor-pointer">
+              className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] text-on-solid text-xs font-medium hover:bg-[var(--accent-hover)] shadow-xs disabled:opacity-40 transition-all cursor-pointer">
               <FiArrowUp size={12} /> {t(brief ? 'briefRegenerate' : 'briefGenerate')}
             </button>
           )}
@@ -124,7 +124,7 @@ export default function ProjectBriefComposer() {
             </button>
             <button onClick={startProject} disabled={!prompt.trim() || !model || busy}
               title={willReuseFolder ? t('briefStartInCurrent') : t('briefStartInNew')}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] disabled:opacity-40 cursor-pointer transition-colors">
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--accent)] text-on-solid text-xs font-medium hover:bg-[var(--accent-hover)] disabled:opacity-40 cursor-pointer transition-colors">
               {starting ? <FiLoader size={12} className="animate-spin" /> : <FiCornerDownLeft size={12} />}{t(starting ? 'briefStarting' : willReuseFolder ? 'briefStartInCurrent' : 'briefStartInNew')}
             </button>
           </div>

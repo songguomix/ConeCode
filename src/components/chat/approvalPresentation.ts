@@ -1,3 +1,4 @@
+import { needsApproval } from '../../stores/codeChanges.store';
 import type { CodeChange } from '../../stores/codeChanges.store';
 
 export function isCommandChange(change: CodeChange): boolean {
@@ -6,7 +7,7 @@ export function isCommandChange(change: CodeChange): boolean {
 
 /** Batch file actions must never bypass the dedicated command approval dialog. */
 export function pendingFileChanges(changes: CodeChange[]): CodeChange[] {
-  return changes.filter((change) => change.status === 'pending' && !isCommandChange(change));
+  return changes.filter((change) => needsApproval(change) && !isCommandChange(change));
 }
 
 /** Keep command dialogs scoped to the chat the user is currently viewing. */

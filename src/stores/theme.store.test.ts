@@ -17,11 +17,12 @@ async function openWindow(systemIsDark: boolean) {
   let dark = false;
   const classList = { toggle: (name: string, on: boolean) => { if (name === 'dark') dark = on; } };
   vi.stubGlobal('document', { documentElement: { classList } });
-  vi.stubGlobal('window', { matchMedia: () => system });
+  const renderer = Object.assign(new EventTarget(), { matchMedia: () => system });
+  vi.stubGlobal('window', renderer);
   runInNewContext(initialThemeScript, { document, localStorage, window });
   const firstPaintDark = dark;
   const { useThemeStore } = await import('./theme.store');
-  return { firstPaintDark, isDark: () => dark, store: useThemeStore, system };
+  return { firstPaintDark, isDark: () => dark, store: useThemeStore, system, renderer };
 }
 
 it.each([
@@ -55,4 +56,16 @@ it('follows system changes until a manual choice is saved and restores it on res
   expect(restarted.store.getState().theme).toBe('light');
   restarted.store.getState().setTheme('system');
   expect(restarted.isDark()).toBe(true);
+});
+
+
+it('updates an already open window after another window changes or clears the preference', async () => {
+  const ui = await openWindow(true);
+  const notify = (key: string | null) => ui.renderer.dispatchEvent(Object.assign(new Event('storage'), { key, storageArea: localStorage }));
+  localStorage.setItem('theme', 'light');
+  notify('theme');
+  expect(ui.store.getState()).toMatchObject({ theme: 'light', resolved: 'light' });
+  localStorage.removeItem('theme');
+  notify(null);
+  expect(ui.store.getState()).toMatchObject({ theme: 'system', resolved: 'dark' });
 });

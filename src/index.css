@@ -5,24 +5,30 @@
 :root {
   color-scheme: light;
   /* Claude-inspired light: warm cream palette with terracotta accent. */
-  --bg-0: #FAF6F1;
+  --bg-0: #FAF7F2;
   --bg-1: #F0EBE3;
-  --bg-2: #FFFFFF;
+  --bg-2: #FFFDF9;
   --bg-3: #EDE8E0;
   --bg-4: #DDD7CE;
   --text-primary: #1A1612;
-  --text-secondary: #6B6560;
-  --text-muted: #716B65;
-  --accent: #C96442;
-  --accent-hover: #B85A3A;
+  --text-secondary: #534D47;
+  --text-muted: #625B54;
+  --accent: #99442E;
+  --accent-hover: #823824;
+  --on-solid: #FFFFFF;
+  --selection: #EBC8B8;
+  --scrim: rgb(42 33 25 / 32%);
+  --confirm-blue: #375FBE;
+  --confirm-blue-hover: #2D50A5;
+  --on-confirm: #FFFFFF;
   --accent-soft: rgba(201, 100, 66, 0.10);
-  --border: #E8E2DA;
-  --success: #2D8A56;
-  --error: #C43E2E;
-  --warning: #B8762B;
-  --glass: rgba(255, 255, 255, 0.94);
-  --glass-card: rgba(255, 255, 255, 0.94);
-  --glass-surface: rgba(250, 246, 241, 0.97);
+  --border: #DFD8CF;
+  --success: #28683F;
+  --error: #A7372B;
+  --warning: #855116;
+  --glass: rgba(255, 253, 249, 0.96);
+  --glass-card: rgba(255, 253, 249, 0.96);
+  --glass-surface: rgba(255, 253, 249, 0.98);
   --glass-subtle: rgba(255, 255, 255, 0.88);
   --glass-border: rgba(81, 59, 39, 0.12);
   --glass-highlight: rgba(255, 255, 255, 0.65);
@@ -41,37 +47,43 @@
   --accent-border: #F0D8D0;
 
   /* Syntax palette — warm light */
-  --syntax-keyword: #9D4EDD;
-  --syntax-string: #C96442;
-  --syntax-number: #2D8A56;
-  --syntax-comment: #9B9590;
+  --syntax-keyword: #80449B;
+  --syntax-string: #99442E;
+  --syntax-number: #28683F;
+  --syntax-comment: #68615B;
   --syntax-property: #3D6BA8;
   --syntax-function: #8B6340;
-  --syntax-type: #267F99;
-  --syntax-constant: #9D4EDD;
+  --syntax-type: #23697C;
+  --syntax-constant: #80449B;
 }
 
 .dark {
   color-scheme: dark;
   /* Claude-inspired dark: warm dark surface with lighter terracotta accent. */
-  --bg-0: #1A1915;
-  --bg-1: #14130F;
-  --bg-2: #242320;
-  --bg-3: #2E2D28;
-  --bg-4: #3A3833;
+  --bg-0: #1B1917;
+  --bg-1: #161513;
+  --bg-2: #282522;
+  --bg-3: #35302B;
+  --bg-4: #423C36;
   --text-primary: #F0EDE8;
-  --text-secondary: #A5A09A;
-  --text-muted: #A09A92;
-  --accent: #DA7756;
-  --accent-hover: #E88A6A;
+  --text-secondary: #C4BAB0;
+  --text-muted: #B3A99E;
+  --accent: #E49778;
+  --accent-hover: #EDAA91;
+  --on-solid: #231912;
+  --selection: #674538;
+  --scrim: rgb(8 7 6 / 62%);
+  --confirm-blue: #9EB8FF;
+  --confirm-blue-hover: #B4C9FF;
+  --on-confirm: #152347;
   --accent-soft: rgba(218, 119, 86, 0.15);
-  --border: #353330;
-  --success: #4AAA6F;
-  --error: #E05A4A;
-  --warning: #D4993E;
+  --border: #484139;
+  --success: #85C89B;
+  --error: #ED8D7E;
+  --warning: #DBB274;
   --glass: rgba(26, 25, 21, 0.96);
-  --glass-card: rgba(36, 35, 32, 0.96);
-  --glass-surface: rgba(20, 19, 15, 0.98);
+  --glass-card: rgba(40, 37, 34, 0.96);
+  --glass-surface: rgba(46, 42, 38, 0.98);
   --glass-subtle: rgba(26, 25, 21, 0.90);
   --glass-border: rgba(255, 255, 255, 0.12);
   --glass-highlight: rgba(255, 255, 255, 0.10);
@@ -89,9 +101,9 @@
 
   /* Syntax palette — warm dark */
   --syntax-keyword: #C9A0DC;
-  --syntax-string: #DA7756;
+  --syntax-string: #E49778;
   --syntax-number: #A0D4B5;
-  --syntax-comment: #706B65;
+  --syntax-comment: #AEA49A;
   --syntax-property: #8BB8E8;
   --syntax-function: #D4B896;
   --syntax-type: #6DC9B0;
@@ -133,7 +145,7 @@
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
-::selection { background: var(--accent-soft); }
+::selection { background: var(--selection); color: var(--text-primary); }
 .ff-mono { font-family: var(--font-mono); }
 .ff-serif, .font-serif, .font-song {
   font-family: var(--font-serif);

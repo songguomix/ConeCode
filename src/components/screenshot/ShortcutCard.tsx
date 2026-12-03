@@ -91,7 +91,7 @@ export default function ShortcutCard({ t }: { t: (k: string) => string }) {
           )}
           <button
             onClick={() => void start()}
-            className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[#e88a6a] text-white text-xs font-medium hover:opacity-95 shadow-2xs transition-all cursor-pointer"
+            className="px-3.5 py-1.5 rounded-xl bg-[var(--accent)] text-on-solid text-xs font-medium hover:opacity-95 shadow-2xs transition-all cursor-pointer"
           >
             {t('screenshotTakeNow')}
           </button>

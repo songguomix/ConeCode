@@ -247,6 +247,8 @@ function resumeRsiExecution(convId: string): boolean {
 export interface StreamRunState {
   /** Temporary approval policy for this RSI execution only. */
   rsiAutoApproval?: boolean;
+  /** Display-only row at the compaction boundary until the summary is saved. */
+  pendingSummary?: Message;
   content: string;
   reasoningContent: string;
   status: 'thinking' | 'writing' | null;
@@ -310,11 +312,11 @@ function flushRunDeltas() {
       const current = runs[convId];
       if (!current) continue; // run ended mid-frame — drop the rest
       const next: StreamRunState = {
+        ...current,
         content: d.text ? current.content + d.text : current.content,
         reasoningContent: d.reasoning ? current.reasoningContent + d.reasoning : current.reasoningContent,
         status: d.status !== undefined ? d.status : current.status,
         toolName: d.toolName !== undefined ? d.toolName : current.toolName,
-        retry: current.retry,
         streamedTokens: (current.streamedTokens ?? 0) + (d.addedTokens || 0),
       };
       if (
@@ -337,13 +339,13 @@ function flushRunDeltas() {
 }
 
 /** Register a new run for `convId`, replacing any stale entry. */
-function startRun(convId: string): AbortController {
+function startRun(convId: string, pendingSummary?: Message): AbortController {
   const controller = new AbortController();
   runControllers.set(convId, controller);
   runFinishReasons.set(convId, null);
   pendingRunDeltas.delete(convId);
   useChatStore.setState((s) => ({
-    streamingRuns: { ...s.streamingRuns, [convId]: { ...EMPTY_RUN, status: 'thinking' } },
+    streamingRuns: { ...s.streamingRuns, [convId]: pendingSummary ? { ...EMPTY_RUN, pendingSummary } : { ...EMPTY_RUN, status: 'thinking' } },
     isStreaming: true,
     // A fresh turn supersedes the stalled one.
     continuableConvId: s.continuableConvId === convId ? null : s.continuableConvId,
@@ -561,7 +563,7 @@ function screenshotParts(images: string[]): any[] {
 }
 
 interface FileAction {
-  action: 'read_file' | 'list_dir' | 'ask_user' | 'edit_file' | 'create_file' | 'create_dir' | 'delete' | 'rename' | 'copy' | 'exec' | 'open_app' | 'open_path' | 'system_info' | 'perf_snapshot' | 'perf_monitor' | 'perf_inspect' | 'cost_snapshot' | 'run_background' | 'background_status' | 'search' | 'glob' | 'update_todos' | 'git_status' | 'git_diff' | 'web_fetch' | 'web_search' | 'download' | 'mcp_call' | 'spawn_agent' | 'use_skill' | 'computer' | 'github_push'
+  action: 'read_file' | 'view_image' | 'list_dir' | 'ask_user' | 'edit_file' | 'create_file' | 'create_dir' | 'delete' | 'rename' | 'copy' | 'exec' | 'open_app' | 'open_path' | 'system_info' | 'perf_snapshot' | 'perf_monitor' | 'perf_inspect' | 'cost_snapshot' | 'run_background' | 'background_status' | 'search' | 'glob' | 'update_todos' | 'git_status' | 'git_diff' | 'web_fetch' | 'web_search' | 'download' | 'mcp_call' | 'spawn_agent' | 'use_skill' | 'computer' | 'github_push'
     | 'page_navigate' | 'page_snapshot' | 'page_click' | 'page_fill' | 'page_eval' | 'page_console' | 'remember' | 'memory_search'
     | 'generate_image'
     | 'auto_screenshot'
@@ -634,7 +636,7 @@ interface FileAction {
 // react to (so the agent loop should run another turn). Everything else is
 // either deferred for user confirmation or terminal.
 const INFO_ACTIONS = new Set([
-  'read_file', 'list_dir', 'create_file', 'create_dir', 'open_app', 'open_path', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'background_status', 'search', 'glob', 'update_todos', 'git_status', 'git_diff', 'web_fetch', 'web_search', 'download', 'mcp_call', 'spawn_agent', 'use_skill', 'github_push', 'github_release',
+  'read_file', 'view_image', 'list_dir', 'create_file', 'create_dir', 'open_app', 'open_path', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'background_status', 'search', 'glob', 'update_todos', 'git_status', 'git_diff', 'web_fetch', 'web_search', 'download', 'mcp_call', 'spawn_agent', 'use_skill', 'github_push', 'github_release',
   'page_navigate', 'page_snapshot', 'page_click', 'page_fill', 'page_eval', 'page_console', 'remember', 'memory_search', 'generate_image', 'auto_screenshot',
 ]);
 
@@ -642,14 +644,14 @@ const INFO_ACTIONS = new Set([
 // turn, they can safely run together. Mixed read/write batches stay sequential
 // because a later call may depend on an earlier mutation.
 const INDEPENDENT_READ_ACTIONS = new Set([
-  'read_file', 'list_dir', 'search', 'glob', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'background_status', 'git_status', 'git_diff',
+  'read_file', 'view_image', 'list_dir', 'search', 'glob', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'background_status', 'git_status', 'git_diff',
   'web_fetch', 'web_search', 'use_skill', 'memory_search',
 ]);
 
 // Every action name the executor understands (superset of INFO_ACTIONS). Used to
 // recognize BARE JSON action objects without mistakenly wrapping unrelated JSON.
 const KNOWN_ACTIONS = new Set([
-  'read_file', 'list_dir', 'ask_user', 'edit_file', 'create_file', 'create_dir',
+  'read_file', 'view_image', 'list_dir', 'ask_user', 'edit_file', 'create_file', 'create_dir',
   'delete', 'rename', 'copy', 'exec', 'open_app', 'open_path', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'run_background', 'background_status', 'search', 'glob', 'update_todos', 'git_status', 'git_diff', 'web_fetch', 'web_search', 'download', 'mcp_call', 'spawn_agent', 'use_skill', 'computer', 'github_push',
   'page_navigate', 'page_snapshot', 'page_click', 'page_fill', 'page_eval', 'page_console', 'remember', 'memory_search', 'generate_image', 'auto_screenshot', 'github_release',
 ]);
@@ -1180,7 +1182,32 @@ async function executeIndependentRead(
   action: FileAction,
   ws: TaskWorkspace,
   scope?: string,
-): Promise<{ result: string; succeeded: boolean }> {
+  supportsVision = true,
+): Promise<{ result: string; succeeded: boolean; image?: string }> {
+  if (action.action === 'view_image' || (action.action === 'read_file' && /\.(png|jpe?g|gif|webp|bmp|ico|avif|tiff?|heic)$/i.test(action.path || ''))) {
+    const inputPath = action.path?.trim();
+    if (!inputPath) return { result: 'Error: Provide a local image path.', succeeded: false };
+    const absolute = /^(?:[a-z]:[\\/]|[\\/])/i.test(inputPath);
+    if (!absolute && !ws.rootPath) return { result: 'Error: Provide an absolute image path or open a project.', succeeded: false };
+    const path = absolute ? inputPath : ws.rootPath!.replace(/[\\/]$/, '') + '/' + inputPath;
+    if (!supportsVision) return { result: 'Error: This model cannot view images. Choose a vision-capable model.', succeeded: false };
+    if (!/\.(png|jpe?g|gif|webp)$/i.test(path)) return { result: 'Error: Choose a PNG, JPEG, GIF or WebP image.', succeeded: false };
+    const file = await window.electronAPI.fs.stat(path);
+    if (!file?.isFile) return { result: `Error: Could not read image ${path}`, succeeded: false };
+    if (file.size > 5 * 1024 * 1024) return { result: 'Error: This image exceeds 5 MiB. Resize it before viewing.', succeeded: false };
+    const image = await window.electronAPI.fs.readFileBase64(path);
+    if (!image || !/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]/.test(image)) {
+      return { result: `Error: Could not read image ${path}`, succeeded: false };
+    }
+    const decoded = new Image();
+    decoded.src = image;
+    try {
+      await decoded.decode();
+    } catch {
+      return { result: `Error: Could not decode image ${path}`, succeeded: false };
+    }
+    return { result: `Image from ${path} is attached for visual inspection.`, succeeded: true, image };
+  }
   if (isPerfSnapshot(action.action)) return runPerfSnapshot();
   const result = await readToolText(action, ws, scope);
   return { result, succeeded: !/^Error:/i.test(result) };
@@ -1474,7 +1501,10 @@ function normalizeToolArguments(raw: unknown): Record<string, any> {
  * but it stands for everything up to `summaryUpToId` — so both the transcript
  * and the request have to show it THERE, not at the end.
  */
-export function orderForDisplay(messages: Message[]): Message[] {
+export function orderForDisplay(messages: Message[], pendingSummary?: Message): Message[] {
+  if (pendingSummary && !messages.some((m) => m.id === pendingSummary.id)) {
+    messages = [...messages, pendingSummary];
+  }
   if (!messages.some((m) => m.isSummary)) return messages;
   const summaries = messages.filter((m) => m.isSummary);
   const rest = messages.filter((m) => !m.isSummary);
@@ -1573,6 +1603,7 @@ function modelVisibleContent(message: Message, costLock: boolean): string {
 
 interface AnchoredRuntimeContext {
   afterMessageId?: string;
+  observation?: 'archive' | 'evidence';
   message: ChatMessage;
 }
 
@@ -2173,6 +2204,7 @@ ${renderPromptToolList(promptToolset)}`;
     content: `# Tools
 ${callFormat}
 ${parallelRule}
+- In Work mode, the app applies the selected approval policy to tool calls. Submit the call directly instead of asking the user to approve it in chat. Use ask_user for missing task information.
 - Always use absolute paths.
 - update_todos REPLACES the entire list: resend every item with its current status and exactly one in_progress.
 - ${closingRule}${sandboxNote}`,
@@ -2365,7 +2397,7 @@ function formatContextFile(label: string, path: string, content: string, limit: 
 function markHistoryBoundary(messages: ChatMessage[], runtimeContexts: AnchoredRuntimeContext[] = []): ChatMessage[] {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
-    if (message.role === 'system' || runtimeContexts.some((context) => context.message === message)) continue;
+    if (message.role === 'system' || runtimeContexts.some((context) => !context.observation && context.message === message)) continue;
     const hasContent = typeof message.content === 'string' ? message.content.trim() : message.content.length;
     if (message.role === 'tool' || message.tool_calls?.length || hasContent) {
       return messages.map((item, index) => index === i
@@ -2385,7 +2417,7 @@ function runtimeMessageContent(parts: ContentPart[]): ChatMessage['content'] {
 
 // Read-only tools a research sub-agent is allowed to use.
 const SUB_AGENT_ACTIONS = new Set([
-  'read_file', 'list_dir', 'search', 'glob', 'git_status', 'git_diff', 'web_fetch', 'web_search', 'perf_snapshot', 'perf_monitor', 'perf_inspect',
+  'read_file', 'view_image', 'list_dir', 'search', 'glob', 'git_status', 'git_diff', 'web_fetch', 'web_search', 'perf_snapshot', 'perf_monitor', 'perf_inspect',
 ]);
 
 // The child owns an isolated provider stream and tool context. Only its final
@@ -2463,7 +2495,7 @@ async function investigateSubAgent(
 
   const howToCall = native
     ? 'Call the read-only tools you were given. Because they are all independent, issue SEVERAL in a single turn whenever you can — they run and return together, which covers far more ground within your step budget. When you have enough information, stop calling tools and reply with a plain-text Markdown report.'
-    : 'Emit ```json actions (one object per fenced block), chosen from: read_file, list_dir, search, glob, git_status, git_diff, web_fetch, web_search. Because these are all independent and read-only, batch several in a single turn whenever you can — they all run and return together, which lets you cover far more ground within your step budget. When you have enough information, STOP issuing actions and reply with a plain-text Markdown report (no json block).';
+    : 'Emit ```json actions (one object per fenced block), chosen from: read_file, view_image, list_dir, search, glob, git_status, git_diff, web_fetch, web_search. Because these are all independent and read-only, batch several in a single turn whenever you can — they all run and return together, which lets you cover far more ground within your step budget. When you have enough information, STOP issuing actions and reply with a plain-text Markdown report (no json block).';
 
   const sys = `You are a focused research sub-agent inside ConeCode. Investigate the assigned task using ONLY read-only tools, then return a concise findings report.
 
@@ -2517,11 +2549,11 @@ Workspace root: ${describeRoots(ws)}`;
     messages.push({ role: 'assistant', content, ...(toolCalls ? { tool_calls: toolCalls } : {}) });
 
     const results = await Promise.all(entries.map(async (entry) => {
-      if (!entry.action) return entry.error || 'Error: invalid tool call.';
+      if (!entry.action) return { result: entry.error || 'Error: invalid tool call.', image: undefined };
       try {
-        return (await executeIndependentRead(entry.action, ws, scope)).result;
+        return await executeIndependentRead(entry.action, ws, scope, model?.supportsVision !== false);
       } catch (error) {
-        return toolFailure(toolActionLabel(entry.action), error);
+        return { result: toolFailure(toolActionLabel(entry.action), error), image: undefined };
       }
     }));
 
@@ -2531,7 +2563,7 @@ Workspace root: ${describeRoots(ws)}`;
     const toolResults = entries.map((entry, index) => ({
       role: 'tool' as const,
       name: entry.label,
-      content: truncateToolResult(results[index] ?? 'Done (no output).', budget),
+      content: truncateToolResult(results[index].result, budget),
     }));
     await append(toolResults);
 
@@ -2545,6 +2577,9 @@ Workspace root: ${describeRoots(ws)}`;
         content: toolResults.map((result) => `Result for ${result.name}:\n${result.content}`).join('\n\n'),
       });
     }
+    const images = results.flatMap((result) => result.image ? [result.image] : []);
+    if (images.length) messages.push({ role: 'user', content: screenshotParts(images) });
+
   }
   return null;
 }
@@ -2621,31 +2656,52 @@ async function requestContextSummary(
   return extractStreamResult(result).content.trim();
 }
 
-async function saveContextSummary(
-  convId: string,
-  providerId: string,
-  modelId: string,
-  text: string,
-  summaryUpToId: string,
-): Promise<Message> {
-  const t = useLanguageStore.getState().t;
-  const summary: Message = {
-    id: uuidv4(),
-    conversationId: convId,
-    role: 'assistant',
-    content: `**📦 ${t('contextCompacted')}**\n\n${text}`,
-    modelId,
-    providerId,
-    createdAt: Date.now(),
-    isSummary: true,
-    summaryUpToId,
-  };
-  // Keep the transcript intact. The summary changes only the live context.
-  await window.electronAPI.message.create(summary);
-  useChatStore.setState((state) => state.activeConversationId === convId
-    ? { messages: [...state.messages, summary] }
-    : {});
-  return summary;
+function createSummaryRow(convId: string, providerId: string, modelId: string, summaryUpToId: string, summaryKind: 'auto' | 'manual') {
+  return {
+    id: uuidv4(), conversationId: convId, role: 'assistant', content: '', providerId, modelId,
+    createdAt: Date.now(), isSummary: true, summaryKind, summaryUpToId,
+  } satisfies Message;
+}
+
+async function compactRunHistory(
+  pending: ReturnType<typeof createSummaryRow>,
+  history: Message[],
+  contextWindow: number,
+  modelOutputLimit: number | undefined,
+  controller: AbortController,
+): Promise<Message | null> {
+  const { conversationId: convId, providerId, modelId, summaryKind } = pending;
+  const ownsRun = () => !controller.signal.aborted && runControllers.get(convId) === controller;
+  if (!ownsRun()) return null;
+  if (summaryKind === 'auto') patchRun(convId, { pendingSummary: pending });
+  let saved: Message | undefined;
+  try {
+    let content: string;
+    try {
+      content = await requestContextSummary(convId, providerId, modelId, history, contextWindow, modelOutputLimit, summaryKind === 'auto');
+    } catch (error) {
+      if (summaryKind === 'manual') throw error;
+      return null;
+    }
+    if (!content || !ownsRun()) return null;
+    const summary = { ...pending, content };
+    await window.electronAPI.message.create(summary);
+    saved = summary;
+    return summary;
+  } finally {
+    // Replace the marker in one update. An old request cannot clear a newer run's marker.
+    useChatStore.setState((state) => {
+      const run = state.streamingRuns[convId];
+      // Manual compaction owns the whole run. Keep its streaming reply hidden until endRun.
+      const clear = summaryKind === 'auto' && run?.pendingSummary?.id === pending.id;
+      const append = state.activeConversationId === convId && !state.messages.some((m) => m.id === pending.id) ? saved : undefined;
+      if (!clear && !append) return state;
+      return {
+        ...(clear && { streamingRuns: { ...state.streamingRuns, [convId]: { ...run, pendingSummary: undefined } } }),
+        ...(append && { messages: [...state.messages, append] }),
+      };
+    });
+  }
 }
 
 /**
@@ -2906,6 +2962,16 @@ async function runAgentLoopBody(
   const MAX_CONTINUATIONS = 3;
   /** Whole-iteration auto-retries used after the per-stream budget ran out. */
   let turnRetries = 0;
+  // Disk history omits tool pixels. Keep recent images with their original
+  // result ids so switching to another chat cannot drop a pending inspection.
+  const runImages = new Map<string, string[]>();
+  const persistToolResult = async (message: Message) => {
+    if (message.images?.length) {
+      runImages.set(message.id, message.images);
+      if (runImages.size > MAX_LIVE_CHAT_IMAGES) runImages.delete(runImages.keys().next().value!);
+    }
+    await persistMessage(message);
+  };
   let firstResponsePending = true;
   let goalFollowup = '';
   try {
@@ -2924,7 +2990,7 @@ async function runAgentLoopBody(
     for (let iteration = 0; ; iteration++) {
       if (abortController.signal.aborted || !ownsRun()) break;
       if (rsiExecuting) {
-        rsiCause = rsiCostStopReason() ?? rsiMonitor.failureStopReason();
+        rsiCause = rsiCostStopReason();
         if (rsiCause) break;
       }
 
@@ -2955,8 +3021,11 @@ async function runAgentLoopBody(
       // Once the user browses elsewhere, the visible message array belongs to
       // that other conversation. Reload this run's persisted transcript instead
       // of ever feeding the new chat into the background task.
-      const readConversationMessages = async () => get().activeConversationId === convId
-        ? get().messages : window.electronAPI.message.list(convId);
+      const readConversationMessages = async () => {
+        const messages = get().activeConversationId === convId ? get().messages : await window.electronAPI.message.list(convId);
+        return runImages.size ? messages.map((m) => !m.images?.length && runImages.has(m.id)
+          ? { ...m, images: runImages.get(m.id) } : m) : messages;
+      };
       let conversationMessages = await readConversationMessages();
       if (abortController.signal.aborted || !ownsRun()) break;
       const turnGoal = delegatedWorker ? undefined : useGoalStore.getState().goals[convId];
@@ -2998,6 +3067,18 @@ async function runAgentLoopBody(
         // so it is never diluted by other protocol text.
         ...(rsiDirection ? [{ role: 'system' as const, content: rsiDirection }] : []),
       ];
+      // Replay RSI observations at the turn that first saw them. Subsequent
+      // tool results can use the same history breakpoint as Work requests.
+      const observeContext = (observation: 'archive' | 'evidence', content: string) => {
+        const previous = [...runtimeContexts].reverse().find((item) => item.observation === observation);
+        if (!content || previous?.message.content === content) return;
+        runtimeContexts.push({
+          observation, afterMessageId: conversationMessages[conversationMessages.length - 1]?.id,
+          message: { role: 'user', content },
+        });
+      };
+      if (rsiHistory) observeContext('archive', rsiHistory);
+      if (rsiExecuting) observeContext('evidence', rsiMonitor.context());
       let history = buildApiMessages(conversationMessages, runtimeContexts);
       const provider = useProviderStore.getState().providers.find((item) => item.id === providerId);
       const resolvedEffort = resolveEffort(reasoningEffort, lastUserText(conversationMessages), selectedModel?.reasoningEfforts);
@@ -3015,17 +3096,22 @@ async function runAgentLoopBody(
       const compactHistory = async (force: boolean): Promise<boolean> => {
         const older = historyToCompact(conversationMessages, Math.floor(contextWindow * 0.45), force ? 1 : AUTO_COMPACT_KEEP_RECENT);
         if (!older.length) return false;
-        let text: string;
-        try {
-          text = await requestContextSummary(convId, providerId, modelId, older, contextWindow, selectedModel?.maxOutputTokens, true);
-        } catch {
-          // A failed summary leaves the transcript and the main request intact.
-          return false;
-        }
-        if (!text || !ownsRun() || abortController.signal.aborted) return false;
-        const summary = await saveContextSummary(convId, providerId, modelId, text, older[older.length - 1].id);
+        const row = createSummaryRow(convId, providerId, modelId, older[older.length - 1].id, 'auto');
+        const summary = await compactRunHistory(row, older, contextWindow, selectedModel?.maxOutputTokens, abortController);
+        if (!summary) return false;
         conversationMessages = await readConversationMessages();
         const compacted = new Set(older.map((message) => message.id));
+        // Keep only the newest compacted snapshot of each observation.
+        const retained = new Set<string>();
+        for (let i = runtimeContexts.length - 1; i >= 0; i--) {
+          const context = runtimeContexts[i];
+          if (!context.observation) continue;
+          if (context.afterMessageId && compacted.has(context.afterMessageId) && retained.has(context.observation)) {
+            runtimeContexts.splice(i, 1);
+          } else {
+            retained.add(context.observation);
+          }
+        }
         for (const context of runtimeContexts) {
           if (context.afterMessageId && compacted.has(context.afterMessageId)) context.afterMessageId = summary.id;
         }
@@ -3047,8 +3133,7 @@ async function runAgentLoopBody(
           text: 'Continue the interrupted task from the saved transcript. Preserve completed work and verify the current state before repeating any tool action whose result is missing.',
         });
         if (pursuingGoal && goalFollowup) context.push({ type: 'text', text: goalFollowup });
-        if (rsiHistory) context.push({ type: 'text', text: rsiHistory });
-        if (rsiExecuting) context.push({ type: 'text', text: `${rsiMonitor.context()}\n${rsiRecovery}`.trim() });
+        if (rsiRecovery) context.push({ type: 'text', text: rsiRecovery });
         const tail: ChatMessage[] = [];
         if (context.length > 0) {
           tail.push({
@@ -3406,16 +3491,12 @@ async function runAgentLoopBody(
         break;
       }
 
-      // A model can announce completion before seeing the result. Keep the
-      // unverified announcement out of the transcript and the screenshot.
-      const awaitingFinalCapture = rsiExecuting && !hasWork && !rsiCause
-        && finishReason() !== 'length' && rsiMonitor.needsFinalScreenshot();
       const assistantMsg: Message = {
         id: uuidv4(),
         conversationId: convId,
         role: 'assistant',
-        content: awaitingFinalCapture ? useLanguageStore.getState().t('autoScreenshotCapturing') : pursuingGoal ? finalContent.replace(/(?:^|\n)\[GOAL_COMPLETE\]\s*$/, '').trimEnd() : finalContent,
-        reasoning_content: awaitingFinalCapture ? undefined : finalReasoningContent || undefined,
+        content: pursuingGoal ? finalContent.replace(/(?:^|\n)\[GOAL_COMPLETE\]\s*$/, '').trimEnd() : finalContent,
+        reasoning_content: finalReasoningContent || undefined,
         modelId,
         providerId,
         createdAt: Date.now(),
@@ -3427,13 +3508,13 @@ async function runAgentLoopBody(
         completionTokens: stitch.completionTokens || undefined,
         cacheHitTokens: stitch.cacheUsageSegments === stitch.segments ? stitch.cacheHitTokens : undefined,
         toolCalls: nativeCalls.length ? nativeCalls : undefined,
-        thinkingBlocks: awaitingFinalCapture ? undefined : stitch.thinkingBlocks,
-        ...(backgroundTask && !hasWork && !awaitingFinalCapture && !pursuingGoal && !rsiExecuting
+        thinkingBlocks: stitch.thinkingBlocks,
+        ...(backgroundTask && !hasWork && !pursuingGoal && !rsiExecuting
           && finishReason() !== 'length' && !get().queuedMessages[convId]?.some((message) => message.steer)
           ? { backgroundFinal: true } : {}),
       };
       await window.electronAPI.message.create(assistantMsg);
-      if (ownsRun()) patchRun(convId, { content: '', reasoningContent: '' });
+      if (ownsRun()) patchRun(convId, { content: '', reasoningContent: '', toolName: null });
       set((s) => s.activeConversationId === convId
         ? { messages: [...s.messages, assistantMsg] }
         : {});
@@ -3466,15 +3547,6 @@ async function runAgentLoopBody(
       if (pending.length === 0) {
         if (rsiCause) break;
         if (finishReason() !== 'length' && await appendSteering()) continue;
-        if (rsiExecuting && finishReason() !== 'length' && !abortController.signal.aborted && ownsRun()
-          && rsiMonitor.takeFinalScreenshotRequest()) {
-          // Use the regular plugin executor. This is a program-requested
-          // screenshot, so it has no provider tool_call_id.
-          const preferred = useAutoScreenshotStore.getState().config.defaultTarget;
-          pending.push({ action: { action: 'auto_screenshot', target: preferred === 'preview' ? 'preview' : 'window' } });
-        }
-      }
-      if (pending.length === 0) {
         if (pursuingGoal && !abortController.signal.aborted && ownsRun()) {
           const current = useGoalStore.getState().goals[convId];
           if (current?.status !== 'running') break;
@@ -3527,7 +3599,7 @@ async function runAgentLoopBody(
             continue;
           }
           if (decision === 'complete') rsiOutcome = 'completed';
-          else rsiCause = `RSI stopped with incomplete verification after two recovery attempts. ${rsiMonitor.nextVerificationHint()}`;
+          else rsiCause = rsiMonitor.nextVerificationHint();
         } else if (rsiExecuting) rsiCause = 'RSI output was truncated before completion.';
         break;
       }
@@ -3569,7 +3641,7 @@ async function runAgentLoopBody(
           const action = entry.action!;
           const label = toolActionLabel(action);
           try {
-            return { call: entry.call, label, ...await executeIndependentRead(action, ws, convId) };
+            return { call: entry.call, label, ...await executeIndependentRead(action, ws, convId, selectedModel?.supportsVision !== false) };
           } catch (error) {
             return { call: entry.call, label, result: toolFailure(label, error), succeeded: false };
           }
@@ -3581,7 +3653,7 @@ async function runAgentLoopBody(
 
       // A batch made entirely of independent reads is genuinely parallel. Keep
       // result ordering stable so each native call id still receives its result.
-      const parallelReadBatch = !costBlocked && pending.length > 1 && pending.every(
+      const parallelReadBatch = !isChatMode && !costBlocked && pending.length > 1 && pending.every(
         (entry) => !!entry.action && INDEPENDENT_READ_ACTIONS.has(entry.action.action),
       );
       if (parallelReadBatch) {
@@ -3690,17 +3762,17 @@ async function runAgentLoopBody(
           pendingNote: string,
         ): Promise<string> => {
           if (abortController.signal.aborted || !ownsRun()) return 'Skipped because this execution was stopped.';
-          const id = await codeChangesStore.addChange({ ...changeCtx, ...data });
-          if (abortController.signal.aborted || !ownsRun()) {
-            codeChangesStore.discardMessageApprovals(convId, new Set([assistantMsg.id]));
-            return 'Skipped because this execution was stopped.';
-          }
           const approvalMode = runBuffer().rsiAutoApproval ? 'fullAuto' : effectiveApprovalMode();
-          if (!options.recoveringApproval && shouldAutoApprove(approvalMode, data.kind)) {
-            const outcome = await codeChangesStore.autoApply(id);
+          if ((approvalMode === 'fullAuto' || !options.recoveringApproval) && shouldAutoApprove(approvalMode, data.kind)) {
+            const outcome = await codeChangesStore.autoApply({ ...changeCtx, ...data });
             observe(action, outcome.result ?? '', outcome.success);
             shouldContinue = true;
             return outcome.result || pendingNote;
+          }
+          await codeChangesStore.addChange({ ...changeCtx, ...data });
+          if (abortController.signal.aborted || !ownsRun()) {
+            codeChangesStore.discardMessageApprovals(convId, new Set([assistantMsg.id]));
+            return 'Skipped because this execution was stopped.';
           }
           awaitingUserAction = true;
           return pendingNote;
@@ -3724,11 +3796,12 @@ async function runAgentLoopBody(
             break;
           }
           switch (action.action) {
-          case 'read_file': {
-            const fileContent = await window.electronAPI.fs.readFile(action.path!);
-            result = fileContent !== null
-              ? `Contents of ${action.path}:\n${fileContent}`
-              : `Error: Could not read file ${action.path}`;
+          case 'read_file':
+          case 'view_image': {
+            const read = await executeIndependentRead(action, ws, convId, selectedModel?.supportsVision !== false);
+            result = read.result;
+            image = read.image;
+            infoSucceeded = read.succeeded;
             break;
           }
           case 'list_dir': {
@@ -3755,7 +3828,7 @@ async function runAgentLoopBody(
               result = 'Skipped because this execution was stopped.';
               break;
             }
-            const changeId = await codeChangesStore.addChange({
+            const outcome = await codeChangesStore.autoApply({
               ...changeCtx,
               // Overwriting an existing file is an edit — keeping its previous
               // content is what makes that case reversible.
@@ -3767,12 +3840,6 @@ async function runAgentLoopBody(
                 ? `AI overwrote ${action.path!.split('/').pop()}`
                 : `AI created ${action.path!.split('/').pop()}`,
             });
-            if (abortController.signal.aborted || !ownsRun()) {
-              codeChangesStore.discardMessageApprovals(convId, new Set([assistantMsg.id]));
-              result = 'Skipped because this execution was stopped.';
-              break;
-            }
-            const outcome = await codeChangesStore.autoApply(changeId);
             const ok = outcome.success;
             result = ok ? `File created: ${action.path}` : `Error: Could not create file ${action.path}`;
             // If the agent just wrote project memory or a custom command (e.g.
@@ -3998,6 +4065,10 @@ async function runAgentLoopBody(
               result = 'Error: the Official Auto-Screenshot plugin is disabled. Enable it in Settings → Plugins first.';
               break;
             }
+            if (selectedModel?.supportsVision === false) {
+              result = 'Error: auto_screenshot requires a vision-capable model to inspect the captured image.';
+              break;
+            }
             const target = (['auto', 'window', 'preview', 'screen'].includes(String(action.target)) ? action.target : undefined) as 'auto' | 'window' | 'preview' | 'screen' | undefined;
             const delayMs = typeof action.delay_ms === 'number' && Number.isFinite(action.delay_ms) ? action.delay_ms : undefined;
             const label = typeof action.label === 'string' && action.label.trim() ? action.label.trim() : undefined;
@@ -4019,10 +4090,6 @@ async function runAgentLoopBody(
             }
             if (rsiExecuting && requestedTarget !== 'auto' && shot.item.target !== requestedTarget) {
               result = `Error: auto_screenshot captured the ${shot.item.target} instead of the requested ${requestedTarget}. Make the requested target visible and capture it again.`;
-              break;
-            }
-            if (rsiExecuting && selectedModel?.supportsVision === false) {
-              result = 'Error: auto_screenshot captured an image, but the selected model does not support image input. Switch to a vision-capable model and capture again for verification. The image is available for manual inspection in the Auto-Screenshot plugin history.';
               break;
             }
             infoSucceeded = true;
@@ -4425,7 +4492,7 @@ async function runAgentLoopBody(
             ...(backgroundTask && index === outcomes.length - 1 && (backgroundWait === 'approval' || backgroundWait === 'delegation')
               ? { backgroundWait } : {}),
           };
-          await persistMessage(toolMsg);
+          await persistToolResult(toolMsg);
           toolMsgs.push(toolMsg);
         }
         if (toolMsgs.length > 0) {
@@ -4445,7 +4512,7 @@ async function runAgentLoopBody(
           images: outcomes.map((o) => o.image).filter((img): img is string => !!img),
           ...(backgroundTask && (backgroundWait === 'approval' || backgroundWait === 'delegation') ? { backgroundWait } : {}),
         };
-        await persistMessage(toolMsg);
+        await persistToolResult(toolMsg);
         set((s) => s.activeConversationId === convId ? { messages: [...s.messages, toolMsg] } : {});
       }
 
@@ -5592,20 +5659,20 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     // lossiness, so only the messages still being sent are compacted.
     const msgs = contextMessagesForUsage(get().messages);
     if (msgs.length < 2) return;
-    const abortController = startRun(convId);
+    const row = createSummaryRow(convId, providerId, modelId, msgs[msgs.length - 1].id, 'manual');
+    const abortController = startRun(convId, row);
     set({ error: null });
     try {
       const { useModelStore } = await import('./model.store');
       if (abortController.signal.aborted || runControllers.get(convId) !== abortController) return;
       const model = useModelStore.getState().models.get(providerId)?.find((item) => item.id === modelId);
       const contextWindow = effectiveContextWindow(model?.contextWindow, useSettingsStore.getState().fullContext, model?.hasContextWindowOverride);
-      const summary = await requestContextSummary(convId, providerId, modelId, msgs, contextWindow, model?.maxOutputTokens, false);
+      const summary = await compactRunHistory(row, msgs, contextWindow, model?.maxOutputTokens, abortController);
       if (abortController.signal.aborted || runControllers.get(convId) !== abortController) return;
       if (!summary) {
         if (get().activeConversationId === convId) set({ error: useLanguageStore.getState().t('compactFailed') });
         return;
       }
-      await saveContextSummary(convId, providerId, modelId, summary, msgs[msgs.length - 1].id);
     } catch (e: any) {
       if (!abortController.signal.aborted && get().activeConversationId === convId) set({ error: e?.message || String(e) });
     } finally {

@@ -95,7 +95,7 @@ export default function RsiConversationList() {
           disabled={creating}
           title={t('rsiConvNew')}
           aria-label={t('rsiConvNew')}
-          className="w-8 h-8 rounded-xl flex items-center justify-center bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white transition-colors disabled:opacity-50 shrink-0 cursor-pointer disabled:cursor-not-allowed"
+          className="w-8 h-8 rounded-xl flex items-center justify-center bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-on-solid transition-colors disabled:opacity-50 shrink-0 cursor-pointer disabled:cursor-not-allowed"
         >
           {creating ? <FiLoader size={15} className="animate-spin" /> : <FiPlus size={15} />}
         </button>

@@ -1,8 +1,11 @@
+import ContextSummary from './ContextSummary';
+import { needsApproval } from '../../stores/codeChanges.store';
 import { memo, useRef, useEffect, useState, useMemo, useCallback, Fragment } from 'react';
-import { FiMap, FiPlay, FiEdit3, FiChevronDown, FiChevronRight, FiX } from 'react-icons/fi';
+import { FiMap, FiPlay, FiEdit3, FiX } from 'react-icons/fi';
 import { useChatStore, useLanguageStore, useCodeChangesStore, useWorkspaceStore, useModelStore, useSettingsStore, useUIStore } from '../../stores';
 import { orderForDisplay } from '../../stores/chat.store';
 import type { CodeChange } from '../../stores/codeChanges.store';
+import ActivityDisclosure from './ActivityDisclosure';
 import ChatInput from './ChatInput';
 import MessageBubble from './MessageBubble';
 import StreamingReply from './StreamingReply';
@@ -18,7 +21,7 @@ import AgentHome from '../home/AgentHome';
 import NewChatHero from './NewChatHero';
 import { commandsForConversation } from './approvalPresentation';
 import { formatUSD, messageCost } from '../../core/pricing/cost';
-import { completedWorkProcesses } from './workProcess';
+import { transcriptProcesses } from './workProcess';
 import { responseHealth } from '../../core/model/responseHealth';
 import { useConversationChanges } from './useConversationChanges';
 
@@ -30,6 +33,7 @@ function ChatView() {
   // Live tokens only update StreamingReply. History and the composer need to
   // know when a run starts or ends, rather than on every streaming frame.
   const isStreaming = useChatStore((s) => !!activeConversationId && !!s.streamingRuns[activeConversationId]);
+  const pendingSummary = useChatStore((s) => activeConversationId ? s.streamingRuns[activeConversationId]?.pendingSummary : undefined);
   const error = useChatStore((s) => s.error);
   const clearError = useChatStore((s) => s.clearError);
   const { t } = useLanguageStore();
@@ -50,7 +54,7 @@ function ChatView() {
   const [dismissedSuggestionId, setDismissedSuggestionId] = useState<string | null>(null);
   // Compaction hides messages from the MODEL, never from the user. They stay
   // right where they were, folded behind the summary and one click away.
-  const [showCompacted, setShowCompacted] = useState(false);
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
   const [expandedProcesses, setExpandedProcesses] = useState<Set<string>>(() => new Set());
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const onEditMessage = useCallback((id: string) => setEditingMessageId(id), []);
@@ -60,17 +64,19 @@ function ChatView() {
     setEditingMessageId(null);
     setExpandedProcesses(new Set());
     setDismissedSuggestionId(null);
-    setShowCompacted(false);
+    setExpandedHistoryId(null);
     setPlanDismissedId(null);
   }, [activeConversationId]);
-  const messages = useMemo(() => orderForDisplay(rawMessages), [rawMessages]);
+  const messages = useMemo(() => orderForDisplay(rawMessages, pendingSummary), [rawMessages, pendingSummary]);
   const isNewChat = viewMode === 'chat' && messages.length === 0;
-  const compactedIds = useMemo(() => {
-    const lastSummaryIdx = messages.map((m) => !!m.isSummary).lastIndexOf(true);
-    return lastSummaryIdx === -1
-      ? new Set<string>()
-      : new Set(messages.slice(0, lastSummaryIdx).map((m) => m.id));
+  const { summaryId, compactedIds } = useMemo(() => {
+    const last = messages.map((m) => !!m.isSummary).lastIndexOf(true);
+    return {
+      summaryId: messages[last]?.id,
+      compactedIds: new Set(last < 0 ? [] : messages.slice(0, last).map((m) => m.id)),
+    };
   }, [messages]);
+  const showCompacted = !!summaryId && expandedHistoryId === summaryId;
   const modelTable = useModelStore((s) => s.models);
   // Running conversation cost: only turns with split counts AND known live
   // pricing count in — anything else renders nothing, never a guess.
@@ -88,21 +94,23 @@ function ChatView() {
   // A folded message whose approval card is still unresolved must stay visible:
   // hiding it left the agent waiting on an approval the user could not reach.
   const changes = useConversationChanges();
-  const { changesByMessage, awaitingApproval } = useMemo(() => {
+  const { changesByMessage, awaitingApproval, runningCommands } = useMemo(() => {
     const changesByMessage = new Map<string, CodeChange[]>();
+    const runningCommands = new Set<string>();
     const awaitingApproval = new Set<string>();
     for (const change of changes) {
       if (!change.messageId) continue;
       const existing = changesByMessage.get(change.messageId);
       if (existing) existing.push(change);
       else changesByMessage.set(change.messageId, [change]);
-      if (change.status === 'pending') awaitingApproval.add(change.messageId);
+      if (change.executing) runningCommands.add(change.messageId);
+      else if (change.status === 'pending') awaitingApproval.add(change.messageId);
     }
-    return { changesByMessage, awaitingApproval };
+    return { changesByMessage, awaitingApproval, runningCommands };
   }, [changes]);
   const workProcesses = useMemo(
-    () => viewMode === 'work' ? completedWorkProcesses(messages, isStreaming || !!error, awaitingApproval) : [],
-    [viewMode, messages, isStreaming, error, awaitingApproval],
+    () => transcriptProcesses(messages, isStreaming, awaitingApproval, viewMode === 'work' && !error, runningCommands),
+    [viewMode, messages, isStreaming, error, awaitingApproval, runningCommands],
   );
   const processByMessage = useMemo(() => {
     const index = new Map<string, typeof workProcesses[number]>();
@@ -122,7 +130,7 @@ function ChatView() {
     [changes, activeConversationId, visibleMessageIds],
   );
   const pendingCommandSignature = conversationCommands
-    .filter((change) => change.status === 'pending')
+    .filter(needsApproval)
     .map((change) => change.id)
     .join(',');
   const reviewCommand = conversationCommands.find((change) => change.id === reviewCommandId) || null;
@@ -174,7 +182,7 @@ function ChatView() {
       return;
     }
 
-    const firstPending = conversationCommands.find((change) => change.status === 'pending');
+    const firstPending = conversationCommands.find(needsApproval);
     if (firstPending && !reviewCommand) {
       setReviewCommandId(firstPending.id);
     } else if (!firstPending && reviewCommand?.status === 'pending') {
@@ -230,7 +238,7 @@ function ChatView() {
     if (!lastMsg || lastMsg.role !== 'assistant' || lastMsg.id === lastProcessedRef.current) return;
     lastProcessedRef.current = lastMsg.id;
 
-    if (lastMsg.content.includes('```json')) return;
+    if (approvalMode === 'fullAuto' || lastMsg.toolCalls?.length || lastMsg.content.includes('```json')) return;
 
     const codeBlocks = extractCodeBlocks(lastMsg.content);
     if (codeBlocks.length > 0 && selectedFile && fileContent) {
@@ -313,54 +321,35 @@ function ChatView() {
             {messages.length === 0 && <AgentHome />}
 
         {messages.map((msg, i) => {
-          const hidden = compactedIds.has(msg.id) && !showCompacted && !awaitingApproval.has(msg.id);
-          if (hidden) return null;
+          const hidden = compactedIds.has(msg.id) && !showCompacted && !awaitingApproval.has(msg.id) && !runningCommands.has(msg.id);
+          if (hidden || msg.id === latestQuestionMessage?.id) return null;
           const process = processByMessage.get(msg.id);
-          const processOpen = !!process && expandedProcesses.has(process.finalId);
+          const processOpen = !!process && expandedProcesses.has(process.startId);
           if (process && !processOpen && process.startId !== msg.id) return null;
           const attachedChanges = changesByMessage.get(msg.id);
           return (
             <Fragment key={msg.id}>
               {process?.startId === msg.id && (
-                <button
-                  type="button"
-                  aria-expanded={processOpen}
-                  onClick={() => setExpandedProcesses((previous) => {
+                <ActivityDisclosure process={process} open={processOpen} content={msg.content}
+                  onToggle={() => setExpandedProcesses((previous) => {
                     const next = new Set(previous);
-                    if (next.has(process.finalId)) next.delete(process.finalId);
-                    else next.add(process.finalId);
+                    if (next.has(process.startId)) next.delete(process.startId);
+                    else next.add(process.startId);
                     return next;
                   })}
-                  className="mt-5 flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-3)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-                >
-                  {processOpen ? <FiChevronDown size={13} /> : <FiChevronRight size={13} />}
-                  <span>{t('workProcess')} · {process.messageIds.size}</span>
-                </button>
+                />
               )}
               {(!process || processOpen) && <>
 
-              {/* The fold marker sits exactly where the context was compacted. */}
-              {msg.isSummary && (
-                <button
-                  onClick={() => setShowCompacted((v) => !v)}
-                  className="mt-6 w-full flex items-center gap-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors"
-                >
-                  <span className="h-px flex-1 bg-[var(--border)]" />
-                  {showCompacted ? <FiChevronDown size={12} /> : <FiChevronRight size={12} />}
-                  <span>
-                    {showCompacted ? t('hideCompacted') : t('showCompacted')} ({compactedIds.size})
-                  </span>
-                  <span className="h-px flex-1 bg-[var(--border)]" />
-                </button>
-              )}
-              <MessageBubble
+              {msg.isSummary ? <ContextSummary message={msg} pending={msg === pendingSummary} historyOpen={showCompacted}
+                toggleHistory={msg.id === summaryId && compactedIds.size > 0 ? () => setExpandedHistoryId(showCompacted ? null : msg.id) : undefined} /> : <MessageBubble
                 message={msg}
                 isContinuation={i > 0 && isAiSide(messages[i - 1]) === isAiSide(msg)}
                 dimmed={compactedIds.has(msg.id)}
                 editing={editingMessageId === msg.id}
                 onEdit={onEditMessage}
                 onCancelEdit={onCancelEditMessage}
-              />
+              />}
               {attachedChanges && (
                 <MessageChanges changes={attachedChanges} onReviewCommand={setReviewCommandId} />
               )}
@@ -376,7 +365,7 @@ function ChatView() {
         )}
 
         {isStreaming && activeConversationId && (
-          <StreamingReply conversationId={activeConversationId} continues={streamContinues} onUpdate={scrollToBottom} />
+          <StreamingReply conversationId={activeConversationId} continues={streamContinues} activityVisible={!!lastMsg && processByMessage.get(lastMsg.id)?.running} onUpdate={scrollToBottom} />
         )}
 
         {error && (
@@ -404,7 +393,7 @@ function ChatView() {
             </button>
             <button
               onClick={approvePlan}
-              className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] transition-colors"
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs bg-[var(--accent)] text-on-solid hover:bg-[var(--accent-hover)] transition-colors"
             >
               <FiPlay size={11} /> {t('approvePlan')}
             </button>
@@ -426,18 +415,18 @@ function ChatView() {
             onClose={() => setReviewCommandId(null)}
             onComplete={() => {
               const nextPending = conversationCommands.find(
-                (c) => c.status === 'pending' && c.id !== reviewCommand.id,
+                (c) => needsApproval(c) && c.id !== reviewCommand.id,
               );
               setReviewCommandId(nextPending ? nextPending.id : null);
             }}
             pendingIndex={
               reviewCommand.status === 'pending'
                 ? conversationCommands
-                    .filter((c) => c.status === 'pending')
+                    .filter(needsApproval)
                     .findIndex((c) => c.id === reviewCommand.id)
                 : undefined
             }
-            totalPending={conversationCommands.filter((c) => c.status === 'pending').length}
+            totalPending={conversationCommands.filter(needsApproval).length}
           />
         </div>
       )}

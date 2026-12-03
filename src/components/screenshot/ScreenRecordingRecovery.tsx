@@ -27,7 +27,7 @@ export default function ScreenRecordingRecovery({ requestPermission, retry, retr
     <div className="mt-2 space-y-2 text-xs leading-relaxed text-[var(--text-muted)]">
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={busy} onClick={() => void run(requestPermission)}
-          className="rounded-lg bg-[var(--accent)] px-2.5 py-1 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50">
+          className="rounded-lg bg-[var(--accent)] px-2.5 py-1 font-medium text-on-solid hover:bg-[var(--accent-hover)] disabled:opacity-50">
           {t('rsiAskScreen')}
         </button>
         <button type="button" disabled={busy} onClick={() => void run(retry)}

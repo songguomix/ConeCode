@@ -27,7 +27,7 @@ export default function AutoScreenshotPluginView() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="p-1.5 rounded-lg bg-[var(--accent)] text-white">
+              <span className="p-1.5 rounded-lg bg-[var(--accent)] text-on-solid">
                 <FiCamera size={15} />
               </span>
               <h3 className="font-semibold text-sm text-[var(--text-primary)]">
@@ -45,7 +45,7 @@ export default function AutoScreenshotPluginView() {
             type="button"
             onClick={() => void capture()}
             disabled={capturing}
-            className="px-2.5 py-1.5 rounded-lg bg-[var(--accent)] text-white font-medium text-xs flex items-center gap-1.5 hover:bg-[var(--accent-hover)] transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+            className="px-2.5 py-1.5 rounded-lg bg-[var(--accent)] text-on-solid font-medium text-xs flex items-center gap-1.5 hover:bg-[var(--accent-hover)] transition-colors shrink-0 cursor-pointer disabled:opacity-50"
           >
             <FiCamera size={13} />
             {capturing ? t('autoScreenshotCapturing') : t('autoScreenshotTestBtn')}
@@ -88,7 +88,7 @@ export default function AutoScreenshotPluginView() {
                   onClick={() => setConfig({ defaultTarget: item.id })}
                   className={`py-1.5 px-2.5 rounded-lg text-center border transition-all cursor-pointer ${
                     active
-                      ? 'bg-[var(--accent)] text-white border-[var(--accent)] shadow-2xs font-medium'
+                      ? 'bg-[var(--accent)] text-on-solid border-[var(--accent)] shadow-2xs font-medium'
                       : 'bg-[var(--bg-1)] text-[var(--text-secondary)] border-[var(--border)] hover:bg-[var(--bg-3)]'
                   }`}
                 >

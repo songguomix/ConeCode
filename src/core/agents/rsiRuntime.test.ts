@@ -10,9 +10,18 @@ function captureAndReview(monitor: RsiExecutionMonitor) {
 }
 
 describe('RSI runtime evidence', () => {
-  it('continues a premature summary only twice, then stops without claiming success', () => {
+  it('continues premature summaries until verification is complete', () => {
     const monitor = new RsiExecutionMonitor();
-    expect([monitor.finish(), monitor.finish(), monitor.finish()]).toEqual(['recover', 'recover', 'stop']);
+    expect([monitor.finish(), monitor.finish(), monitor.finish()]).toEqual(['recover', 'recover', 'recover']);
+  });
+  it.each(['git status --short --branch', 'git rev-parse HEAD'])('matches the explicitly frozen %s only in its declared directory', (command) => {
+    const monitor = new RsiExecutionMonitor('/p');
+    monitor.setGoal('Command: `cd repo && ' + command + '`');
+    monitor.observe({ action: 'exec', command, cwd: '/p', succeeded: true });
+    expect(monitor.nextVerificationHint()).toContain('Missing frozen checks');
+    monitor.observe({ action: 'exec', command, cwd: '/p/repo', succeeded: true });
+    expect(monitor.finish()).toBe('complete');
+    expect(isVerificationCommand(command)).toBe(false);
   });
   it('requires verification after the last edit, and ignores archive bookkeeping', () => {
     const monitor = new RsiExecutionMonitor();
@@ -21,7 +30,6 @@ describe('RSI runtime evidence', () => {
     expect(monitor.finish()).toBe('recover');
     monitor.observe({ action: 'exec', command: 'npm test', succeeded: true });
     monitor.observe({ action: 'create_file', path: '/p/.conecode/rsi/iterations/1.json', succeeded: true });
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
   it('detects repeated failed commands and clears them only after changed code or success', () => {
@@ -67,7 +75,6 @@ describe('RSI runtime evidence', () => {
     const monitor = new RsiExecutionMonitor();
     monitor.observe({ action: 'exec', command: 'cd web && npm test && echo done', succeeded: true });
     monitor.observe({ action: 'exec', command: 'git diff && rg TODO src', succeeded: true });
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
 
@@ -86,7 +93,6 @@ describe('RSI runtime evidence', () => {
     const monitor = new RsiExecutionMonitor();
     monitor.setGoal('Command: `cd web && make quality`');
     monitor.observe({ action: 'exec', command: 'cd web && make quality', succeeded: true });
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
 
@@ -98,7 +104,6 @@ describe('RSI runtime evidence', () => {
     expect(monitor.finish()).toBe('recover');
     expect(monitor.context()).toContain('["npm test","regression"]');
     monitor.observe({ action: 'exec', command: 'npm test', succeeded: true });
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
 
@@ -117,21 +122,11 @@ describe('RSI runtime evidence', () => {
   const frozen = 'Command: `npm test`\nCommand: `npm run typecheck`';
   const exec = (command: string, cwd = '/p', succeeded = true) => ({ action: 'exec', command, cwd, succeeded });
 
-  it('requests the official plugin once after the checks pass and requires its image to finish', () => {
+  it('completes after the frozen checks even with a legacy screenshot marker', () => {
     const monitor = new RsiExecutionMonitor('/p');
     monitor.setGoal('Command: `npm test`\nCommand: `auto_screenshot`');
-    monitor.observe(capture);
-    expect(monitor.takeFinalScreenshotRequest()).toBe(false);
+    expect(monitor.finish()).toBe('recover');
     monitor.observe(exec('npm test'));
-    monitor.observe({ action: 'page_snapshot', succeeded: true });
-    expect(monitor.finish()).toBe('recover');
-    expect(monitor.nextVerificationHint()).toContain('auto_screenshot');
-    expect(monitor.takeFinalScreenshotRequest()).toBe(true);
-    expect(monitor.takeFinalScreenshotRequest()).toBe(false);
-    monitor.observe(capture);
-    expect(monitor.takeFinalScreenshotRequest()).toBe(false);
-    expect(monitor.finish()).toBe('recover');
-    monitor.confirmScreenshotReview(monitor.screenshotReviewTicket()!);
     expect(monitor.finish()).toBe('complete');
   });
 
@@ -139,9 +134,8 @@ describe('RSI runtime evidence', () => {
     const monitor = new RsiExecutionMonitor('/p');
     monitor.observe(exec('npm test'));
     monitor.observe({ action: 'auto_screenshot', succeeded: false, detail: 'Plugin disabled' });
-    expect(monitor.takeFinalScreenshotRequest()).toBe(false);
     expect(monitor.nextVerificationHint()).toContain('Plugin disabled');
-    expect([monitor.finish(), monitor.finish(), monitor.finish()]).toEqual(['recover', 'recover', 'stop']);
+    expect(monitor.finish()).toBe('stop');
     captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
@@ -163,7 +157,7 @@ describe('RSI runtime evidence', () => {
     expect(monitor.finish()).toBe('complete');
   });
 
-  it('requires a new screenshot after repairs or further verification and preserves it across archive writes', () => {
+  it('invalidates obsolete capture tickets after edits or checks without triggering another capture', () => {
     const monitor = new RsiExecutionMonitor('/p');
     monitor.observe(exec('npm test'));
     captureAndReview(monitor);
@@ -172,17 +166,18 @@ describe('RSI runtime evidence', () => {
     monitor.observe({ action: 'edit_file', path: '/p/src/main.ts', succeeded: true });
     monitor.observe(capture);
     monitor.observe(exec('npm test'));
-    expect(monitor.finish()).toBe('recover');
+    expect(monitor.screenshotReviewTicket()).toBeNull();
+    expect(monitor.finish()).toBe('complete');
     monitor.observe(capture);
     monitor.observe(exec('npm run build'));
-    expect(monitor.finish()).toBe('recover');
+    expect(monitor.screenshotReviewTicket()).toBeNull();
+    expect(monitor.finish()).toBe('complete');
   });
 
   it('requires the complete frozen suite on the latest revision and keeps evidence across identical goal reads', () => {
     const monitor = new RsiExecutionMonitor('/p');
     monitor.setGoal(frozen);
     monitor.observe(exec('npm test && npm run typecheck'));
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
     monitor.observe({ action: 'edit', path: '/p/src/code.ts', succeeded: true });
     monitor.observe(exec('npm test'));
@@ -191,7 +186,6 @@ describe('RSI runtime evidence', () => {
     expect(monitor.nextVerificationHint()).toContain('npm run typecheck');
     expect(monitor.nextVerificationHint()).not.toContain('npm test');
     monitor.observe(exec('npm run typecheck'));
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
 
@@ -205,7 +199,6 @@ describe('RSI runtime evidence', () => {
     monitor.observe(exec('make check', '/p/web'));
     expect(monitor.finish()).toBe('recover');
     monitor.observe(exec('npm test'));
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
 
@@ -216,7 +209,6 @@ describe('RSI runtime evidence', () => {
     monitor.observe(exec('npm test'));
     expect(monitor.finish()).toBe('recover');
     monitor.observe(exec('npm test && npm run typecheck'));
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
 
@@ -230,7 +222,6 @@ describe('RSI runtime evidence', () => {
     expect(monitor.finish()).toBe('recover');
     monitor.setGoal(frozen);
     monitor.observe(exec('npm test && npm run typecheck'));
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
 
@@ -244,7 +235,6 @@ describe('RSI runtime evidence', () => {
     expect(monitor.finish()).toBe('recover');
     monitor.observe({ action: 'perf_snapshot', succeeded: true });
     monitor.observe(exec('npm test'));
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
 
@@ -263,7 +253,6 @@ describe('RSI runtime evidence', () => {
     monitor.observe(exec('npm test'));
     expect(monitor.finish()).toBe('recover');
     monitor.observe(exec('npm run typecheck'));
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
 
@@ -273,7 +262,6 @@ describe('RSI runtime evidence', () => {
     monitor.observe(exec('cd web && npm test', '/p', false));
     monitor.observe(exec('npm test', '/p/web', false));
     monitor.observe(exec('npm test', '/p/web'));
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
 
@@ -283,7 +271,6 @@ describe('RSI runtime evidence', () => {
     monitor.observe({ action: 'perf_snapshot', succeeded: false, detail: 'load too high' });
     expect(monitor.finish()).toBe('recover');
     monitor.observe(exec('npm test && npm run typecheck'));
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
 
@@ -294,13 +281,12 @@ describe('RSI runtime evidence', () => {
     fail('expected two items');
     for (let i = 0; i < 2; i++) { repair(); fail('expected two items'); }
     expect(monitor.nextVerificationHint()).toContain('different causal hypothesis');
-    expect(monitor.failureStopReason()).toBeNull();
+    expect(monitor.repeatedFailureHint()).toBeNull();
     repair();
     fail('expected three items');
-    expect(monitor.failureStopReason()).toBeNull();
+    expect(monitor.repeatedFailureHint()).toBeNull();
     expect(monitor.nextVerificationHint()).not.toContain('different causal hypothesis');
     monitor.observe(exec('npm test'));
-    captureAndReview(monitor);
     expect(monitor.finish()).toBe('complete');
   });
 

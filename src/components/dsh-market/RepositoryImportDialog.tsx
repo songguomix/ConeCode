@@ -31,7 +31,7 @@ export default function RepositoryImportDialog({ t, onClose }: {
     setInspecting(true);
     try {
       const bridge = window.electronAPI?.dshMarket;
-      if (!bridge?.inspectRepository) throw new Error('Electron runtime is unavailable.');
+      if (!bridge?.inspectRepository) throw new Error(t('desktopRequired'));
       const result = await bridge.inspectRepository(input.trim(), ref.trim() || undefined, subdir.trim() || undefined);
       setInspection(result);
     } catch (inspectError) {
@@ -114,7 +114,7 @@ export default function RepositoryImportDialog({ t, onClose }: {
           </div>
           <div className="flex items-center gap-3 flex-wrap">
             <button onClick={() => void inspect()} disabled={!input.trim() || inspecting || installing}
-              className="h-9 px-3 rounded-xl bg-[var(--accent)] text-white text-[11px] font-medium inline-flex items-center gap-1.5 disabled:opacity-40">
+              className="h-9 px-3 rounded-xl bg-[var(--accent)] text-on-solid text-[11px] font-medium inline-flex items-center gap-1.5 disabled:opacity-40">
               <FiSearch size={12} />{inspecting ? t('inspectingRepo') : t('inspectRepo')}
             </button>
             <span className="text-[9.5px] text-[var(--text-muted)]">{t('repoPublicOnly')}</span>
@@ -168,7 +168,7 @@ export default function RepositoryImportDialog({ t, onClose }: {
               <div className="mt-3 flex justify-end gap-2">
                 <button onClick={onClose} className="px-3 py-1.5 rounded-lg border border-[var(--border)] text-[11px] text-[var(--text-secondary)]">{t('cancel')}</button>
                 <button onClick={() => void install()} disabled={!canInstall || installing}
-                  className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[11px] font-medium inline-flex items-center gap-1.5 disabled:opacity-40">
+                  className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-on-solid text-[11px] font-medium inline-flex items-center gap-1.5 disabled:opacity-40">
                   <FiDownload size={12} />{installing ? t('installing') : t('installRepo')}
                 </button>
               </div>

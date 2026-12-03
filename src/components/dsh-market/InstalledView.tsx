@@ -74,33 +74,24 @@ export default function InstalledView({ t, onOpenDetails }: {
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
-      <div className="mb-4 grid grid-cols-2 sm:grid-cols-5 gap-2 border-b border-[var(--dm-border)] pb-3.5">
-        <div className="px-2.5 py-2 rounded-lg border border-[var(--dm-border)] bg-[var(--dm-surface)]/55">
-          <div className="text-[10px] text-[var(--text-muted)]">{t('activePlugins')}</div>
-          <div className="dm-num mt-0.5 text-[15px] font-semibold font-mono text-[var(--text-primary)]">{activeCount}/{installed.length}</div>
-        </div>
-        <div className="px-2.5 py-2 rounded-lg border border-[var(--dm-border)] bg-[var(--dm-surface)]/55">
-          <div className="text-[10px] text-[var(--text-muted)]">{t('tools')}</div>
-          <div className="dm-num mt-0.5 text-[15px] font-semibold font-mono text-[var(--text-primary)]">{totalTools}</div>
-        </div>
-        <div className="px-2.5 py-2 rounded-lg border border-[var(--dm-border)] bg-[var(--dm-surface)]/55">
-          <div className="text-[10px] text-[var(--text-muted)]">{t('commands')}</div>
-          <div className="dm-num mt-0.5 text-[15px] font-semibold font-mono text-[var(--text-primary)]">{totalCommands}</div>
-        </div>
-        <div className="px-2.5 py-2 rounded-lg border border-[var(--dm-border)] bg-[var(--dm-surface)]/55">
-          <div className="text-[10px] text-[var(--text-muted)]">{t('skills')}</div>
-          <div className="dm-num mt-0.5 text-[15px] font-semibold font-mono text-[var(--text-primary)]">{totalSkills}</div>
-        </div>
-        <div className="px-2.5 py-2 rounded-lg border border-[var(--dm-border)] bg-[var(--dm-surface)]/55 col-span-2 sm:col-span-1">
-          <div className="text-[10px] text-[var(--text-muted)]">{t('hostCapabilities')}</div>
-          <div className="dm-num mt-0.5 text-[15px] font-semibold font-mono text-[var(--accent)]">{serviceCount}</div>
-        </div>
-      </div>
+      {installed.length > 0 && (
+        <dl className="mb-4 flex flex-wrap gap-x-5 gap-y-1 border-b border-[var(--dm-border)] pb-3 text-xs text-[var(--text-secondary)]">
+          {[
+            ['activePlugins', `${activeCount}/${installed.length}`], ['tools', totalTools],
+            ['commands', totalCommands], ['skills', totalSkills], ['hostCapabilities', serviceCount],
+          ].map(([key, count]) => (
+            <div key={key} className="flex items-baseline gap-1.5">
+              <dt>{t(String(key))}</dt><dd className="font-semibold tabular-nums text-[var(--text-primary)]">{count}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
 
       <div className="flex flex-wrap items-center gap-2 mb-4">
         <div className="flex items-center gap-1.5">
           <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">{t('profile')}</span>
           <select
+            aria-label={t('profile')}
             value={profile?.id || ''}
             onChange={(event) => void switchProfile(event.target.value).catch(() => {})}
             className="h-8 px-2 rounded-lg bg-[var(--bg-1)] border border-[var(--border)] text-[11px] text-[var(--text-secondary)] outline-none focus:border-[var(--accent)]"
@@ -112,7 +103,7 @@ export default function InstalledView({ t, onOpenDetails }: {
           <input
             value={newProfile}
             onChange={(event) => setNewProfile(event.target.value)}
-            placeholder={t('newProfile')}
+            aria-label={t('newProfile')} placeholder={t('newProfile')}
             spellCheck={false}
             className="h-8 w-32 px-2 rounded-lg bg-[var(--bg-1)] border border-[var(--border)] text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
           />
@@ -121,7 +112,7 @@ export default function InstalledView({ t, onOpenDetails }: {
             onClick={() => {
               const id = newProfile.trim();
               if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)) {
-                useDshMarketStore.getState().pushNotice('Profile id: 1–32 lowercase letters, numbers, - or _.');
+                useDshMarketStore.getState().pushNotice(t('profileIdHint'));
                 return;
               }
               void createProfile(id, id).then(() => setNewProfile('')).catch(() => {});
@@ -160,8 +151,7 @@ export default function InstalledView({ t, onOpenDetails }: {
       {installed.length === 0 ? (
         <div className="py-20 text-center">
           <FiZap size={28} className="mx-auto mb-3 text-[var(--text-muted)]" />
-          <p className="text-sm text-[var(--text-muted)]">{t('empty')}</p>
-          <p className="mt-1 text-[11px] text-[var(--text-muted)]">{t('reviewHint')}</p>
+          <p className="text-sm text-[var(--text-muted)]">{t('emptyInstalled')}</p>
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -354,7 +344,7 @@ function ConfigDialog({ plugin, t, onClose }: { plugin: InstalledPlugin; t: (key
       <div className="mt-4 flex justify-end gap-2">
         <button onClick={onClose} className="px-3 py-1.5 rounded-lg border border-[var(--border)] text-[11px] text-[var(--text-secondary)]">{t('cancel')}</button>
         <button onClick={() => void save()} disabled={busy || plugin.rows.length === 0}
-          className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[11px] font-medium disabled:opacity-50">
+          className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-on-solid text-[11px] font-medium disabled:opacity-50">
           {busy ? t('saving') : t('saveConfig')}
         </button>
       </div>
@@ -443,7 +433,7 @@ function RunDialog({ plugin, t, onClose }: { plugin: InstalledPlugin; t: (key: s
                 className="mt-2 w-full rounded-lg bg-[var(--bg-1)] border border-[var(--border)] p-2 text-[10.5px] font-mono outline-none focus:border-[var(--accent)] resize-y"
               />
               <button onClick={() => void runTool(tool.name, tool.rowId)} disabled={busy !== null}
-                className="mt-2 px-2.5 py-1 rounded-lg bg-[var(--accent)] text-white text-[10.5px] font-medium disabled:opacity-50 inline-flex items-center gap-1">
+                className="mt-2 px-2.5 py-1 rounded-lg bg-[var(--accent)] text-on-solid text-[10.5px] font-medium disabled:opacity-50 inline-flex items-center gap-1">
                 <FiPlay size={10} />{busy === `tool:${toolKey}` ? t('running') : t('runTool')}
               </button>
             </div>
@@ -467,7 +457,7 @@ function RunDialog({ plugin, t, onClose }: { plugin: InstalledPlugin; t: (key: s
                 className="mt-2 w-full rounded-lg bg-[var(--bg-1)] border border-[var(--border)] px-2 py-1.5 text-[10.5px] font-mono outline-none focus:border-[var(--accent)]"
               />
               <button onClick={() => void runCommand(command.name, command.rowId)} disabled={busy !== null}
-                className="mt-2 px-2.5 py-1 rounded-lg bg-[var(--accent)] text-white text-[10.5px] font-medium disabled:opacity-50 inline-flex items-center gap-1">
+                className="mt-2 px-2.5 py-1 rounded-lg bg-[var(--accent)] text-on-solid text-[10.5px] font-medium disabled:opacity-50 inline-flex items-center gap-1">
                 <FiPlay size={10} />{busy === `command:${commandKey}` ? t('running') : t('runCommand')}
               </button>
             </div>

@@ -14,7 +14,7 @@ import {
  * Settings → Updates (and the same version will not pop up again).
  */
 export default function UpdateDialog() {
-  const t = useLanguageStore((s) => s.t);
+  const { t } = useLanguageStore();
   const dialogOpen = useUpdateStore((s) => s.dialogOpen);
   const result = useUpdateStore((s) => s.result);
   const download = useUpdateStore((s) => s.download);
@@ -172,7 +172,7 @@ export default function UpdateDialog() {
                 ref={primaryRef}
                 type="button"
                 onClick={() => void reveal()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-on-solid text-xs font-semibold shadow-sm transition-colors cursor-pointer"
               >
                 <FiFolder size={14} /> {t('updateReveal')}
               </button>
@@ -182,7 +182,7 @@ export default function UpdateDialog() {
                 type="button"
                 onClick={() => void startDownload()}
                 disabled={downloading}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-on-solid text-xs font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 <FiDownload size={14} /> {downloading ? t('updateDownloading') : t('updateDownload')}
               </button>

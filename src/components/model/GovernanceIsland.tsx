@@ -163,7 +163,7 @@ export default function GovernanceIsland({ compact = false }: GovernanceIslandPr
                       className={`py-1 text-[11px] font-medium rounded-md text-center transition-all cursor-pointer ${
                         sandboxMode === m.value
                           ? sandboxOn
-                            ? 'bg-[var(--success)] text-white shadow-xs'
+                            ? 'bg-[var(--success)] text-on-solid shadow-xs'
                             : 'bg-red-500 text-white shadow-xs'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}

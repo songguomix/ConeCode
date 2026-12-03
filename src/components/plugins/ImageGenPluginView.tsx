@@ -91,7 +91,7 @@ export default function ImageGenPluginView(props: ImageGenPluginViewProps = {}) 
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="p-1.5 rounded-lg bg-[var(--accent)] text-white">
+              <span className="p-1.5 rounded-lg bg-[var(--accent)] text-on-solid">
                 <FiImage size={15} />
               </span>
               <h3 className="font-semibold text-sm text-[var(--text-primary)]">
@@ -107,7 +107,7 @@ export default function ImageGenPluginView(props: ImageGenPluginViewProps = {}) 
           </div>
           <button
             onClick={() => openModal()}
-            className="px-2.5 py-1.5 rounded-lg bg-[var(--accent)] text-white font-medium text-xs flex items-center gap-1.5 hover:bg-[var(--accent-hover)] transition-colors shrink-0 cursor-pointer"
+            className="px-2.5 py-1.5 rounded-lg bg-[var(--accent)] text-on-solid font-medium text-xs flex items-center gap-1.5 hover:bg-[var(--accent-hover)] transition-colors shrink-0 cursor-pointer"
           >
             <SparklesIcon size={13} />
             {t('openStudio')}
@@ -269,7 +269,7 @@ export default function ImageGenPluginView(props: ImageGenPluginViewProps = {}) 
                   onClick={() => setConfig({ aspectRatio: ratio.id as AspectRatio })}
                   className={`py-1.5 px-2 rounded-lg text-center border transition-all cursor-pointer ${
                     active
-                      ? 'bg-[var(--accent)] text-white border-[var(--accent)] shadow-2xs font-medium'
+                      ? 'bg-[var(--accent)] text-on-solid border-[var(--accent)] shadow-2xs font-medium'
                       : 'bg-[var(--bg-1)] text-[var(--text-secondary)] border-[var(--border)] hover:bg-[var(--bg-3)]'
                   }`}
                 >

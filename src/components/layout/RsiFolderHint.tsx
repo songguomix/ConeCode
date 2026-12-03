@@ -52,7 +52,7 @@ export default function RsiFolderHint({
             type="button"
             disabled={busy}
           onClick={onAdd}
-            className="mt-1.5 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--accent-soft)] text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white transition-colors cursor-pointer"
+            className="mt-1.5 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--accent-soft)] text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)] hover:text-on-solid transition-colors cursor-pointer"
           >
             <FiPlus size={11} />
             <span>{t('addFolder')}</span>

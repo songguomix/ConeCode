@@ -1,11 +1,13 @@
 import { memo, useEffect } from 'react';
-import { FiRefreshCw } from 'react-icons/fi';
+import { FiBookOpen, FiRefreshCw } from 'react-icons/fi';
 import { useChatStore, useLanguageStore } from '../../stores';
+import { activityKind } from './workProcess';
 import MessageContent from './MessageContent';
 
-export default memo(function StreamingReply({ conversationId, continues, onUpdate }: {
+export default memo(function StreamingReply({ conversationId, continues, activityVisible, onUpdate }: {
   conversationId: string;
   continues: boolean;
+  activityVisible?: boolean;
   onUpdate: () => void;
 }) {
   const run = useChatStore((s) => s.streamingRuns[conversationId]);
@@ -17,8 +19,10 @@ export default memo(function StreamingReply({ conversationId, continues, onUpdat
     if (content !== undefined) onUpdate();
   }, [content, reasoning, onUpdate]);
 
-  if (!run) return null;
+  if (!run || run.pendingSummary) return null;
   const { retry, toolName, status } = run;
+  const kind = toolName && activityKind(toolName);
+  if (activityVisible && !content && !reasoning && !retry && !toolName) return null;
   return (
     <div className={continues ? 'mt-1.5' : 'mt-6'}>
       <div className="min-w-0">
@@ -45,7 +49,11 @@ export default memo(function StreamingReply({ conversationId, continues, onUpdat
         )}
         {content
           ? <MessageContent content={content} streaming />
-          : !retry && (
+          : !retry && kind ? (
+            <span className="inline-flex items-center gap-2 text-sm text-[var(--text-muted)]">
+              <FiBookOpen size={14} aria-hidden="true" />{t(`activity${kind}Preparing`)}
+            </span>
+          ) : !retry && (
             <span className="text-[15px] text-[var(--text-muted)] anim-caret">
               {toolName
                 ? `${t('callingTool')} ${toolName}...`

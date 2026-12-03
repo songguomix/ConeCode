@@ -106,7 +106,7 @@ export default function ModeSwitch({ value, onChange, compact = false }: ModeSwi
                 }`}
               >
                 <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                  selected ? 'bg-[var(--accent)] text-white' : 'bg-[var(--bg-3)] text-[var(--text-secondary)]'
+                  selected ? 'bg-[var(--accent)] text-on-solid' : 'bg-[var(--bg-3)] text-[var(--text-secondary)]'
                 }`}>
                   <m.Icon size={13} />
                 </span>

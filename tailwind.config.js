@@ -5,6 +5,7 @@ export default {
   theme: {
     extend: {
       colors: {
+        'on-solid': 'var(--on-solid)',
         clay: {
           50: '#FDF8F4', 100: '#FAF0E8', 200: '#F2DFD0',
           300: '#E5C4AA', 400: '#D4A07A', 500: '#C96442',

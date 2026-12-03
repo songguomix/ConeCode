@@ -69,7 +69,7 @@ export default function ProjectIdeas({ onCompose }: { onCompose?: () => void }) 
         <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={() => void loadIdeas(model?.providerId, model?.id, true, locale)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] shadow-xs transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] text-on-solid text-xs font-medium hover:bg-[var(--accent-hover)] shadow-xs transition-colors cursor-pointer"
           >
             <FiZap size={12} />
             {t('autopilotGenerate')}
@@ -231,7 +231,7 @@ function AutopilotStatus({
         <div className="mt-3 flex items-center gap-2">
           <p className="text-xs text-[var(--text-secondary)] flex-1">{t('autopilotDoneHint')}</p>
           <button onClick={onOpenReadme}
-            className="shrink-0 px-2.5 py-1 rounded-lg bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] cursor-pointer transition-colors">
+            className="shrink-0 px-2.5 py-1 rounded-lg bg-[var(--accent)] text-on-solid text-xs font-medium hover:bg-[var(--accent-hover)] cursor-pointer transition-colors">
             {t('autopilotOpenReadme')}
           </button>
         </div>

@@ -283,7 +283,7 @@ export default function ReplyAssistantView({ onConfigureRepo }: { onConfigureRep
                 <button
                   onClick={() => void confirmPost()}
                   disabled={posting || !authenticated}
-                  className="flex-1 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                  className="flex-1 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-on-solid text-[12px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
                 >
                   {posting ? t('replyAssistantPosting') : t('replyAssistantConfirmPost')}
                 </button>
@@ -300,7 +300,7 @@ export default function ReplyAssistantView({ onConfigureRepo }: { onConfigureRep
             <button
               onClick={() => setConfirming(true)}
               disabled={!authenticated || !draft.trim() || posting}
-              className="w-full mb-2 px-3 py-2 rounded-xl bg-[var(--accent)] text-white text-[13px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+              className="w-full mb-2 px-3 py-2 rounded-xl bg-[var(--accent)] text-on-solid text-[13px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
             >
               <FiSend size={13} />
               {posting ? t('replyAssistantPosting') : t('replyAssistantPost')}

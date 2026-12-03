@@ -1,8 +1,12 @@
+import { parsePromptToolCalls } from '../../core/tools/definitions';
 import type { Message } from '../../types';
 
 export interface WorkProcess {
   startId: string;
   finalId: string;
+  kinds?: ActivityKind[];
+  running?: boolean;
+  incomplete?: boolean;
   messageIds: Set<string>;
 }
 
@@ -29,4 +33,52 @@ export function completedWorkProcesses(messages: Message[], streaming: boolean, 
   }
   if (!streaming) finish(messages.length);
   return groups;
+}
+
+/** One disclosure per tool-call batch, including the interval before any output arrives. */
+export function transcriptProcesses(messages: Message[], streaming: boolean, pending: Set<string>, workMode: boolean, runningCommands: Set<string>) {
+  const groups: WorkProcess[] = [];
+  const groupedIds = new Set<string>();
+  for (let i = 0; i < messages.length; i++) {
+    const start = messages[i];
+    if (start.role !== 'assistant' || start.interrupted || start.isQuestion || start.isLocalNotice || start.isSummary || pending.has(start.id)) continue;
+    const calls = start.toolCalls?.length ? start.toolCalls : parsePromptToolCalls(start.content);
+    if (!calls.length) continue;
+    const kinds = new Set<ActivityKind>();
+    for (const call of calls) {
+      const kind = activityKind(call.name, call.arguments?.path);
+      if (!kind) { kinds.clear(); break; }
+      kinds.add(kind);
+    }
+    if (!kinds.size) continue;
+    const messageIds = new Set([start.id]);
+    let incomplete = false;
+    while (i + 1 < messages.length && (messages[i + 1].role === 'tool' || messages[i + 1].isToolResult)) {
+      const result = messages[++i];
+      messageIds.add(result.id);
+      if (/(?:^|\n)(?:Error:|Permission denied:|Skipped because|Command failed \(exit code|User rejected )/.test(result.content)) incomplete = true;
+    }
+    messageIds.forEach((id) => groupedIds.add(id));
+    groups.push({
+      startId: start.id, finalId: start.id, messageIds,
+      kinds: [...kinds],
+      incomplete: incomplete || (!streaming && messageIds.size === 1),
+      running: runningCommands.has(start.id) || (streaming && i === messages.length - 1 && messageIds.size === 1),
+    });
+  }
+  if (workMode) {
+    for (const group of completedWorkProcesses(messages, streaming, pending)) {
+      if (![...group.messageIds].some((id) => groupedIds.has(id))) groups.push(group);
+    }
+  }
+  return groups;
+}
+
+export type ActivityKind = 'Read' | 'Command' | 'Web' | 'Image';
+
+export function activityKind(name: string, path?: unknown): ActivityKind | undefined {
+  if (name === 'view_image' || (name === 'read_file' && typeof path === 'string' && /\.(png|jpe?g|webp|gif)$/i.test(path))) return 'Image';
+  if (['read_file', 'list_dir', 'search', 'glob', 'git_status', 'git_diff'].includes(name)) return 'Read';
+  if (name === 'exec' || name === 'run_background') return 'Command';
+  if (name === 'web_search' || name === 'web_fetch') return 'Web';
 }

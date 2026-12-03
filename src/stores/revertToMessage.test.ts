@@ -115,6 +115,29 @@ describe('revertToMessage (checkpoint rollback)', () => {
     expect(useCodeChangesStore.getState().changes.every((c) => c.status === 'reverted')).toBe(true);
   });
 
+  it('can remove just the selected user turn while preserving applied files and dropping its pending proposals', async () => {
+    files.set('/a.ts', 'my edit after the agent');
+    useChatStore.setState({
+      messages: [message('first', 'user'), message('first-reply'), message('second', 'user'), message('second-reply')],
+    });
+    const applied = change({ id: 'applied', messageId: 'second-reply', newCode: 'agent edit' });
+    useCodeChangesStore.setState({ changes: [
+      applied,
+      change({ id: 'pending', messageId: 'second-reply', status: 'pending' }),
+      change({ id: 'other-chat', messageId: 'second-reply', status: 'pending', conversationId: 'other' }),
+    ] });
+    const read = vi.spyOn(window.electronAPI.fs, 'readFile');
+
+    const result = await useCodeChangesStore.getState().revertToMessage('second', { revertFiles: false });
+
+    expect(result).toMatchObject({ success: true, undone: 0 });
+    expect(deletedMessageIds).toEqual(['second', 'second-reply']);
+    expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(['first', 'first-reply']);
+    expect(files.get('/a.ts')).toBe('my edit after the agent');
+    expect(read).not.toHaveBeenCalled();
+    expect(useCodeChangesStore.getState().changes.map((c) => c.status)).toEqual(['applied', 'reverted', 'pending']);
+  });
+
   it('unwinds stacked edits to one file newest-first', async () => {
     // Two edits to the same file: reverting the older snapshot first would fail
     // to find its anchor text in the current content.

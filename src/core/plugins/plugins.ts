@@ -93,7 +93,7 @@ export const BUILTIN_PLUGINS: PluginDef[] = [
   {
     id: 'auto-screenshot',
     name: '自动截图',
-    description: '修改界面或页面后自动调用截图工具，抓取应用窗口、预览页或屏幕供模型观察验证。',
+    description: '按需截取当前应用窗口、预览页或屏幕，并将图片附到对话。',
     kind: 'builtin',
     icon: 'camera',
     view: 'auto-screenshot',

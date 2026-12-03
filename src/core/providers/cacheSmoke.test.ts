@@ -8,6 +8,7 @@ import { useTodosStore } from '../../stores/todos.store';
 import { useCodeChangesStore } from '../../stores/codeChanges.store';
 import { useComputerStore } from '../../stores/computer.store';
 import { useUIStore } from '../../stores/ui.store';
+import { defaultRsiState } from '../agents/rsiConversation';
 import { OpenAIAdapter } from './openai.adapter';
 import { AnthropicAdapter } from './anthropic.adapter';
 import { CustomAdapter } from './custom.adapter';
@@ -422,6 +423,27 @@ describe('Cache hit rate smoke test', () => {
     }
     console.info('[Smoke S2 OpenRouter Claude tool loop] hit ratios:', ratios.map((r) => `${(r * 100).toFixed(1)}%`));
     expect(ratios[ratios.length - 1]).toBeGreaterThanOrEqual(0.8);
+  });
+
+  it('reuses the Work tool-result cache boundary in RSI while retaining its verification evidence', async () => {
+    setupStore(0);
+    useChatStore.setState((state) => ({
+      conversations: state.conversations.map((c) => ({ ...c, agentMode: 'rsi', rsi: defaultRsiState() })),
+    }));
+    queued = Array.from({ length: 4 }, (_, i) => toolCallResponse('read_file', { path: '/proj/src/mod' + i + '.ts' }, 'read' + i));
+    queued.push(toolCallResponse('ask_user', { question: 'Which target?' }, 'question'));
+    await useChatStore.getState().sendMessage('Inspect the modules.', 'p1', model.id, { rsiExecution: true });
+    const probe = new OpenRouterWireProbe({ ...baseConfig, type: 'openrouter' });
+    const wires = streamCalls.map((call) => probe.wire({
+      model: 'anthropic/claude-sonnet-4', messages: call.messages, tools: call.tools, conversationId: call.conversationId,
+    }));
+    expect(wires).toHaveLength(5);
+    const last = wires[4];
+    expect(last.session_id).toBe('conv1');
+    expect(last.cache_control).toEqual({ type: 'ephemeral' });
+    expect(last.messages[last.messages.length - 1].role).toBe('tool');
+    expect(JSON.stringify(last.messages).match(/RSI LIVE EXECUTION EVIDENCE/g)).toHaveLength(1);
+    expect(measureAnthropicCacheHit(wires[3], last).ratio).toBeGreaterThan(0.8);
   });
 
   it('Scenario 3: Anthropic Direct preserves tool continuation cache with open file + extended thinking', async () => {

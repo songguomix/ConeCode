@@ -1,3 +1,4 @@
+import { needsApproval } from './stores/codeChanges.store';
 import { useEffect, useRef } from 'react';
 import { useProviderStore, useModelStore, useChatStore, useSettingsStore, useMemoryStore, useSkillsStore, usePreviewStore, useWorkspaceStore, useCodeChangesStore, useLanguageStore } from './stores';
 import { useMemoryV2Store } from './stores/memoryV2.store';
@@ -23,14 +24,17 @@ export default function App() {
   const foregroundStreaming = useChatStore((s) => Object.keys(s.streamingRuns).some((id) =>
     !s.conversations.find((conversation) => conversation.id === id)?.backgroundTask));
   const pendingApprovalIds = useCodeChangesStore((s) => s.changes
-    .filter((change) => change.status === 'pending')
+    .filter(needsApproval)
     .map((change) => change.id)
     .sort()
     .join(','));
   const notificationMode = useSettingsStore((s) => s.notificationMode);
   const notifyApprovals = useSettingsStore((s) => s.notifyApprovals);
   const preventSleepWhileRunning = useSettingsStore((s) => s.preventSleepWhileRunning);
-  const t = useLanguageStore((s) => s.t);
+  const { locale, t } = useLanguageStore();
+  useEffect(() => {
+    document.documentElement.lang = { en: 'en', zh: 'zh-Hans', zhHant: 'zh-Hant', ja: 'ja' }[locale];
+  }, [locale]);
   const bootstrapped = useRef(false);
   const backgroundReady = useRef<Promise<unknown>>();
   const previousForegroundStreaming = useRef(false);

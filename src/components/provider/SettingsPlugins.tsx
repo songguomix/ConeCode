@@ -16,7 +16,7 @@ import SkillRunView from '../plugins/SkillRunView';
 import ImageGenPluginView from '../plugins/ImageGenPluginView';
 import AutoScreenshotPluginView from '../plugins/AutoScreenshotPluginView';
 import InstalledView from '../dsh-market/InstalledView';
-import { marketText } from '../dsh-market/marketI18n';
+import { marketText } from '../../core/dsh-market/marketI18n';
 
 const ICONS: Record<string, JSX.Element> = {
   github: <FiGithub size={18} />,
@@ -141,7 +141,7 @@ export default function SettingsPlugins({ t }: { t: (k: string) => string }) {
               <div className="relative">
                 <button
                   onClick={() => setAddOpen((v) => !v)}
-                  className="h-8 px-3 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[#e88a6a] text-white text-xs font-medium flex items-center gap-1.5 hover:opacity-95 shadow-2xs transition-all cursor-pointer"
+                  className="h-8 px-3 rounded-xl bg-[var(--accent)] text-on-solid text-xs font-medium flex items-center gap-1.5 hover:opacity-95 shadow-2xs transition-all cursor-pointer"
                 >
                   <FiPlus size={13} /> {t('pluginAdd')} <FiChevronDown size={12} />
                 </button>
@@ -369,7 +369,7 @@ function CreateView({ t, onDone }: { t: (k: string) => string; onDone: (id: stri
           onClick={() => void aiCreate()}
           disabled={!model}
           title={t('pluginCreateAiHint')}
-          className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-40 shrink-0"
+          className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-on-solid text-[12px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-40 shrink-0"
         >
           {t('pluginCreateAi')}
         </button>
@@ -405,7 +405,7 @@ function CreateView({ t, onDone }: { t: (k: string) => string; onDone: (id: stri
           if (id) onDone(id);
         }}
         disabled={!name.trim() || !description.trim()}
-        className="px-4 py-2 rounded-xl bg-[var(--accent)] text-white text-[13px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-40"
+        className="px-4 py-2 rounded-xl bg-[var(--accent)] text-on-solid text-[13px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-40"
       >
         {t('pluginSave')}
       </button>

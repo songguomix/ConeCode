@@ -3,14 +3,9 @@ import { FiChevronDown, FiFileText, FiX } from 'react-icons/fi';
 import { useLanguageStore } from '../../stores';
 import type { CodeChange } from '../../stores/codeChanges.store';
 import { buildDisplayDiff, countDisplayDiff } from '../../core/editor/displayDiff';
+import { fileText } from './fileChangePreview';
 import DiffPreview from './DiffPreview';
 import { useConversationChanges } from './useConversationChanges';
-
-function fileText(change: CodeChange): [string, string] | null {
-  if (change.kind === 'edit' || change.kind === 'create') return [change.originalCode, change.newCode];
-  if (change.kind === 'delete' && change.originalCode !== '[Directory]') return [change.originalCode, ''];
-  return null;
-}
 
 function FileDiff({ change }: { change: CodeChange }) {
   const { t } = useLanguageStore();

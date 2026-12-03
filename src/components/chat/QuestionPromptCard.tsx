@@ -8,13 +8,6 @@ interface QuestionPromptCardProps {
   message: Message;
 }
 
-/**
- * Question Prompt Card
- *
- * Rendered directly above the chat input box with a solid opaque background.
- * Provides interactive options and a dedicated custom textarea to answer AI questions.
- * Unified visual design with CommandApprovalCard.
- */
 export default function QuestionPromptCard({ message }: QuestionPromptCardProps) {
   const sendMessage = useChatStore((s) => s.sendMessage);
   const runBlocked = useChatStore((s) => s.activeConversationId !== message.conversationId || !!s.streamingRuns[message.conversationId] || !!s.messageEdits[message.conversationId]);
@@ -90,13 +83,12 @@ export default function QuestionPromptCard({ message }: QuestionPromptCardProps)
     <div
       role="region"
       aria-label={t('aiAsking') || 'AI 正在提问'}
-      className="w-full rounded-2xl border border-[var(--border)] bg-[var(--bg-2)] shadow-xl overflow-hidden outline-none select-text anim-slide-up"
-      style={{ opacity: 1 }}
+      className="w-full py-2 select-text anim-slide-up"
     >
       {/* Top Header Bar */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-1)]">
+      <div className="flex items-center justify-between py-1">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-[var(--accent-bg)] text-[var(--accent)] flex items-center justify-center shrink-0 shadow-2xs">
+          <div className="flex shrink-0 items-center text-[var(--accent)]">
             <FiHelpCircle size={14} />
           </div>
           <h3 className="text-[13.5px] font-bold text-[var(--text-primary)] font-serif tracking-tight truncate">
@@ -104,14 +96,14 @@ export default function QuestionPromptCard({ message }: QuestionPromptCardProps)
           </h3>
         </div>
 
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--accent)] bg-[var(--accent-bg)] px-2.5 py-0.5 rounded-full border border-[var(--accent-border)] shrink-0">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)] shrink-0">
           <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
           <span>{t('waitingForAnswer') || '等待回答'}</span>
         </span>
       </div>
 
       {/* Question Content & Interaction Body */}
-      <div className="p-4 space-y-3.5 bg-[var(--bg-2)]">
+      <div className="pt-2 space-y-3">
         {/* Question Text */}
         <div className="text-[16px] text-[var(--text-primary)] font-serif font-bold leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-h-[35vh] overflow-y-auto">
           {message.content}
@@ -171,12 +163,12 @@ export default function QuestionPromptCard({ message }: QuestionPromptCardProps)
             <button
               onClick={() => void handleAnswer(customAnswer)}
               disabled={!customAnswer.trim() || submitting || runBlocked || installHolding}
-              className="px-4 py-2 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[#e88a6a] hover:opacity-95 text-white text-[12px] font-medium transition-all disabled:opacity-40 flex items-center gap-1.5 shrink-0 shadow-sm self-start mt-1 cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-[var(--accent)] hover:opacity-95 text-on-solid text-[12px] font-medium transition-all disabled:opacity-40 flex items-center gap-1.5 shrink-0 shadow-sm self-start mt-1 cursor-pointer"
             >
               {submitting ? (
                 <>
                   <FiLoader size={12} className="animate-spin" />
-                  <span>{t('sending') || '发送中…'}</span>
+                  <span>{t('sending')}</span>
                 </>
               ) : (
                 <>

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  FiAlertTriangle, FiClock, FiDatabase, FiExternalLink, FiFolderPlus,
+  FiAlertTriangle, FiClock, FiExternalLink, FiFolderPlus,
   FiGlobe, FiHardDrive, FiPackage, FiRefreshCw, FiTrash2,
 } from 'react-icons/fi';
 import { useDshMarketStore } from '../../stores/dshMarket.store';
@@ -25,12 +25,9 @@ export default function SourcesView({ t }: { t: (key: string) => string }) {
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
-      <section className="rounded-2xl border border-[var(--border)] bg-[var(--bg-1)]/65 p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <FiDatabase size={14} className="text-[var(--accent)]" />
-          <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">{t('addSource')}</h3>
-        </div>
-        <div className="grid gap-2 md:grid-cols-[1fr_180px_auto]">
+      <details className="border-b border-[var(--dm-border)] pb-4">
+        <summary className="cursor-pointer py-1 text-sm font-semibold">{t('addSource')}</summary>
+        <div className="mt-3 grid gap-2 md:grid-cols-[1fr_180px_auto]">
           <input
             value={url}
             onChange={(event) => setUrl(event.target.value)}
@@ -50,7 +47,7 @@ export default function SourcesView({ t }: { t: (key: string) => string }) {
             onClick={() => {
               void addRemoteSource(url.trim(), title.trim() || undefined).then(() => { setUrl(''); setTitle(''); }).catch(() => {});
             }}
-            className="h-9 px-3 rounded-xl bg-[var(--accent)] text-white text-[11px] font-medium disabled:opacity-40 inline-flex items-center justify-center gap-1.5"
+            className="h-9 px-3 rounded-xl bg-[var(--accent)] text-on-solid text-[11px] font-medium disabled:opacity-40 inline-flex items-center justify-center gap-1.5"
           >
             <FiGlobe size={12} />{t('addRemote')}
           </button>
@@ -64,11 +61,11 @@ export default function SourcesView({ t }: { t: (key: string) => string }) {
           </button>
           <span className="text-[10px] text-[var(--text-muted)]">{t('reviewHint')}</span>
         </div>
-      </section>
+      </details>
 
-      <section className="space-y-2">
+      <section className="divide-y divide-[var(--dm-border)]">
         {sources.map((source) => (
-          <div key={source.id} className="rounded-2xl border border-[var(--border)] bg-[var(--bg-1)]/60 p-3.5">
+          <div key={source.id} className="py-3">
             <div className="flex items-start gap-2.5">
               <span className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${source.kind === 'bundled' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[var(--bg-3)] text-[var(--text-secondary)]'}`}>
                 {source.kind === 'bundled' ? <FiPackage size={14} /> : source.kind === 'remote' ? <FiGlobe size={14} /> : <FiHardDrive size={14} />}
@@ -132,10 +129,10 @@ export default function SourcesView({ t }: { t: (key: string) => string }) {
           <Row label={t('baseline')} value={`${snapshot?.baseline.version} · ${snapshot?.baseline.commit.slice(0, 12)}`} mono />
           <Row label={t('layer')} value={snapshot?.layerVersion || '—'} mono />
           <Row label={t('environment')} value={runtime?.environment ? `Electron ${runtime.environment.electronVersion} · Node ${runtime.environment.nodeVersion} · ${runtime.environment.platform}/${runtime.environment.arch}` : '—'} mono />
-          <Row label={t('npm')} value={runtime?.npmVersion ? `${runtime.npmVersion} (${runtime.npmPath})` : 'not found'} mono />
-          <Row label="Worker" value={runtime?.workerPid ? `thread ${runtime.workerPid}` : '—'} mono />
-          <Row label="Formats" value={runtime?.supportedFormats.join(', ') || '—'} />
-          <Row label="Storage substrate" value={runtime?.storage.ready ? `${runtime.storage.backend} · ${runtime.storage.root}` : (runtime?.storage.error || 'unavailable')} mono />
+          <Row label={t('npm')} value={runtime?.npmVersion ? `${runtime.npmVersion} (${runtime.npmPath})` : t('notFound')} mono />
+          <Row label={t('worker')} value={runtime?.workerPid ? String(runtime.workerPid) : '—'} mono />
+          <Row label={t('filterFormat')} value={runtime?.supportedFormats.join(', ') || '—'} />
+          <Row label={t('storageBackend')} value={runtime?.storage.ready ? `${runtime.storage.backend} · ${runtime.storage.root}` : (runtime?.storage.error || t('unavailable'))} mono />
           <Row label={t('hostCapabilities')} value={runtime?.supportedServices.join(', ') || '—'} mono />
         </dl>
         {runtime?.lastError && <div className="mt-2 text-[10.5px] text-[var(--error)] whitespace-pre-wrap">{runtime.lastError}</div>}

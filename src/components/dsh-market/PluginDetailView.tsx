@@ -76,14 +76,14 @@ export default function PluginDetailView({ t }: { t: (key: string) => string }) 
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      <div className="shrink-0 border-b border-[var(--border)] px-5 py-3 flex items-start gap-3">
+      <div className="shrink-0 border-b border-[var(--border)] px-4 py-3 flex flex-wrap items-start gap-3 sm:flex-nowrap sm:px-6">
         <button onClick={clearSelection} className="w-8 h-8 rounded-xl border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0" title={t('back')}>
           <FiArrowLeft size={14} />
         </button>
         <PluginIcon plugin={plugin} size="w-12 h-12" />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">{plugin.title}</h2>
+            <h2 className="text-lg font-semibold text-[var(--text-primary)]">{plugin.title}</h2>
             {plugin.demo && <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">{t('demo')}</span>}
             <CompatBadge state={selectedCompatibility?.state || 'unverified'}>{t(selectedCompatibility?.state || 'unverified')}</CompatBadge>
             <SourceBadge plugin={plugin} />
@@ -100,16 +100,16 @@ export default function PluginDetailView({ t }: { t: (key: string) => string }) 
             )}
             {plugin.homepage && (
               <button onClick={() => void openExternal(plugin.homepage!)} className="inline-flex items-center gap-1 hover:text-[var(--accent)]">
-                <FiExternalLink size={10} />Homepage
+                <FiExternalLink size={10} />{t('homepage')}
               </button>
             )}
           </div>
         </div>
-        <div className="flex flex-col items-end gap-1.5 shrink-0">
+        <div className="flex w-full flex-wrap items-start gap-2 sm:w-auto sm:max-w-64 sm:flex-col sm:items-end">
           {installedHere ? (
             <div className="flex items-center gap-1.5">
               <button onClick={() => void setEnabled(installed.id, !installed.enabled).catch(() => {})}
-                className={`px-2.5 py-1.5 rounded-lg text-[10.5px] font-medium ${installed.enabled ? 'border border-[var(--border)] text-[var(--text-secondary)]' : 'bg-[var(--accent)] text-white'}`}>
+                className={`px-2.5 py-1.5 rounded-lg text-[10.5px] font-medium ${installed.enabled ? 'border border-[var(--border)] text-[var(--text-secondary)]' : 'bg-[var(--accent)] text-on-solid'}`}>
                 {installed.enabled ? t('disable') : t('enable')}
               </button>
               <button onClick={() => setConfirmUninstall(true)} className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] text-[10.5px] text-[var(--text-muted)] hover:text-[var(--error)]">{t('uninstall')}</button>
@@ -117,7 +117,7 @@ export default function PluginDetailView({ t }: { t: (key: string) => string }) 
           ) : installed ? (
             <div className="flex items-center gap-1.5">
               <button onClick={() => doInstall(version.version, 'update')}
-                className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[10.5px] font-medium">
+                className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-on-solid text-[10.5px] font-medium">
                 {t('updateTo')} v{version.version}
               </button>
               {installed.backups.length > 0 && <button onClick={() => void rollback(installed.id).catch(() => {})} className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] text-[10.5px] text-[var(--text-secondary)]">
@@ -127,7 +127,7 @@ export default function PluginDetailView({ t }: { t: (key: string) => string }) 
           ) : (
             <div className="flex flex-col items-end gap-1">
               <button onClick={() => doInstall(version.version, 'install')}
-                className="px-3.5 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[11px] font-medium hover:bg-[var(--accent-hover)]">
+                className="px-3.5 py-1.5 rounded-lg bg-[var(--accent)] text-on-solid text-[11px] font-medium hover:bg-[var(--accent-hover)]">
                 {t('install')} v{version.version}
               </button>
               {canRiskInstall && <span className="text-[9.5px] text-[var(--warning)]">{t('incompatibleHint')}</span>}
@@ -143,7 +143,7 @@ export default function PluginDetailView({ t }: { t: (key: string) => string }) 
         </div>
       </div>
 
-      {error && <div className="mx-5 mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-600 dark:text-red-400 whitespace-pre-wrap">{error}</div>}
+
       {newer && installedHere && (
         <button onClick={() => void selectPlugin(plugin.name, newer.version)} className="mx-5 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-1)] px-3 py-2 text-left text-[10.5px] text-[var(--accent)]">
           {t('updateAvailable')} · v{newer.version}
@@ -251,7 +251,7 @@ export default function PluginDetailView({ t }: { t: (key: string) => string }) 
             <Info label={t('source')} value={version.source.type} mono />
             <Info label={t('version')} value={version.version} mono />
             <Info label={t('license')} value={plugin.license || '—'} />
-            <Info label={t('category')} value={plugin.category} />
+            <Info label={t('category')} value={t(`category_${plugin.category}`)} />
             <Info label={t('integrity')} value={version.integrity?.slice(0, 28) || (installed?.integrity?.slice(0, 28) || '—')} mono />
             {plugin.stats && (
               <div className="mt-2 pt-2 border-t border-[var(--border)] space-y-1">
@@ -268,8 +268,8 @@ export default function PluginDetailView({ t }: { t: (key: string) => string }) 
                 <StatusBadge plugin={installed} text={t} />
                 <span className="font-mono text-[9.5px] text-[var(--text-muted)]">{installed.format}</span>
               </div>
-              <Info label="Requested" value={installed.requestedSpec} mono />
-              <Info label="Resolved" value={installed.resolvedSpec} mono />
+              <Info label={t('requestedVersion')} value={installed.requestedSpec} mono />
+              <Info label={t('resolvedVersion')} value={installed.resolvedSpec} mono />
               <Info label={t('installPath')} value={installed.packageDir} mono />
               <button onClick={() => void revealPath(installed.packageDir)} className="mt-1 text-[9.5px] text-[var(--accent)] hover:underline">{t('revealPath')}</button>
               <Info label={t('installedAt')} value={formatDateTime(installed.installedAt)} />

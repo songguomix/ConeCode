@@ -1,3 +1,5 @@
+import ContextSummary from '../chat/ContextSummary';
+import { needsApproval } from '../../stores/codeChanges.store';
 import { memo, useCallback, useState, useEffect, useRef, useMemo } from 'react';
 import {
   FiActivity,
@@ -28,13 +30,14 @@ import { useUIStore } from '../../stores/ui.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { orderForDisplay } from '../../stores/chat.store';
 import { REMOTE_RSI_ACTION, type RemoteRsiAction } from '../../core/remote/rsiControl';
-import { rsiCanStart } from '../../core/agents/rsiStart';
 import { bootstrapRsiWorkspace, electronAsyncFs } from '../../core/agents/rsiBridge';
 import { commandsForConversation } from '../chat/approvalPresentation';
 import CommandApprovalCard from '../chat/CommandApprovalCard';
 import QuestionPromptCard from '../chat/QuestionPromptCard';
 import MessageBubble from '../chat/MessageBubble';
-import MessageContent from '../chat/MessageContent';
+import ActivityDisclosure from '../chat/ActivityDisclosure';
+import StreamingReply from '../chat/StreamingReply';
+import { transcriptProcesses } from '../chat/workProcess';
 import SyncView from '../plugins/SyncView';
 import ScreenRecordingRecovery from '../screenshot/ScreenRecordingRecovery';
 import RsiDirectionPanel from './RsiDirectionPanel';
@@ -43,18 +46,50 @@ import RsiWelcome from './RsiWelcome';
 import { isRsiConversation, rsiWorkspaceDir } from '../../core/agents/rsiConversation';
 import { detectRsiPhase, formatRsiDuration, rsiStatusLabel } from './rsiPresentation';
 import type { Message } from '../../types';
+import { rsiCanStart } from '../../core/agents/rsiStart';
 import './rsi-layout.css';
 
 const isAiSide = (m: Message) => m.role === 'assistant' || m.role === 'tool';
 
-const TranscriptHistory = memo(function TranscriptHistory({ messages }: { messages: Message[] }) {
-  return messages.map((message, index) => (
-    <MessageBubble
-      key={message.id}
-      message={message}
-      isContinuation={index > 0 && isAiSide(messages[index - 1]) === isAiSide(message)}
-    />
-  ));
+const ignoreStreamUpdate = () => {};
+
+const TranscriptHistory = memo(function TranscriptHistory({ messages, running, pendingSummary, pinnedQuestionId }: { messages: Message[]; running: boolean; pendingSummary?: Message; pinnedQuestionId?: string }) {
+  const changes = useCodeChangesStore((state) => state.changes);
+  const groups = useMemo(() => {
+    const pending = new Set<string>();
+    const executing = new Set<string>();
+    for (const change of changes) {
+      if (!change.messageId) continue;
+      if (needsApproval(change)) pending.add(change.messageId);
+      else if (change.executing) executing.add(change.messageId);
+    }
+    return transcriptProcesses(messages, running, pending, false, executing);
+  }, [messages, running, changes]);
+  const [visibleHistory, setVisibleHistory] = useState<string | null>(null);
+  const lastSummary = messages.map((m) => !!m.isSummary).lastIndexOf(true);
+  const summaryId = messages[lastSummary]?.id;
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const byMessage = useMemo(() => new Map(groups.flatMap((group) =>
+    [...group.messageIds].map((id) => [id, group] as const))), [groups]);
+  return messages.map((message, index) => {
+    if (message.id === pinnedQuestionId) return null;
+    if (index < lastSummary && visibleHistory !== summaryId && !changes.some((change) =>
+      change.messageId === message.id && (needsApproval(change) || change.executing))) return null;
+    if (message.isSummary) return <ContextSummary key={message.id} message={message} pending={message === pendingSummary} historyOpen={visibleHistory === summaryId}
+      toggleHistory={index === lastSummary && index > 0 ? () => setVisibleHistory((id) => id === summaryId ? null : summaryId) : undefined} />;
+    const group = byMessage.get(message.id);
+    const open = group && expanded.includes(group.startId);
+    const bubble = <MessageBubble key={message.id} message={message}
+      isContinuation={index > 0 && isAiSide(messages[index - 1]) === isAiSide(message)} />;
+    if (!group) return bubble;
+    if (message.id !== group.startId) return open ? bubble : null;
+    return <div key={message.id}>
+      <ActivityDisclosure process={group} open={!!open} content={message.content}
+        onToggle={() => setExpanded((ids) => ids.includes(message.id)
+          ? ids.filter((id) => id !== message.id) : [...ids, message.id])} />
+      {open && bubble}
+    </div>;
+  });
 });
 
 const GithubControls = memo(SyncView);
@@ -86,7 +121,6 @@ function RsiView() {
   const workspaceRoot = useWorkspaceStore((s) => s.rootPath);
 
   const refresh = useComputerStore((s) => s.refresh);
-  const setComputerEnabled = useComputerStore((s) => s.setEnabled);
   const requestPermissions = useComputerStore((s) => s.requestPermissions);
   const screenRecording = useComputerStore((s) => s.screenRecording);
   const accessibility = useComputerStore((s) => s.accessibility);
@@ -166,7 +200,8 @@ function RsiView() {
     rsiConfig?.constraints?.trim()
   );
 
-  const orderedMessages = useMemo(() => orderForDisplay(rawMessages), [rawMessages]);
+  const pendingSummary = activeRun?.pendingSummary;
+  const orderedMessages = useMemo(() => orderForDisplay(rawMessages, pendingSummary), [rawMessages, pendingSummary]);
 
   useEffect(() => {
     followTranscriptRef.current = true;
@@ -193,13 +228,7 @@ function RsiView() {
   const canStart =
     !!rsi &&
     !startingConversationId &&
-    !running &&
-    rsiCanStart({
-      isMac,
-      screenRecording,
-      accessibility,
-      hasModel: !!model,
-    });
+    rsiCanStart(!!model, running);
 
   useEffect(() => {
     const startedAt = lastRun?.createdAt;
@@ -271,7 +300,7 @@ function RsiView() {
   const pendingCommands = useMemo(() => {
     const ids = new Set(rawMessages.map((m) => m.id));
     return commandsForConversation(changes, activeConversationId, ids)
-      .filter((c) => c.status === 'pending');
+      .filter(needsApproval);
   }, [changes, activeConversationId, rawMessages]);
   const pendingCommand = pendingCommands[0] ?? null;
 
@@ -292,22 +321,6 @@ function RsiView() {
     setActionError(null);
     const stillActive = () => useChatStore.getState().activeConversationId === targetId;
     try {
-      await refresh();
-      if (!stillActive()) return;
-      const st = useComputerStore.getState();
-      const mac = st.platform === 'darwin';
-      if (
-        !rsiCanStart({
-          isMac: mac,
-          screenRecording: st.screenRecording,
-          accessibility: st.accessibility,
-          hasModel: true,
-        })
-      )
-        return;
-      await st.setEnabled(true);
-      if (!stillActive()) return;
-
       if (canContinue || danglingRequest) {
         await continueGeneration(targetId, model);
         return;
@@ -332,7 +345,6 @@ function RsiView() {
 
   const stop = () => {
     stopGeneration(activeConversationId ?? undefined);
-    void setComputerEnabled(false).catch((error) => setActionError(error instanceof Error ? error.message : t('rsiOperationFailed')));
   };
 
   const remoteActions = useRef({ start, stop, canStart, activeConversationId });
@@ -403,7 +415,6 @@ function RsiView() {
         messageCount={orderedMessages.length}
         hasDirection={hasDirectionConfigured}
         activeStage={activeStage}
-        needsPermissions={isMac && (!screenRecording || !accessibility)}
         modelName={model?.name || t('rsiNoModel')}
         modelTitle={model ? `${model.name} (${model.providerId})` : t('rsiNoModel')}
         onChooseModel={() => setModelPickerOpen(true)}
@@ -535,49 +546,22 @@ function RsiView() {
               const node = event.currentTarget;
               followTranscriptRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
             }}
-            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-6 min-w-0"
+            className="flex-1 min-h-0 rsi-scroll overflow-y-auto overflow-x-hidden min-w-0"
           >
-            <div className="max-w-[900px] mx-auto w-full px-4">
+            <div className="rsi-column">
               {workspaceHeader}
               {orderedMessages.length === 0 && !running ? (
                 <RsiWelcome
                   t={t}
                   direction={rsiConfig}
-                  screenStatus={!isMac ? t('rsiScreenNotRequired') : t(screenRecording ? 'rsiGranted' : 'rsiRequired')}
-                  accessibilityStatus={!isMac ? t('rsiAccessibilityNotRequired') : t(accessibility ? 'rsiGranted' : 'rsiRequired')}
+                  screenStatus={!isMac ? t('rsiScreenNotRequired') : t(screenRecording ? 'rsiGranted' : 'rsiPermissionOptional')}
+                  accessibilityStatus={!isMac ? t('rsiAccessibilityNotRequired') : t(accessibility ? 'rsiGranted' : 'rsiPermissionOptional')}
                   onTabChange={setActiveTab}
                 />
-              ) : <TranscriptHistory messages={orderedMessages} />}
+              ) : <TranscriptHistory key={activeConversationId} messages={orderedMessages} running={running} pendingSummary={pendingSummary} pinnedQuestionId={latestQuestionMessage?.id} />}
 
-              {running && (
-                <div className="mt-3 min-w-0">
-                  {/* Auto-retry pill after a network/model interruption */}
-                  {activeRun?.retry && (
-                    <div className="mb-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[color-mix(in_srgb,var(--warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--warning)_10%,transparent)] text-[12px] font-medium text-[var(--warning)] anim-fade">
-                      <FiRefreshCw size={12} className="animate-spin shrink-0" />
-                      <span className="whitespace-nowrap">
-                        {activeRun.retry.max != null
-                          ? `${t('streamRetry')} ${activeRun.retry.attempt}/${activeRun.retry.max}`
-                          : `${t('streamRetryEndless')} · ${activeRun.retry.attempt}`}
-                      </span>
-                    </div>
-                  )}
-                  {!activeRun?.retry && activeRun?.reasoningContent && (
-                    <details open className="mb-3 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-card)] px-3 py-2 min-w-0">
-                      <summary className="cursor-pointer text-xs font-medium text-[var(--text-secondary)]">{t('thinking')}</summary>
-                      <div className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[var(--text-secondary)]">{activeRun.reasoningContent}</div>
-                    </details>
-                  )}
-                  {activeRun?.content ? (
-                    <MessageContent content={activeRun.content} streaming />
-                  ) : !activeRun?.retry && (
-                    <span className="text-[13px] text-[var(--text-muted)] anim-caret break-words [overflow-wrap:anywhere] truncate block min-w-0">
-                      {activeRun?.toolName
-                        ? `${t('callingTool')} ${activeRun.toolName}...`
-                        : activeRun?.status === 'thinking' ? t('thinking') + '...' : '...'}
-                    </span>
-                  )}
-                </div>
+              {running && activeConversationId && (
+                <StreamingReply conversationId={activeConversationId} continues onUpdate={ignoreStreamUpdate} />
               )}
             </div>
           </div>
@@ -587,10 +571,10 @@ function RsiView() {
 
       {/* Preserve the local direction draft across tabs; the key still isolates conversations. */}
       {(directionOpened || activeTab === 'direction') && (
-        <div hidden={activeTab !== 'direction'} className="flex-1 overflow-y-auto py-6 min-h-0">
-          <div className="max-w-[900px] mx-auto w-full px-4">
+        <div hidden={activeTab !== 'direction'} className="flex-1 rsi-scroll overflow-y-auto min-h-0">
+          <div className="rsi-column">
             {workspaceHeader}
-            <div className="max-w-[840px] mx-auto w-full">
+            <div className="min-w-0">
               <RsiDirectionPanel key={activeConversationId} onSaved={onDirectionSaved} />
             </div>
           </div>
@@ -598,10 +582,10 @@ function RsiView() {
       )}
 
       {activeTab === 'pipeline' && (
-        <div className="flex-1 overflow-y-auto py-6 min-h-0">
-          <div className="max-w-[900px] mx-auto w-full px-4">
+        <div className="flex-1 rsi-scroll overflow-y-auto min-h-0">
+          <div className="rsi-column">
             {workspaceHeader}
-            <div className="max-w-[840px] mx-auto w-full space-y-3.5">
+            <div className="min-w-0 space-y-3.5">
             {/* 5-Stage Evolution Pipeline */}
             <div className="min-w-0 rounded-2xl border border-[var(--glass-border)] bg-[color-mix(in_srgb,var(--glass-surface)_80%,transparent)] p-4 space-y-3.5">
               <div className="flex items-center justify-between gap-2 min-w-0">
@@ -623,7 +607,7 @@ function RsiView() {
                   return (
                     <div
                       key={stage.step}
-                      className={`p-3 rounded-xl border transition-colors flex flex-col justify-between min-w-0 overflow-hidden ${
+                      className={`p-3 rounded-xl border transition-colors flex flex-col min-w-0 overflow-hidden ${
                         isActive
                           ? 'border-[var(--accent)] bg-[var(--accent-soft)] shadow-xs ring-1 ring-[color-mix(in_srgb,var(--accent)_30%,transparent)]'
                           : 'border-[var(--glass-border)] bg-[color-mix(in_srgb,var(--glass-card)_50%,transparent)]'
@@ -633,7 +617,7 @@ function RsiView() {
                           <span
                             className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] font-bold shrink-0 ${
                               isActive
-                                ? 'bg-[var(--accent)] text-white'
+                                ? 'bg-[var(--accent)] text-on-solid'
                                 : 'bg-[var(--bg-3)] text-[var(--text-muted)]'
                             }`}
                           >
@@ -789,7 +773,7 @@ function RsiView() {
                       >
                         {!isMac || screenRecording
                           ? t('rsiGranted')
-                          : t('rsiRequired')}
+                          : t('rsiPermissionOptional')}
                       </span>
                     </div>
                     <p className="text-[11.5px] text-[var(--text-muted)] leading-relaxed mb-2 break-words [overflow-wrap:anywhere]">
@@ -831,7 +815,7 @@ function RsiView() {
                       >
                         {!isMac || accessibility
                           ? t('rsiGranted')
-                          : t('rsiRequired')}
+                          : t('rsiPermissionOptional')}
                       </span>
                     </div>
                     <p className="text-[11.5px] text-[var(--text-muted)] leading-relaxed mb-2 break-words [overflow-wrap:anywhere]">
@@ -845,7 +829,7 @@ function RsiView() {
                       <button
                         type="button"
                         onClick={() => void requestPermissions()}
-                        className="px-2.5 py-1 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white transition-colors text-[11px] font-medium inline-block shrink-0 cursor-pointer"
+                        className="px-2.5 py-1 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-on-solid transition-colors text-[11px] font-medium inline-block shrink-0 cursor-pointer"
                       >
                         {t('computerOpenSettings')}
                       </button>
@@ -903,10 +887,10 @@ function RsiView() {
       {/* RSI runs from its own Start control and direction panel, so the
           standard chat composer is deliberately absent. Status, approvals and
           questions still dock at the bottom when they need an answer. */}
-      <div className="shrink-0 flex flex-col min-w-0 pb-3">
+      <div className="rsi-dock shrink-0 flex flex-col min-w-0">
         {/* Error notice */}
         {chatError && !running && (
-          <div className="max-w-[900px] mx-auto w-full px-4 mb-1.5">
+          <div className="rsi-column">
             <div className="px-3.5 py-2 rounded-2xl bg-[color-mix(in_srgb,var(--error)_10%,transparent)] border border-[color-mix(in_srgb,var(--error)_20%,transparent)] text-[var(--error)] text-xs flex items-center justify-between gap-2 shadow-2xs anim-fade">
               <span className="min-w-0 break-words [overflow-wrap:anywhere]">{chatError}</span>
               <button onClick={clearChatError} className="text-[11px] underline opacity-70 hover:opacity-100 shrink-0 cursor-pointer">
@@ -918,14 +902,14 @@ function RsiView() {
 
         {/* Dangling request notice */}
         {danglingRequest && (
-          <div className="max-w-[900px] mx-auto w-full px-4 mb-1.5">
+          <div className="rsi-column">
             <div className="px-3.5 py-2 rounded-2xl bg-[color-mix(in_srgb,var(--warning)_10%,transparent)] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] text-[var(--text-primary)] text-xs flex items-center justify-between gap-2 shadow-2xs anim-fade">
               <span className="truncate">⚠️ {t('unansweredRunNotice')}</span>
               <button
                 type="button"
                 onClick={() => void start()}
                 disabled={!canStart}
-                className="px-2.5 py-0.5 rounded-lg bg-[var(--accent)] text-white text-[11px] font-medium hover:bg-[var(--accent-hover)] shrink-0 cursor-pointer"
+                className="px-2.5 py-0.5 rounded-lg bg-[var(--accent)] text-on-solid text-[11px] font-medium hover:bg-[var(--accent-hover)] shrink-0 cursor-pointer"
               >
                 {t('continueOutput')}
               </button>
@@ -935,12 +919,12 @@ function RsiView() {
 
         {/* Continuable banner */}
         {canContinue && !running && !danglingRequest && (
-          <div className="max-w-[900px] mx-auto w-full px-4 mb-1.5">
+          <div className="rsi-column">
             <button
               type="button"
               onClick={() => void start()}
                 disabled={!canStart}
-              className="w-full flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] transition-all shadow-2xs cursor-pointer"
+              className="w-full flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[var(--accent)] text-on-solid text-xs font-medium hover:bg-[var(--accent-hover)] transition-all shadow-2xs cursor-pointer"
             >
               <FiZap size={13} />
               <span>{t('continueOutput')}</span>
@@ -950,7 +934,7 @@ function RsiView() {
 
         {/* Pending Command Approval Card */}
         {pendingCommand && (
-          <div className="max-w-[900px] mx-auto w-full px-4 mb-2">
+          <div className="rsi-column">
             <CommandApprovalCard
               key={pendingCommand.id}
               change={pendingCommand}
@@ -964,7 +948,7 @@ function RsiView() {
 
         {/* Latest Question Prompt Card */}
         {latestQuestionMessage && (
-          <div className="max-w-[900px] mx-auto w-full px-4 mb-2">
+          <div className="rsi-column">
             <QuestionPromptCard
               key={latestQuestionMessage.id}
               message={latestQuestionMessage}
@@ -974,7 +958,7 @@ function RsiView() {
 
         {/* Compact RSI Progress & Direction Row (Identical to GoalProgressRow in Goal mode) */}
         {(orderedMessages.length > 0 || running || pendingCommand || latestQuestionMessage) && (
-        <div className="max-w-[900px] mx-auto w-full px-4 mb-1.5">
+        <div className="rsi-column">
           <div className="rsi-progress flex items-center gap-2.5 px-3.5 py-2 rounded-xl border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[color-mix(in_srgb,var(--glass-surface)_85%,transparent)] backdrop-blur-xl">
             <FiZap size={14} className={`text-[var(--accent)] shrink-0 ${running ? 'animate-pulse' : ''}`} />
             <div className="rsi-progress-summary flex-1 min-w-0 flex items-center gap-2">

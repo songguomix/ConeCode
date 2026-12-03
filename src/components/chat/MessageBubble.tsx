@@ -1,9 +1,10 @@
 import { MessageImages } from './ChatImage';
 import { memo, useState, useRef, useEffect } from 'react';
 import type { Message } from '../../types';
-import { FiCopy, FiCheck, FiRotateCcw, FiChevronDown, FiChevronRight, FiHelpCircle, FiClock, FiZap } from 'react-icons/fi';
+import { FiCopy, FiCheck, FiEdit2, FiRotateCcw, FiChevronDown, FiChevronRight, FiHelpCircle, FiClock, FiZap } from 'react-icons/fi';
 import { useChatStore, useModelStore, useLanguageStore, useSettingsStore } from '../../stores';
 import { formatCount, formatUSD, messageCost } from '../../core/pricing/cost';
+import CheckpointRollbackDialog from './CheckpointRollbackDialog';
 import MessageContent from './MessageContent';
 import AppIcon from '../common/AppIcon';
 import { isHolding, useInstallGateStore } from '../../stores/installGate.store';
@@ -50,6 +51,7 @@ function MessageBubble({
   const isToolResult = message.isToolResult;
   const isUser = message.role === 'user' && !isToolResult;
   const isQuestion = message.isQuestion;
+  const [confirmingRollback, setConfirmingRollback] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [showCopied, setShowCopied] = useState(false);
   const [answered, setAnswered] = useState(false);
@@ -213,7 +215,7 @@ function MessageBubble({
       ) : isUser ? (
         <div className="flex justify-end">
           <div className="flex min-w-0 flex-col items-end gap-1.5 max-w-[85%] sm:max-w-[72%]">
-            <div className="rounded-2xl px-4 py-3 text-[15.5px] leading-relaxed font-[450] whitespace-pre-wrap break-words [overflow-wrap:anywhere] bg-[color-mix(in_srgb,var(--glass-card)_95%,transparent)] backdrop-blur-md border border-[var(--glass-border)] shadow-xs text-[var(--text-primary)]">
+            <div className="py-1 text-[15.5px] leading-relaxed font-medium whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[var(--text-primary)]">
               {message.content}
               <MessageImages images={message.images} />
             </div>
@@ -229,9 +231,15 @@ function MessageBubble({
               </button>
               <button onClick={handleEdit} title={t('edit')} aria-label={t('edit')} disabled={saving}
                 className="p-1 rounded-lg hover:bg-[var(--bg-3)] text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer">
+                <FiEdit2 size={12} />
+              </button>
+              <button onClick={() => setConfirmingRollback(true)} title={t('rollbackConversation')}
+                aria-label={t('rollbackConversation')} aria-haspopup="dialog" disabled={saving}
+                className="p-1 rounded-lg hover:bg-[var(--bg-3)] text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer">
                 <FiRotateCcw size={12} />
               </button>
             </div>
+            {confirmingRollback && <CheckpointRollbackDialog messageId={message.id} onDismiss={() => setConfirmingRollback(false)} />}
           </div>
         </div>
       ) : (
@@ -286,7 +294,7 @@ function MessageBubble({
 
           <div className="flex flex-col gap-1 min-w-0">
             {isQuestion ? (
-              <div className="max-w-[85%] sm:max-w-[75%] rounded-2xl p-4 text-[16px] bg-[var(--glass-surface)] backdrop-blur-xl border border-[var(--glass-border)] border-l-4 border-l-[var(--accent)] shadow-sm">
+              <div className="max-w-full py-1 sm:max-w-[85%]">
                 <div className="text-[var(--accent)] text-xs font-semibold mb-2 flex items-center gap-1.5">
                   <FiHelpCircle size={13} /> {t('aiAsking')}
                 </div>

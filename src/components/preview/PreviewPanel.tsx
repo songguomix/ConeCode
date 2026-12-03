@@ -535,7 +535,7 @@ const PreviewPanel = memo(function PreviewPanel() {
             <FiTerminal size={13} />
           </IconButton>
           {pageErrors > 0 && !logsOpen && (
-            <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--error)] text-white text-[9px] font-medium flex items-center justify-center pointer-events-none">
+            <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--error)] text-on-solid text-[9px] font-medium flex items-center justify-center pointer-events-none">
               {pageErrors > 9 ? '9+' : pageErrors}
             </span>
           )}
@@ -591,7 +591,7 @@ const PreviewPanel = memo(function PreviewPanel() {
                       style={{ left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }}
                     >
                       <span className="flex flex-col items-center">
-                        <span className="w-6 h-6 rounded-full bg-[var(--accent)] text-white text-[10px] font-bold shadow-lg border-2 border-white flex items-center justify-center">
+                        <span className="w-6 h-6 rounded-full bg-[var(--accent)] text-on-solid text-[10px] font-bold shadow-lg border-2 border-white flex items-center justify-center">
                           {pin.label.replace('点', '')}
                         </span>
                         <span className="w-0 h-0 border-l-[5px] border-r-[5px] border-t-[7px] border-l-transparent border-r-transparent border-t-[var(--accent)]" />
@@ -641,7 +641,7 @@ const PreviewPanel = memo(function PreviewPanel() {
         {/* Coordinate pins for precise follow-up edits (markers now live
             inside the active frame, next to the overlay above). */}
         {annotateOn && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-[var(--accent)] text-white shadow-lg text-[12px] pointer-events-none anim-menu">
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-[var(--accent)] text-on-solid shadow-lg text-[12px] pointer-events-none anim-menu">
             {t('previewAnnotateHint')}
           </div>
         )}
@@ -709,7 +709,7 @@ function NewTabPage({ rootPath, state, error, plan, serverUrl, onStart, onOpenSe
         <p className="text-[13px] text-[var(--text-secondary)] max-w-[320px]">{t('previewNoFolderHint')}</p>
         <button
           onClick={onOpenFolder}
-          className="mt-1 px-3.5 py-2 rounded-xl bg-[var(--accent)] text-white text-[13px] hover:bg-[var(--accent-hover)] transition-colors"
+          className="mt-1 px-3.5 py-2 rounded-xl bg-[var(--accent)] text-on-solid text-[13px] hover:bg-[var(--accent-hover)] transition-colors"
         >
           {t('openFolder')}
         </button>

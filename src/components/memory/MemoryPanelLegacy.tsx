@@ -81,7 +81,7 @@ export default function LegacyMemoryPanel({ t }: { t: (k: string) => string }) {
           className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[var(--bg-1)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[color-mix(in_srgb,var(--accent)_20%,transparent)] shadow-2xs"
         />
         <button onClick={submit} disabled={!draft.trim()}
-          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[#e88a6a] text-white text-xs font-medium hover:opacity-95 shadow-2xs disabled:opacity-40 transition-all cursor-pointer">
+          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent)] text-on-solid text-xs font-medium hover:opacity-95 shadow-2xs disabled:opacity-40 transition-all cursor-pointer">
           <FiPlus size={12} /> {t('memoryAdd')}
         </button>
       </div>

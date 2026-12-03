@@ -14,7 +14,7 @@ import {
  * the offer is never lost and never nags twice for the same version.
  */
 export default function UpdateSettingsPanel() {
-  const t = useLanguageStore((s) => s.t);
+  const { t } = useLanguageStore();
   const currentVersion = useUpdateStore((s) => s.appVersion ?? s.result?.currentVersion ?? null);
   const result = useUpdateStore((s) => s.result);
   const checking = useUpdateStore((s) => s.checking);
@@ -51,7 +51,7 @@ export default function UpdateSettingsPanel() {
             type="button"
             onClick={() => void check()}
             disabled={checking}
-            className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[#e88a6a] text-white text-xs font-medium hover:opacity-95 disabled:opacity-50 shadow-2xs cursor-pointer"
+            className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] text-on-solid text-xs font-medium hover:opacity-95 disabled:opacity-50 shadow-2xs cursor-pointer"
           >
             <FiRefreshCw size={12} className={checking ? 'animate-spin' : ''} />
             {checking ? t('updateChecking') : t('updateCheck')}
@@ -172,7 +172,7 @@ export default function UpdateSettingsPanel() {
               <button
                 type="button"
                 onClick={() => void reveal()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-on-solid text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
               >
                 <FiFolder size={12} /> {t('updateReveal')}
               </button>
@@ -181,7 +181,7 @@ export default function UpdateSettingsPanel() {
                 type="button"
                 onClick={() => void startDownload()}
                 disabled={downloading}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-on-solid text-xs font-semibold shadow-2xs transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 <FiDownload size={12} /> {downloading ? t('updateDownloading') : t('updateDownload')}
               </button>

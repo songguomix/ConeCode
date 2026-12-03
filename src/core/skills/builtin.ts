@@ -255,12 +255,12 @@ Never trade clarity for speed without a measurement proving the trade was worth 
   {
     id: 'software-dev',
     name: '软件开发',
-    description: 'Think through the approach first, implement minimally, deliver only after tests pass, then ask before computer-use screenshot verification. Use when building a feature, fixing a bug, or any coding task.',
+    description: 'Think through the approach first, implement minimally, deliver only after tests pass, inspect relevant image files directly. Use when building a feature, fixing a bug, or any coding task.',
     tags: ['workflow', 'quality'],
     body: `# 软件开发
 
 先想思路，再动手；测试全部通过，才算交付。四道关按顺序过，过不了就退回修，不许跳关：
-**G1 思路 → G2 实现 → G3 测试全绿 → G4 实机验证（征得同意）→ 交付。**
+**G1 思路 → G2 实现 → G3 测试全绿 → G4 检查视觉产物（如适用）→ 交付。**
 
 ## G1 先想思路（动代码之前，必须完成）
 输出一份 ≤10 行的方案，四项缺一不可：
@@ -280,22 +280,11 @@ Never trade clarity for speed without a measurement proving the trade was worth 
 - 做好了一版本新软件也必须进行性能巡检：调用 \`perf_snapshot\` 采样新软件版本基本性能快照（堆内存、RSS、CPU 负载、排查内存泄漏与报错），确认 Verdict 无缺陷且无异常资源飙升。
 - 全过才进 G4。中途失败：先修原因，不改测试期望；修不好回滚到最近通过状态，如实报告卡在哪——绝不停在红灯上往下走。
 
-## G4 询问是否用 computer use 实机测试（测试全过之后，必问）
-用 ask_user 问一次，问题里带上一句话改动摘要：
-"测试已通过。本次改动：<一句话>。是否用电脑控制（computer use）对修改的界面截图实机验证？"
-选项：["是，截图验证", "否，直接交付"]。
-- 用户同意 → 第 5 步；用户拒绝或不答 → 直接交付。绝不擅自驱动用户的鼠标键盘。
-- 纯后端/无界面改动也照问；若用户同意后确实无界面可截，说明一句即可交付。
-
-## 5. 截图分析并修正
-1. 先把被改的应用跑起来并停在改动界面（dev server 或启动应用），再 computer screenshot。
-2. 逐张按清单核对：布局错位、文字截断或溢出、控件可见可点、状态与预期一致、控制台无新报错。
-3. 静态截图看不出的交互，再真实点击/输入走一遍；坐标只从截图上读，不许猜。
-4. 发现问题 → 修 → 回到 G3 重跑测试 → 再截图复验；最多 3 轮，仍不过就把问题和截图证据如实列出，不得跳过假装通过。
-5. 缺屏幕录制权限时提示用户授权后重试，不许降级成"应该没问题"。
+## G4 检查视觉产物（涉及界面时）
+直接观察已附图片，或用 \`view_image\` 读取现有的界面图和测试产物。核对布局、文字截断和控件状态，并用交互测试验证操作路径。修复后重新检查。缺少视觉证据时，记录未验证的部分。仅在用户明确要求采集当前画面时使用截图工具。
 
 ## 6. 交付（五个要素，缺项写"无"）
-思路依据 · 改动清单 · 跑过的命令与结果（含新版本性能巡检指标） · 截图验证了哪几处 · 剩余风险与未验证项。`,
+思路依据 · 改动清单 · 跑过的命令与结果（含新版本性能巡检指标） · 已检查的界面 · 剩余风险与未验证项。`,
   },
   {
     id: 'perf-monitor',

@@ -14,7 +14,7 @@ export default function DiffPreview({
   className?: string;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const t = useLanguageStore((state) => state.t);
+  const { t } = useLanguageStore();
 
   useEffect(() => {
     const container = scrollRef.current;
@@ -41,13 +41,13 @@ export default function DiffPreview({
         className={`relative min-w-0 min-h-0 overflow-y-auto overflow-x-hidden text-xs leading-5 font-mono ${className}`}>
         {lines.map((line, index) => (
           <div key={index} className={`grid grid-cols-[4ch_4ch_2ch_minmax(0,1fr)] sm:grid-cols-[5ch_5ch_2.5ch_minmax(0,1fr)] ${
-            line.type === 'added' ? 'bg-green-500/15 dark:bg-green-500/10' :
-            line.type === 'removed' ? 'bg-red-500/15 dark:bg-red-500/10' : ''
+            line.type === 'added' ? 'bg-[var(--success-bg)]' :
+            line.type === 'removed' ? 'bg-[var(--error-bg)]' : ''
           }`}>
             <span aria-hidden="true" className="pr-1 text-right tabular-nums text-[var(--text-muted)] select-none">{line.oldLine}</span>
             <span aria-hidden="true" className="pr-1 text-right tabular-nums text-[var(--text-muted)] select-none">{line.newLine}</span>
             <span aria-hidden="true" className={`text-center select-none ${
-              line.type === 'added' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'
+              line.type === 'added' ? 'text-[var(--success)]' : 'text-[var(--error)]'
             }`}>
               {line.type === 'added' ? '+' : line.type === 'removed' ? '−' : ''}
             </span>

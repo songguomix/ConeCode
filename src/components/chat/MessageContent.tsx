@@ -1,7 +1,8 @@
 import ChatImage from './ChatImage';
+import { activityKind } from './workProcess';
 import { memo, useMemo, useState, type ReactNode } from 'react';
 import {
-  FiFileText, FiFolder, FiEdit3, FiFilePlus, FiFolderPlus, FiTrash2,
+  FiBookOpen, FiFileText, FiFolder, FiEdit3, FiFilePlus, FiFolderPlus, FiTrash2,
   FiMove, FiCopy, FiTerminal, FiExternalLink, FiInfo, FiHelpCircle, FiCheck,
   FiSearch, FiList, FiCheckSquare, FiGitBranch, FiGlobe, FiUsers, FiZap, FiDownload, FiPackage, FiImage, FiUploadCloud, FiCamera,
 } from 'react-icons/fi';
@@ -92,6 +93,7 @@ const base = (p?: string) => (p ? p.split('/').filter(Boolean).pop() || p : '');
 function actionMeta(a: AnyAction): { icon: ReactNode; verbKey: string; detail: string; mono?: boolean; tone?: string } {
   switch (a.action) {
     case 'read_file': return { icon: <FiFileText size={13} />, verbKey: 'read', detail: base(a.path) };
+    case 'view_image': return { icon: <FiImage size={13} />, verbKey: 'viewImage', detail: base(a.path) };
     case 'list_dir': return { icon: <FiFolder size={13} />, verbKey: 'list', detail: base(a.path) || a.path || '' };
     case 'search': return { icon: <FiSearch size={13} />, verbKey: 'search', detail: a.query || '', mono: true };
     case 'glob': return { icon: <FiList size={13} />, verbKey: 'find', detail: a.pattern || '', mono: true };
@@ -143,6 +145,7 @@ function ActionCard({ action }: { action: AnyAction }) {
 
 const CodeBlock = memo(function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false);
+  const { t } = useLanguageStore();
   const highlighted = useMemo(() => highlightCode(code, lang), [code, lang]);
   const copy = async () => {
     await navigator.clipboard.writeText(code);
@@ -154,7 +157,7 @@ const CodeBlock = memo(function CodeBlock({ lang, code }: { lang: string; code: 
       <div className="flex items-center justify-between px-3.5 py-1.5 bg-[color-mix(in_srgb,var(--bg-3)_50%,transparent)] border-b border-[var(--border)]">
         <span className="text-[11px] font-mono text-[var(--text-muted)]">{lang || 'text'}</span>
         <button onClick={copy} className="flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer">
-          {copied ? <FiCheck size={11} /> : <FiCopy size={11} />}{copied ? 'Copied' : 'Copy'}
+          {copied ? <FiCheck size={11} /> : <FiCopy size={11} />}{t(copied ? 'copied' : 'copy')}
         </button>
       </div>
       <pre className="p-3.5 overflow-x-auto text-[13px] leading-relaxed font-mono text-[var(--text-primary)]"><code>{highlighted}</code></pre>
@@ -223,7 +226,7 @@ function ListBlock({ items, k }: { items: MdListItem[]; k: string }) {
               {it.checked != null && (
                 <span className={`mr-1.5 inline-flex h-3.5 w-3.5 align-[-2px] items-center justify-center rounded border text-[9px] ${
                   it.checked
-                    ? 'border-[var(--success)] bg-[var(--success)] text-white'
+                    ? 'border-[var(--success)] bg-[var(--success)] text-on-solid'
                     : 'border-[var(--border)] bg-[var(--bg-2)]'
                 }`}>
                   {it.checked ? '✓' : ''}
@@ -240,7 +243,7 @@ function ListBlock({ items, k }: { items: MdListItem[]; k: string }) {
               {it.checked != null && (
                 <span className={`mr-1.5 inline-flex h-3.5 w-3.5 align-[-2px] items-center justify-center rounded border text-[9px] ${
                   it.checked
-                    ? 'border-[var(--success)] bg-[var(--success)] text-white'
+                    ? 'border-[var(--success)] bg-[var(--success)] text-on-solid'
                     : 'border-[var(--border)] bg-[var(--bg-2)]'
                 }`}>
                   {it.checked ? '✓' : ''}
@@ -348,22 +351,38 @@ export default memo(MessageContent);
 function MessageContent({
   content,
   streaming,
+  hideActions,
   toolCalls,
 }: {
   content: string;
   streaming?: boolean;
+  hideActions?: boolean;
   // Native function calls made by this turn. They arrive as structured data
   // rather than ```json blocks in the text, so they're rendered as the same
   // cards after the prose.
   toolCalls?: { id: string; name: string; arguments: Record<string, any> }[];
 }) {
+  const { t } = useLanguageStore();
   const cleanContent = useMemo(() => content.replace(/\[SUGGEST_WORK_MODE\]/g, '').trimEnd(), [content]);
   const segments = useMemo(() => parseSegments(cleanContent), [cleanContent]);
 
   return (
     <div className="text-[16px] leading-[1.68] font-[450] text-[var(--text-primary)]">
       {segments.map((seg, i) => {
-        if (seg.type === 'action') return <ActionCard key={i} action={seg.action} />;
+        if (streaming) {
+          // A prompt-mode model streams JSON arguments as text. Fold the command
+          // as soon as its action name arrives, before the closing fence exists.
+          const name = seg.type === 'action' ? seg.action.action
+            : seg.type === 'code' && seg.lang === 'json' ? seg.code.match(/^\s*\{\s*"action"\s*:\s*"(\w+)"/)?.[1] : undefined;
+          const kind = name && activityKind(name, seg.type === 'action' ? seg.action.path : undefined);
+          if (kind) return (
+            <details key={i} className="my-1 text-sm text-[var(--text-muted)]">
+              <summary className="cursor-pointer"><FiBookOpen aria-hidden="true" size={14} className="mr-2 inline" />{t(`activity${kind}Preparing`)}</summary>
+              {seg.type === 'action' ? <ActionCard action={seg.action} /> : seg.type === 'code' && <CodeBlock lang={seg.lang} code={seg.code} />}
+            </details>
+          );
+        }
+        if (seg.type === 'action') return hideActions ? null : <ActionCard key={i} action={seg.action} />;
         if (seg.type === 'code') return <CodeBlock key={i} lang={seg.lang} code={seg.code} />;
         return <MarkdownText key={i} text={seg.text} />;
       })}

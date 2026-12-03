@@ -1,3 +1,4 @@
+import { needsApproval } from '../../stores/codeChanges.store';
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { FiSquare, FiPaperclip, FiX, FiFile, FiArrowUp, FiPlus, FiTool, FiChevronRight, FiCamera, FiClock, FiPlay } from 'react-icons/fi';
@@ -58,7 +59,7 @@ export default function ChatInput({ centered = false }: ChatInputProps) {
     return task?.status === 'waiting' && task.reason === 'approval';
   });
   const hasApproval = useCodeChangesStore((s) => waitingForApproval
-    && s.changes.some((change) => change.conversationId === activeConversationId && change.status === 'pending'));
+    && s.changes.some((change) => change.conversationId === activeConversationId && needsApproval(change)));
   const needsApprovalRequest = waitingForApproval && !hasApproval;
   const continueGeneration = useChatStore((s) => s.continueGeneration);
   const pushNotice = useChatStore((s) => s.pushNotice);
@@ -404,7 +405,7 @@ export default function ChatInput({ centered = false }: ChatInputProps) {
         <div className={`${columnClass} pt-2.5 flex justify-center`}>
           <button
             onClick={() => void continueGeneration()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[var(--accent-soft)] text-[var(--accent)] border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] hover:bg-[var(--accent)] hover:text-white transition-all shadow-2xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[var(--accent-soft)] text-[var(--accent)] border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] hover:bg-[var(--accent)] hover:text-on-solid transition-all shadow-2xs cursor-pointer"
           >
             <FiPlay size={11} />
             {t(needsApprovalRequest ? 'restoreBackgroundApproval' : 'continueOutput')}
@@ -456,7 +457,7 @@ export default function ChatInput({ centered = false }: ChatInputProps) {
             <div className="text-[13px] text-[var(--text-primary)] mb-2.5 break-words font-medium">{pendingCapture}</div>
             <div className="flex items-center gap-2">
               <button onClick={() => commitCapture('project')} disabled={!rootPath}
-                className="px-3 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] disabled:opacity-40 shadow-xs cursor-pointer">
+                className="px-3 py-1.5 rounded-xl bg-[var(--accent)] text-on-solid text-xs font-medium hover:bg-[var(--accent-hover)] disabled:opacity-40 shadow-xs cursor-pointer">
                 {t('captureProject')}
               </button>
               <button onClick={() => commitCapture('user')}
@@ -551,7 +552,12 @@ export default function ChatInput({ centered = false }: ChatInputProps) {
                       <span className="flex-1 text-left font-medium">{t('attachFiles')}</span>
                     </button>
                     <button
-                      onClick={() => { setPlusOpen(false); setSkillPickerOpen(false); void startScreenshot(); }}
+                      onClick={() => {
+                        setPlusOpen(false);
+                        setSkillPickerOpen(false);
+                        textareaRef.current?.focus({ preventScroll: true });
+                        void startScreenshot();
+                      }}
                       disabled={screenshotStarting}
                       className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-[13px] text-[var(--text-secondary)] hover:bg-[color-mix(in_srgb,var(--bg-3)_60%,transparent)] hover:text-[var(--text-primary)] transition-colors disabled:opacity-50 cursor-pointer"
                     >
@@ -655,7 +661,7 @@ export default function ChatInput({ centered = false }: ChatInputProps) {
               <button onClick={() => stopGeneration()}
                 aria-label={t('cancel')}
                 title={t('cancel')}
-                className="w-9 h-9 rounded-full bg-[var(--accent)] text-white flex items-center justify-center hover:bg-[var(--accent-hover)] transition-all shadow-[0_4px_14px_rgba(201,100,66,0.35)] hover:scale-105 active:scale-95 shrink-0 mb-0.5 anim-press cursor-pointer">
+                className="w-9 h-9 rounded-full bg-[var(--accent)] text-on-solid flex items-center justify-center hover:bg-[var(--accent-hover)] transition-all shadow-[0_4px_14px_rgba(201,100,66,0.35)] hover:scale-105 active:scale-95 shrink-0 mb-0.5 anim-press cursor-pointer">
                 <FiSquare size={14} />
               </button>
             )}
@@ -664,7 +670,7 @@ export default function ChatInput({ centered = false }: ChatInputProps) {
                 disabled={!hasSendableContent || isSavingEdit || installHolding}
                 aria-label={t(isStreaming ? 'queueSend' : 'send')}
                 title={isStreaming ? t('queueSend') : sendWithEnter ? t('sendHintEnter') : t('sendHintCmd')}
-                className="w-9 h-9 rounded-full flex items-center justify-center transition-all bg-gradient-to-tr from-[var(--accent)] to-[#e88a6a] text-white shadow-[0_4px_14px_rgba(201,100,66,0.35)] disabled:opacity-30 disabled:shadow-none hover:shadow-[0_6px_20px_rgba(201,100,66,0.45)] hover:scale-105 active:scale-95 shrink-0 mb-0.5 anim-press cursor-pointer disabled:cursor-not-allowed">
+                className="w-9 h-9 rounded-full flex items-center justify-center transition-all bg-[var(--accent)] text-on-solid shadow-[0_4px_14px_rgba(201,100,66,0.35)] disabled:opacity-30 disabled:shadow-none hover:shadow-[0_6px_20px_rgba(201,100,66,0.45)] hover:scale-105 active:scale-95 shrink-0 mb-0.5 anim-press cursor-pointer disabled:cursor-not-allowed">
                 <FiArrowUp size={18} />
               </button>
             )}

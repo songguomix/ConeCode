@@ -206,7 +206,7 @@ function CatalogRow({
             </button>
             <button onClick={() => onInstall('global')} disabled={busy}
               title={t('skillDeployGlobal')}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--accent)] text-[10px] font-medium text-white hover:bg-[var(--accent-hover)] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40">
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--accent)] text-[10px] font-medium text-on-solid hover:bg-[var(--accent-hover)] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40">
               <FiDownload size={10} /> {t('skillDeploy')}
             </button>
           </div>

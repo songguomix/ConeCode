@@ -94,8 +94,12 @@ beforeEach(() => {
       chat: {
         stream: async (params: typeof streamCalls[number]) => {
           streamCalls.push(params);
-          if (streamCalls.length > 10) throw new Error('Unexpected unbounded provider loop');
-          return responses.shift() ?? textResponse('Everything is complete; all checks passed.');
+          if (streamCalls.length > 20) throw new Error('Unexpected unbounded provider loop');
+          const response = responses.shift();
+          if (response) return response;
+          const recovery = params.messages.find((message) => typeof message.content === 'string' && message.content.startsWith('The last reply ended the tool loop'));
+          if (recovery) return toolResponse('ask_user', { question: String(recovery.content) });
+          return textResponse('Everything is complete; all checks passed.');
         },
         stop: async () => true,
       },
@@ -175,38 +179,43 @@ describe('RSI live execution evidence', () => {
     expect(execRun).not.toHaveBeenCalled();
   });
 
-  it('stops after two recovery attempts when summaries claim success without tools', async () => {
+  it('keeps recovering beyond two premature summaries and finishes after verification', async () => {
+    responses = [
+      ...Array.from({ length: 4 }, () => textResponse('Already done.')),
+      toolResponse('exec', { command: 'npm test' }),
+      textResponse('Tests passed.'),
+    ];
     await execute();
-
-    expect(streamCalls).toHaveLength(3);
-    expect(execRun).not.toHaveBeenCalled();
-    expect(currentRsi().runs).toHaveLength(1);
-    expect(currentRsi().runs[0]).toMatchObject({ status: 'stopped', iteration: 0 });
-    expect(currentRsi().status).toBe('idle');
-    expect(currentRsi().runs[0].result).toMatch(/verification|verified/i);
-    expect(useChatStore.getState().continuableConvId).toBe(conversationId);
-    expect(useChatStore.getState().messages.some((message) => message.isLocalNotice)).toBe(true);
-    expect(JSON.stringify(streamCalls[1].messages)).toContain('before completion was evidenced');
-    expect(useChatStore.getState().isStreaming).toBe(false);
+    expect(streamCalls).toHaveLength(6);
+    expect(execRun).toHaveBeenCalledTimes(1);
+    expect(currentRsi().runs[0].status).toBe('completed');
+    expect(useChatStore.getState().messages.some((message) => message.isLocalNotice)).toBe(false);
   });
 
-  it('recovers from an early summary and automatically supplies the final window capture to the next model turn', async () => {
+  it('restores full access approvals without publishing a pending command', async () => {
+    const prompts: string[] = [];
+    const unsubscribe = useCodeChangesStore.subscribe(({ changes }) => {
+      for (const change of changes) if (change.status === 'pending' && !change.executing) prompts.push(change.id);
+    });
+    try {
+      responses = [toolResponse('exec', { command: 'npm test' }), textResponse('Passed.')];
+      await execute(true);
+      expect(execRun).toHaveBeenCalledTimes(1);
+      expect(prompts).toEqual([]);
+    } finally { unsubscribe(); }
+  });
+
+  it('recovers from an early summary and finishes on real command evidence without capturing the window', async () => {
     responses = [
       textResponse('The implementation is ready.'),
       toolResponse('exec', { command: 'npm test' }, 'verify'),
       textResponse('The test command passed.'),
-      textResponse('I inspected the resulting view.'),
     ];
     await execute();
 
-    expect(streamCalls).toHaveLength(4);
-    expect(capture).toHaveBeenCalledTimes(1);
-    expect(capture).toHaveBeenCalledWith(expect.objectContaining({ target: 'window' }));
-    expect(JSON.stringify(streamCalls[3].messages)).toContain(png);
-    const assistantReplies = transcripts[conversationId].filter((message) => message.role === 'assistant').map((message) => message.content);
-    expect(assistantReplies).not.toContain('The test command passed.');
-    expect(assistantReplies).toContain('I inspected the resulting view.');
-    expect(useChatStore.getState().messages.find((message) => message.images?.includes(png))).toMatchObject({ role: 'user', isToolResult: true });
+    expect(streamCalls).toHaveLength(3);
+    expect(capture).not.toHaveBeenCalled();
+    expect(transcripts[conversationId].slice(-1)[0]?.content).toBe('The test command passed.');
     expect(execRun).toHaveBeenCalledWith('npm test', '/proj', expect.any(Object));
     expect(currentRsi().runs).toHaveLength(1);
     expect(currentRsi().runs[0]).toMatchObject({ status: 'completed', result: null });
@@ -215,7 +224,7 @@ describe('RSI live execution evidence', () => {
     expect(useChatStore.getState().messages.some((message) => message.isLocalNotice)).toBe(false);
   });
 
-  it('names a missing frozen check in recovery and the stopped run record', async () => {
+  it('names a missing frozen check when recovery needs user input', async () => {
     freezeChecks('npm run typecheck', 'npm test');
     responses = [toolResponse('exec', { command: 'npm run typecheck' })];
     await execute();
@@ -223,8 +232,56 @@ describe('RSI live execution evidence', () => {
     const messages = streamCalls[2].messages;
     const recovery = String(messages[messages.length - 1]?.content);
     expect(recovery.slice(recovery.indexOf('before completion was evidenced'))).toContain('npm test');
-    expect(currentRsi().runs[0]).toMatchObject({ status: 'stopped', result: expect.stringContaining('npm test') });
+    expect(currentRsi().runs[0].result).toBe('Waiting for the user to answer.');
     expect(execRun).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])('inspects a local image without a screenshot (valid file: %s)', async (valid) => {
+    usePluginStore.setState({ disabled: ['auto-screenshot'] });
+    const read = vi.fn(async () => valid ? png : 'data:image/png;base64,broken');
+    window.electronAPI.fs.readFileBase64 = read;
+    responses = [
+      toolResponse('exec', { command: 'npm test' }),
+      toolResponse('view_image', { path: 'result.png' }, 'local_image'),
+      valid ? textResponse('Reviewed the file.') : toolResponse('ask_user', { question: 'Provide a valid image.' }),
+    ];
+    await execute();
+    expect(read).toHaveBeenCalledExactlyOnceWith('/proj/result.png');
+    expect(capture).not.toHaveBeenCalled();
+    const result = useChatStore.getState().messages.find((message) => message.toolCallId === 'local_image');
+    if (valid) {
+      expect(result?.images).toEqual([png]);
+      expect(JSON.stringify(streamCalls[2].messages)).toContain(png);
+      expect(currentRsi().status).toBe('completed');
+    } else {
+      expect(result?.content).toContain('Could not decode');
+      expect(result?.images).toBeUndefined();
+      expect(JSON.stringify(streamCalls[2].messages)).not.toContain('base64,broken');
+    }
+  });
+
+  it('resolves a relative image in the running project after the user switches chats', async () => {
+    const read = vi.fn(async (path: string) => path === '/proj/result.png' ? png : null);
+    window.electronAPI.fs.readFileBase64 = read;
+    const persist = window.electronAPI.message.create;
+    window.electronAPI.message.create = async (message) => {
+      const saved = await persist(message);
+      if (message.toolCallId === 'checks') {
+        useChatStore.setState({ activeConversationId: 'other-chat', messages: [] });
+        useWorkspaceStore.setState({ rootPath: '/other' });
+      }
+      return saved;
+    };
+    responses = [
+      toolResponse('exec', { command: 'npm test' }, 'checks'),
+      toolResponse('view_image', { path: 'result.png' }, 'image'),
+      textResponse('Reviewed the image in the original workspace.'),
+    ];
+    await execute();
+    expect(read).toHaveBeenCalledExactlyOnceWith('/proj/result.png');
+    expect(JSON.stringify(streamCalls[2].messages)).toContain(png);
+    expect(useChatStore.getState().messages).toEqual([]);
+    expect(capture).not.toHaveBeenCalled();
   });
 
   it('uses a successful explicit plugin capture once and sends its pixels before closing', async () => {
@@ -322,7 +379,7 @@ describe('RSI live execution evidence', () => {
     capture.mockImplementationOnce(() => new Promise((resolve) => {
       finishCapture = () => resolve({ ok: true, width: 1, height: 1, dataUrl: png, target: 'window', timestamp: 1 });
     }));
-    responses = [toolResponse('exec', { command: 'npm test' }), textResponse('Ready for inspection.')];
+    responses = [toolResponse('exec', { command: 'npm test' }), toolResponse('auto_screenshot', { target: 'window' })];
     const running = execute();
     await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce());
     useChatStore.setState({ activeConversationId: 'another-chat' });
@@ -340,14 +397,14 @@ describe('RSI live execution evidence', () => {
     if (scenario === 'invalid image') capture.mockResolvedValue({ ok: true, width: 1, height: 1, target: 'window', dataUrl: 'data:image/png;base64,broken' });
     if (scenario === 'wrong preview') useAutoScreenshotStore.getState().setConfig({ defaultTarget: 'preview' });
     if (scenario === 'text-only model') useModelStore.setState({ models: new Map([['p1', [{ ...model, supportsVision: false }]]]) });
-    responses = [toolResponse('exec', { command: 'npm test' }), textResponse('Done.')];
+    responses = [toolResponse('exec', { command: 'npm test' }), toolResponse('auto_screenshot', {})];
     await execute();
     const run = currentRsi().runs[0];
     expect(run.status).toBe('stopped');
     expect(run.result).toMatch(/screenshot/i);
     if (scenario === 'permission') expect(run.result).toContain('screenRecording');
     if (scenario === 'text-only model') expect(run.result).toContain('vision-capable');
-    expect(capture).toHaveBeenCalledTimes(scenario === 'disabled' ? 0 : 1);
+    expect(capture).toHaveBeenCalledTimes(scenario === 'disabled' || scenario === 'text-only model' ? 0 : 1);
     expect(transcripts[conversationId].filter((message) => message.images?.length)).toEqual([]);
   });
 
@@ -363,7 +420,7 @@ describe('RSI live execution evidence', () => {
     ];
     await execute();
 
-    expect(streamCalls).toHaveLength(7);
+    expect(streamCalls).toHaveLength(6);
     expect(execRun.mock.calls.map(([command]) => command)).toEqual(['npm test', 'npm run typecheck', 'npm test']);
     expect(currentRsi().runs[0].status).toBe('completed');
   });
@@ -375,7 +432,7 @@ describe('RSI live execution evidence', () => {
     await execute(true);
     await useCodeChangesStore.getState().applyChange(useCodeChangesStore.getState().changes[0].id);
     await vi.waitFor(() => expect(currentRsi().runs[1]).toMatchObject({
-      status: 'stopped', result: expect.stringContaining('npm test'),
+      status: 'stopped', result: 'Waiting for the user to answer.',
     }));
 
     expect(execRun).toHaveBeenCalledWith('npm test', '/proj/other', expect.any(Object));
@@ -395,7 +452,7 @@ describe('RSI live execution evidence', () => {
     const changes = () => useCodeChangesStore.getState().changes;
     await useCodeChangesStore.getState().applyChange(changes()[0].id);
     await vi.waitFor(() => expect(changes()[0]).toMatchObject({ newCode: 'npm run build', cwd: '/proj', status: 'applied' }));
-    await vi.waitFor(() => expect(currentRsi().runs.slice(-1)[0]).toMatchObject({ status: 'stopped', result: expect.stringContaining('auto_screenshot') }));
+    await vi.waitFor(() => expect(currentRsi().runs.slice(-1)[0]).toMatchObject({ status: 'completed', result: null }));
     expect(capture).not.toHaveBeenCalled();
 
     expect(execRun.mock.calls.map(([command, cwd]) => [command, cwd])).toEqual([
@@ -421,7 +478,7 @@ describe('RSI live execution evidence', () => {
     await execute();
 
     expect(currentRsi().runs[0].status).toBe(reading === 'healthy' ? 'completed' : 'stopped');
-    if (reading !== 'healthy') expect(currentRsi().runs[0].result).toContain('perf_snapshot');
+    if (reading !== 'healthy') expect(transcripts[conversationId].find((message) => message.isQuestion)?.content).toContain('perf_snapshot');
     if (reading.startsWith('missing')) {
       const evidence = transcripts[conversationId].find((message) => message.toolCallId === 'host_sample');
       expect(evidence?.content).toContain('Incomplete snapshot');
@@ -447,7 +504,8 @@ describe('RSI live execution evidence', () => {
     await execute();
     expect(files.get(destination)).toBe('export const restored = 1;');
     const runs = currentRsi().runs;
-    expect(runs[runs.length - 1]).toMatchObject({ status: 'stopped', result: expect.stringContaining('verification') });
+    expect(runs[runs.length - 1].result).toBe('Waiting for the user to answer.');
+    expect(transcripts[conversationId].find((message) => message.isQuestion)?.content).toContain('verification');
     expect(execRun).toHaveBeenCalledTimes(1);
   });
 
@@ -457,7 +515,8 @@ describe('RSI live execution evidence', () => {
     await useChatStore.getState().sendMessage('Run the RSI verification now.', 'p1', 'gpt-test');
 
     expect(execRun).toHaveBeenCalledTimes(1);
-    expect(streamCalls).toHaveLength(3);
+    expect(streamCalls).toHaveLength(2);
+    expect(capture).not.toHaveBeenCalled();
     expect(currentRsi().runs).toHaveLength(1);
     expect(currentRsi().runs[0].status).toBe('completed');
   });
@@ -486,37 +545,17 @@ describe('RSI live execution evidence', () => {
     expect(useChatStore.getState().streamingRuns[conversationId]).toBeUndefined();
   });
 
-  it('stops before another model turn after the same command fails three times', async () => {
-    execRun.mockResolvedValue({ success: false, stdout: '', stderr: 'assertion failed', exitCode: 1 });
-    responses = Array.from({ length: 4 }, (_, index) => toolResponse('exec', { command: 'npm test' }, `failed_${index}`));
-    await execute();
-
-    expect(execRun).toHaveBeenCalledTimes(3);
-    expect(streamCalls).toHaveLength(3);
-    expect(responses).toHaveLength(1);
-    expect(currentRsi().runs[0].status).toBe('stopped');
-    expect(currentRsi().runs[0].result).toMatch(/failed three times/i);
-    expect(currentRsi().status).toBe('idle');
-    expect(useChatStore.getState().continuableConvId).toBe(conversationId);
-  });
-
-  it('stops repeated repairs when three changed revisions reproduce the original verification failure', async () => {
+  it('recovers from repeated failures and repairs without pausing', async () => {
     freezeChecks('npm test');
-    execRun.mockResolvedValue({ success: false, stdout: '', stderr: 'Assertion failed: expected 1, received 0', exitCode: 1 });
-    responses = [toolResponse('exec', { command: 'npm test' }, 'original_failure')];
-    for (let revision = 1; revision <= 3; revision++) {
-      responses.push(
-        toolResponse('edit_file', { path: '/proj/a.ts', content: `export const n = ${revision};` }, `edit_${revision}`),
-        toolResponse('exec', { command: 'npm test' }, `verify_${revision}`),
-      );
+    for (let i = 0; i < 4; i++) {
+      execRun.mockResolvedValueOnce({ success: false, stdout: '', stderr: 'Assertion failed', exitCode: 1 });
+      responses.push(toolResponse('exec', { command: 'npm test' }, 'check' + i));
+      responses.push(toolResponse('edit_file', { path: '/proj/a.ts', content: 'revision ' + i }, 'edit' + i));
     }
-    responses.push(textResponse('Should not spend another model turn.'));
+    responses.push(toolResponse('exec', { command: 'npm test' }, 'passing'));
     await execute();
-
-    expect(execRun).toHaveBeenCalledTimes(4);
-    expect(files.get('/proj/a.ts')).toBe('export const n = 3;');
-    expect(responses).toHaveLength(1);
-    expect(currentRsi().runs[0]).toMatchObject({ status: 'stopped', result: expect.stringMatching(/diagnostic|repair|revision/i) });
+    expect(execRun).toHaveBeenCalledTimes(5);
+    expect(currentRsi().runs[0].status).toBe('completed');
   });
 
   it('does not complete while waiting for an ask_user answer, even after a passing check', async () => {
@@ -560,7 +599,8 @@ describe('RSI live execution evidence', () => {
     await vi.waitFor(() => expect(currentRsi().status).toBe('completed'));
 
     expect(execRun).toHaveBeenCalledTimes(1);
-    expect(streamCalls).toHaveLength(3);
+    expect(streamCalls).toHaveLength(2);
+    expect(capture).not.toHaveBeenCalled();
     expect(currentRsi().runs.map((run) => run.status)).toEqual(['stopped', 'completed']);
     expect(useChatStore.getState().isStreaming).toBe(false);
   });
@@ -596,7 +636,8 @@ describe('RSI live execution evidence', () => {
     await execute();
 
     expect(execRun).toHaveBeenCalledTimes(1);
-    expect(streamCalls).toHaveLength(3);
+    expect(streamCalls).toHaveLength(2);
+    expect(capture).not.toHaveBeenCalled();
     expect(currentRsi().runs[0]).toMatchObject({ status: 'completed', result: null });
   });
 
@@ -674,7 +715,7 @@ describe('RSI live execution evidence', () => {
 
     expect(files.get('/proj/new.ts')).toBe('export const changed = true;');
     expect(execRun).toHaveBeenCalledTimes(1);
-    expect(streamCalls).toHaveLength(5);
+    expect(streamCalls).toHaveLength(4);
     expect(currentRsi().runs[0].status).toBe('stopped');
     expect(currentRsi().status).toBe('idle');
   });

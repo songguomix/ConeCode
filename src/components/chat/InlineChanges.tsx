@@ -1,8 +1,10 @@
+import { needsApproval } from '../../stores/codeChanges.store';
 import { memo, useMemo, useState } from 'react';
 import { shallow } from 'zustand/shallow';
 import { FiCheck, FiX, FiRotateCcw, FiTerminal, FiTrash, FiCopy, FiMove, FiEdit, FiFilePlus, FiAlertTriangle } from 'react-icons/fi';
-import { useCodeChangesStore, useLanguageStore, useChatStore } from '../../stores';
-import { checkpointRewindIndex, type CodeChange } from '../../stores/codeChanges.store';
+import { useCodeChangesStore, useLanguageStore } from '../../stores';
+import CheckpointRollbackDialog from './CheckpointRollbackDialog';
+import type { CodeChange } from '../../stores/codeChanges.store';
 import { buildDisplayDiff } from '../../core/editor/displayDiff';
 import { isCommandChange, pendingFileChanges } from './approvalPresentation';
 import DiffPreview from './DiffPreview';
@@ -151,91 +153,6 @@ function UndoChangeConfirmBar({ change, onCancel }: { change: CodeChange; onCanc
   );
 }
 
-/**
- * Destructive checkpoint rollback. It previews the full transcript/workspace
- * scope and keeps already-executed external actions truthful and visible.
- */
-function CheckpointRollbackConfirmBar({ change, onCancel }: { change: CodeChange; onCancel: () => void }) {
-  const revertToMessage = useCodeChangesStore((s) => s.revertToMessage);
-  const changes = useCodeChangesStore((s) => s.changes);
-  const messages = useChatStore((s) => s.messages);
-  const { t } = useLanguageStore();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  // Preview the FULL scope: rolling back to a message undoes everything from
-  // that message onward, not just the change on this card.
-  const preview = useMemo(() => {
-    const idx = change.messageId ? checkpointRewindIndex(messages, change.messageId) : -1;
-    if (idx === -1) return { files: [], externalEffects: 0, messageCount: 0 };
-    const doomed = new Set(messages.slice(idx).map((m) => m.id));
-    const affected = changes.filter(
-      (c) => c.messageId && doomed.has(c.messageId) && (c.status === 'applied' || c.status === 'pending'),
-    );
-    return {
-      files: Array.from(new Set(
-        affected
-          .filter((c) => c.kind !== 'exec' && c.kind !== 'computer')
-          .map((c) => c.filePath.split('/').pop() || c.filePath),
-      )),
-      externalEffects: affected.filter(
-        (c) => (c.kind === 'exec' || c.kind === 'computer') && c.status === 'applied',
-      ).length,
-      messageCount: messages.length - idx,
-    };
-  }, [messages, changes, change.messageId]);
-
-  const run = async () => {
-    setBusy(true);
-    setError(null);
-    if (!change.messageId) {
-      setError(t('checkpointUnavailable'));
-      setBusy(false);
-      return;
-    }
-    const r = await revertToMessage(change.messageId);
-    if (!r.success && r.error) {
-      setError(r.error);
-      setBusy(false);
-      return;
-    }
-    setBusy(false);
-    onCancel();
-  };
-
-  return (
-    <div className="px-3 py-2 border-t border-[var(--border)] bg-[color-mix(in_srgb,var(--bg-3)_60%,transparent)] space-y-1.5">
-      <div className="text-xs text-[var(--text-secondary)]">
-        {t('checkpointRollbackTitle')}
-        {preview.files.length > 0 && (
-          <span className="ml-1 font-mono text-[var(--text-muted)]">{preview.files.join(', ')}</span>
-        )}
-      </div>
-      <div className="text-[11px] text-[var(--text-muted)]">
-        {t('checkpointRollbackChat')}
-        {preview.messageCount > 1 && <span className="ml-1">({preview.messageCount})</span>}
-      </div>
-      {preview.externalEffects > 0 && (
-        <div className="text-[11px] text-[var(--warning)] flex items-start gap-1">
-          <FiAlertTriangle size={11} className="mt-0.5 shrink-0" />
-          <span>{t('checkpointExternalEffects')}</span>
-        </div>
-      )}
-      {error && <div className="text-[11px] text-[var(--error)] whitespace-pre-wrap">{error}</div>}
-      <div className="flex items-center gap-1.5 pt-0.5">
-        <button onClick={run} disabled={busy}
-          className="px-2.5 py-1 rounded-lg bg-[color-mix(in_srgb,var(--error)_15%,transparent)] text-xs font-semibold text-[var(--error)] hover:bg-[color-mix(in_srgb,var(--error)_25%,transparent)] border border-[color-mix(in_srgb,var(--error)_30%,transparent)] flex items-center gap-1 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed transition-all">
-          <FiRotateCcw size={11} /> {t('confirmCheckpointRollback')}
-        </button>
-        <button onClick={onCancel} disabled={busy}
-          className="px-2.5 py-1 rounded-lg bg-[var(--bg-3)] text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-4)] border border-[var(--border)] disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed transition-all">
-          {t('cancel')}
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function UndoChangeButton({ onClick }: { onClick: () => void }) {
   const { t } = useLanguageStore();
   return (
@@ -249,9 +166,9 @@ function UndoChangeButton({ onClick }: { onClick: () => void }) {
 function CheckpointRollbackButton({ onClick }: { onClick: () => void }) {
   const { t } = useLanguageStore();
   return (
-    <button onClick={onClick} title={t('checkpointRollbackChat')}
-      className="px-2 py-1 rounded-lg text-[11px] text-[var(--text-muted)] hover:text-[var(--error)] hover:bg-[color-mix(in_srgb,var(--error)_10%,transparent)] flex items-center gap-1 cursor-pointer transition-colors">
-      <FiAlertTriangle size={11} /> {t('rollbackConversation')}
+    <button onClick={onClick} aria-haspopup="dialog"
+      className="px-2 py-1 rounded-lg text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-3)] flex items-center gap-1 cursor-pointer transition-colors">
+      <FiRotateCcw size={11} /> {t('rollbackConversation')}
     </button>
   );
 }
@@ -261,7 +178,7 @@ function CheckpointRollbackButton({ onClick }: { onClick: () => void }) {
 function CommandStatusRow({ change, onReview }: { change: CodeChange; onReview: () => void }) {
   const { t } = useLanguageStore();
   const [confirmingCheckpoint, setConfirmingCheckpoint] = useState(false);
-  const pending = change.status === 'pending';
+  const pending = needsApproval(change);
 
   return (
     <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-2)] overflow-hidden">
@@ -272,7 +189,9 @@ function CommandStatusRow({ change, onReview }: { change: CodeChange; onReview: 
           $ {change.newCode}
         </code>
         <div className="ml-auto flex items-center gap-1.5 shrink-0">
-          {pending ? (
+          {change.executing ? (
+            <span className="text-xs text-[var(--text-muted)]">{t('activityCommandRunning')}</span>
+          ) : pending ? (
             <>
               <span className="hidden sm:inline text-[11px] text-yellow-600 dark:text-yellow-400">{t('pendingApproval')}</span>
               <button
@@ -295,7 +214,7 @@ function CommandStatusRow({ change, onReview }: { change: CodeChange; onReview: 
                     ? <><FiAlertTriangle size={11} /> {t('changeFailed')}</>
                     : <><FiRotateCcw size={11} /> {t('reverted')}</>}
               </span>
-              {change.status === 'applied' && change.messageId && !confirmingCheckpoint && (
+              {change.status === 'applied' && change.messageId && (
                 <CheckpointRollbackButton onClick={() => setConfirmingCheckpoint(true)} />
               )}
             </>
@@ -303,8 +222,8 @@ function CommandStatusRow({ change, onReview }: { change: CodeChange; onReview: 
         </div>
       </div>
 
-      {confirmingCheckpoint && (
-        <CheckpointRollbackConfirmBar change={change} onCancel={() => setConfirmingCheckpoint(false)} />
+      {confirmingCheckpoint && change.messageId && (
+        <CheckpointRollbackDialog messageId={change.messageId} onDismiss={() => setConfirmingCheckpoint(false)} />
       )}
     </div>
   );
@@ -320,7 +239,7 @@ function DiffReviewCard({ change }: { change: CodeChange }) {
   const [applyError, setApplyError] = useState<string | null>(null);
   const [revertError, setRevertError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<'change' | 'checkpoint' | null>(null);
-  const pending = change.status === 'pending';
+  const pending = needsApproval(change);
   const applied = change.status === 'applied';
   const failed = change.status === 'failed';
 
@@ -361,7 +280,7 @@ function DiffReviewCard({ change }: { change: CodeChange }) {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {pending ? (
+          {change.executing ? <span className="text-xs text-[var(--text-muted)]">{t('executing')}</span> : pending ? (
             <>
               <button onClick={accept} disabled={busy}
                 className="px-2.5 py-1 rounded-lg bg-green-500/15 text-xs font-semibold text-green-700 dark:text-green-300 hover:bg-green-500/25 border border-green-600/30 flex items-center gap-1 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed transition-all">
@@ -376,7 +295,7 @@ function DiffReviewCard({ change }: { change: CodeChange }) {
             <>
               <span className="text-xs text-green-500 flex items-center gap-1"><FiCheck size={12} /> {t('applied')}</span>
               {!confirming && !isExternal && <UndoChangeButton onClick={() => setConfirming('change')} />}
-              {!confirming && change.messageId && (
+              {confirming !== 'change' && change.messageId && (
                 <CheckpointRollbackButton onClick={() => setConfirming('checkpoint')} />
               )}
             </>
@@ -389,8 +308,8 @@ function DiffReviewCard({ change }: { change: CodeChange }) {
       </div>
 
       {confirming === 'change' && <UndoChangeConfirmBar change={change} onCancel={() => setConfirming(null)} />}
-      {confirming === 'checkpoint' && (
-        <CheckpointRollbackConfirmBar change={change} onCancel={() => setConfirming(null)} />
+      {confirming === 'checkpoint' && change.messageId && (
+        <CheckpointRollbackDialog messageId={change.messageId} onDismiss={() => setConfirming(null)} />
       )}
 
       {change.description && (

@@ -236,7 +236,7 @@ export default function PromptsSettingsPanel() {
           <button
             type="button"
             onClick={handleOpenNewModal}
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-xl bg-[var(--accent)] text-white text-[11.5px] font-semibold hover:bg-[var(--accent-hover)] shadow-2xs transition-colors shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-xl bg-[var(--accent)] text-on-solid text-[11.5px] font-semibold hover:bg-[var(--accent-hover)] shadow-2xs transition-colors shrink-0 cursor-pointer"
           >
             <FiPlus size={13} />
             <span className="hidden sm:inline">{t('promptNewButton')}</span>
@@ -683,7 +683,7 @@ export default function PromptsSettingsPanel() {
                 type="button"
                 disabled={!customForm.title.trim()}
                 onClick={handleSaveModal}
-                className="px-4 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold hover:bg-[var(--accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-2xs"
+                className="px-4 py-2 rounded-xl bg-[var(--accent)] text-on-solid text-xs font-semibold hover:bg-[var(--accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-2xs"
               >
                 {t('save')}
               </button>

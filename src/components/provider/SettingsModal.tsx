@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useId, type Dispatch, type SetStateAction } from 'react';
-import { FiX, FiPlus, FiEdit3, FiTrash2, FiCheck, FiServer, FiZap, FiRefreshCw, FiSliders, FiPackage, FiCpu, FiBell, FiBox, FiGlobe, FiFileText, FiDownload } from 'react-icons/fi';
-import { useUIStore, useProviderStore, useLanguageStore, useSettingsStore, useUpdateStore, LOCALES } from '../../stores';
+import { FiX, FiPlus, FiEdit3, FiTrash2, FiCheck, FiServer, FiZap, FiRefreshCw, FiSliders, FiPackage, FiCpu, FiBell, FiBox, FiGlobe, FiFileText, FiDownload, FiMonitor, FiSun, FiMoon } from 'react-icons/fi';
+import { useUIStore, useProviderStore, useLanguageStore, useSettingsStore, useThemeStore, useUpdateStore, LOCALES } from '../../stores';
 import type { ProviderConfig, ProviderType } from '../../types';
 import MemoryPanel from '../memory/MemoryPanel';
 import SkillsPanel from '../skills/SkillsPanel';
@@ -78,7 +78,7 @@ function McpSettings({ t }: { t: (k: string) => string }) {
           )}
         </div>
         <button onClick={save} disabled={busy || loading}
-          className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[#e88a6a] text-white text-xs font-medium hover:opacity-95 disabled:opacity-50 shadow-2xs cursor-pointer">
+          className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] text-on-solid text-xs font-medium hover:opacity-95 disabled:opacity-50 shadow-2xs cursor-pointer">
           <FiRefreshCw size={12} className={busy ? 'animate-spin' : ''} /> {t('save')}
         </button>
       </div>
@@ -110,6 +110,12 @@ const PROVIDER_TYPES: { value: ProviderType; labelKey: string; baseUrl: string }
   { value: 'custom', labelKey: 'custom', baseUrl: '' },
 ];
 
+const appearanceOptions = [
+  { value: 'system', label: 'systemAppearance', Icon: FiMonitor },
+  { value: 'light', label: 'lightMode', Icon: FiSun },
+  { value: 'dark', label: 'darkMode', Icon: FiMoon },
+] as const;
+
 type ProviderDraft = Pick<ProviderConfig, 'name' | 'type' | 'baseUrl' | 'apiKey' | 'defaultModel' | 'timeout'>;
 const emptyProviderDraft = (): ProviderDraft => ({ name: '', type: 'openai', baseUrl: 'https://api.openai.com', apiKey: '', defaultModel: '', timeout: 60000 });
 
@@ -132,6 +138,8 @@ export default function SettingsModal() {
   const preventSleepWhileRunning = useSettingsStore((s) => s.preventSleepWhileRunning);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
   const { locale, setLocale, t } = useLanguageStore();
+  const { theme, setTheme } = useThemeStore();
+  const appearanceLabel = useId();
   const updateAvailable = useUpdateStore((s) => Boolean(s.result?.ok && s.result.updateAvailable));
 
   const TOOL_CALL_MODES = [
@@ -265,9 +273,22 @@ export default function SettingsModal() {
             <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-3.5">
               {section === 'general' && (
               <>
-                {/* Group 0: 界面语言 */}
-                <div className="bg-[var(--bg-2)] border border-[var(--border)] rounded-2xl shadow-2xs p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="divide-y divide-[var(--border)] rounded-2xl border border-[var(--border)] bg-[var(--bg-2)]">
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+                    <span id={appearanceLabel} className="text-sm font-semibold">{t('appearanceTitle')}</span>
+                    <div role="radiogroup" aria-labelledby={appearanceLabel} className="flex flex-wrap gap-0.5 rounded-xl bg-[var(--bg-1)] p-1">
+                      {appearanceOptions.map(({ value, label, Icon }) => (
+                        <label key={value} className="cursor-pointer">
+                          <input type="radio" name={appearanceLabel} value={value} checked={theme === value}
+                            onChange={() => setTheme(value)} className="peer sr-only" />
+                          <span className="flex items-center justify-center gap-1.5 rounded-lg border border-transparent px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] peer-checked:border-[var(--border)] peer-checked:bg-[var(--bg-2)] peer-checked:text-[var(--accent)] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--accent)]">
+                            <Icon size={14} aria-hidden="true" />{t(label)}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-4 p-4">
                     <div className="flex-1 basis-44 min-w-0">
                       <div className="flex items-center gap-2">
                         <FiGlobe size={14} className="text-[var(--accent)] shrink-0" />
@@ -616,7 +637,7 @@ function ProviderForm({ form, setForm, onTypeChange, onSave, onCancel, saving, t
       </div>
       <div className="flex justify-end gap-2 pt-1">
         <button type="button" onClick={onCancel} className="px-4 py-2 rounded-xl bg-[var(--bg-1)] border border-[var(--border)] text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all cursor-pointer">{t('cancel')}</button>
-        <button type="submit" disabled={saving || !form.name.trim() || !form.baseUrl.trim()} className="px-4 py-2 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[#e88a6a] text-white text-sm font-medium hover:opacity-95 flex items-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-50">
+        <button type="submit" disabled={saving || !form.name.trim() || !form.baseUrl.trim()} className="px-4 py-2 rounded-xl bg-[var(--accent)] text-on-solid text-sm font-medium hover:opacity-95 flex items-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-50">
           {saving ? <FiRefreshCw size={14} className="animate-spin" /> : <FiCheck size={14} />} {t('save')}
         </button>
       </div>

@@ -80,7 +80,7 @@ export default function SkillRunView({ skillId }: { skillId: string }) {
             }
           }}
           disabled={busy}
-          className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+          className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-on-solid text-[12px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
         >
           {busy ? <FiLoader size={12} className="animate-spin" /> : null}
           {t('skillEnable')}
@@ -106,7 +106,7 @@ export default function SkillRunView({ skillId }: { skillId: string }) {
               }
             }}
             disabled={busy}
-            className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+            className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-on-solid text-[12px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
           >
             {busy ? <FiLoader size={12} className="animate-spin" /> : null}
             {t('pluginInstall')}
@@ -122,7 +122,7 @@ export default function SkillRunView({ skillId }: { skillId: string }) {
       <button
         onClick={() => void run()}
         disabled={busy}
-        className="w-full px-3 py-2 rounded-xl bg-[var(--accent)] text-white text-[13px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50 mb-2 cursor-pointer disabled:cursor-not-allowed"
+        className="w-full px-3 py-2 rounded-xl bg-[var(--accent)] text-on-solid text-[13px] font-medium hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50 mb-2 cursor-pointer disabled:cursor-not-allowed"
       >
         {t('pluginRun')}
       </button>

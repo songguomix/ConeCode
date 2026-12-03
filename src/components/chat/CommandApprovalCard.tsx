@@ -111,6 +111,15 @@ export default function CommandApprovalCard({
       </span>
     );
 
+  if (change.executing) {
+    return (
+      <details className="py-2 text-sm text-[var(--text-secondary)]">
+        <summary className="cursor-pointer">{t('activityCommandRunning')}</summary>
+        <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-all text-xs">{change.newCode}</pre>
+      </details>
+    );
+  }
+
   return (
     <div
       ref={cardRef}
@@ -251,7 +260,7 @@ export default function CommandApprovalCard({
               <button
                 onClick={execute}
                 disabled={busy}
-                className="px-4 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium transition-colors disabled:opacity-50 flex items-center gap-1.5 shadow-xs cursor-pointer"
+                className="px-4 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-on-solid text-[12px] font-medium transition-colors disabled:opacity-50 flex items-center gap-1.5 shadow-xs cursor-pointer"
               >
                 {busy ? (
                   <>

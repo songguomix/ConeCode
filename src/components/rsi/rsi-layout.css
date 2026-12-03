@@ -58,3 +58,56 @@
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
+
+/* One content rail for all three tabs, the transcript and its dock. */
+.rsi-column {
+  width: min(100% - 2 * clamp(12px, 3cqi, 32px), 840px);
+  margin-inline: auto;
+  min-width: 0;
+}
+.rsi-scroll {
+  padding-block: clamp(16px, 3cqi, 32px);
+}
+.rsi-header {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.rsi-heading {
+  font-size: clamp(22px, 4cqi, 30px);
+  line-height: 1.2;
+}
+.rsi-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--glass-border);
+}
+.rsi-dock:not(:empty) {
+  gap: 8px;
+  padding-block: 8px 12px;
+  max-height: 48%;
+  overflow-y: auto;
+}
+.rsi-direction-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px;
+}
+.rsi-direction-fields > div {
+  display: flex;
+  flex-direction: column;
+}
+.rsi-direction-fields textarea {
+  margin-top: auto;
+}
+@container rsi-view (max-width: 460px) {
+  .rsi-header { gap: 12px; margin-bottom: 16px; }
+  .rsi-toolbar { align-items: stretch; }
+  .rsi-toolbar nav { flex: 1 1 100%; }
+  .rsi-toolbar nav button { flex: 1 0 auto; justify-content: center; }
+  .rsi-toolbar > button { margin-inline-start: auto; }
+}

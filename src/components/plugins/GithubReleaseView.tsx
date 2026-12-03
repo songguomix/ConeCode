@@ -56,7 +56,7 @@ export default function GithubReleaseView() {
         </ul>}
         <label className="flex items-center gap-2 text-xs cursor-pointer"><input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} className="cursor-pointer" />{t('releaseDraft')}</label>
         <label className="flex items-center gap-2 text-xs cursor-pointer"><input type="checkbox" checked={prerelease} onChange={(e) => setPrerelease(e.target.checked)} className="cursor-pointer" />{t('releasePrerelease')}</label>
-        <button type="button" disabled={!destination || !tag.trim() || !target.trim() || !files.length} onClick={() => { setReviewedRepo(destination); dialog.current?.showModal(); }} className="w-full rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors">{t('releaseReview')}</button>
+        <button type="button" disabled={!destination || !tag.trim() || !target.trim() || !files.length} onClick={() => { setReviewedRepo(destination); dialog.current?.showModal(); }} className="w-full rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-medium text-on-solid hover:bg-[var(--accent-hover)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors">{t('releaseReview')}</button>
       </fieldset>
       {busy && <p role="status" className="mt-2 text-xs">{t('releaseUploading')}</p>}
       {result && <div role="status" className={`mt-2 break-words text-xs ${result.ok ? 'text-[var(--success)]' : 'text-[var(--error)]'}`}><p>{result.message}</p>{result.url && <a href={result.url} target="_blank" rel="noopener noreferrer" className="underline">{t('releaseOpen')}</a>}</div>}
@@ -65,7 +65,7 @@ export default function GithubReleaseView() {
         <p className="mt-3 break-all text-sm">{reviewedRepo} · {tag} · {target}</p>
         <p className="mt-2 text-xs">{draft ? t('releaseDraft') : t('releasePublic')} · {files.length} {t('releaseAttachments')}</p>
         <ul className="mt-2 max-h-40 overflow-y-auto text-xs">{files.map((file) => <li key={file} className="break-all">{file}</li>)}</ul>
-        <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => dialog.current?.close()} className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm cursor-pointer hover:bg-[var(--bg-1)] transition-colors">{t('cancel')}</button><button type="button" onClick={() => void publish()} className="rounded-lg bg-[var(--accent)] px-3 py-2 text-sm text-white cursor-pointer hover:bg-[var(--accent-hover)] transition-colors">{t('releasePublish')}</button></div>
+        <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => dialog.current?.close()} className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm cursor-pointer hover:bg-[var(--bg-1)] transition-colors">{t('cancel')}</button><button type="button" onClick={() => void publish()} className="rounded-lg bg-[var(--accent)] px-3 py-2 text-sm text-on-solid cursor-pointer hover:bg-[var(--accent-hover)] transition-colors">{t('releasePublish')}</button></div>
       </dialog>
     </section>
   );

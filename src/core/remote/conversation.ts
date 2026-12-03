@@ -27,6 +27,7 @@ export function remoteMessage(message: Message) {
     toolCallId: message.toolCallId,
     toolName: message.toolName,
     isSummary: message.isSummary,
+    summaryKind: message.summaryKind,
     isQuestion: message.isQuestion,
     questionOptions: message.questionOptions,
     summaryUpToId: message.summaryUpToId,

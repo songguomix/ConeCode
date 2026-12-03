@@ -16,9 +16,13 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Set to the package version on main to build and publish a release after validation.'
+        description: 'Package version on main to build and verify.'
         required: false
         type: string
+      build_only:
+        description: 'Keep verified installers as workflow artifacts and skip release publication.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -189,7 +193,7 @@ jobs:
           retention-days: 7
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.release_version != '' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && !inputs.build_only && inputs.release_version != '' && github.ref == 'refs/heads/main'
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 20

@@ -171,7 +171,7 @@ export default function SyncView() {
 
           <button type="button" onClick={() => { if (rootPath) void requestPush(undefined, { root: rootPath, repo }); }}
             disabled={!rootPath || refreshing || !status?.isRepo || pushing || !!pendingPush}
-            className="mb-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-2 text-[13px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50">
+            className="mb-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-2 text-[13px] font-medium text-on-solid transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50">
             <FiUpload size={13} aria-hidden="true" />
             {t(pushing ? 'pluginPushing' : 'githubPushReview')}
           </button>

@@ -312,8 +312,9 @@ function ModelSelector() {
         {!isUltraNarrow && (
           <button onClick={toggleTheme}
             className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] bg-[var(--glass-card)] hover:bg-[var(--bg-2)] border border-[var(--glass-border)] shadow-2xs backdrop-blur-md transition-all shrink-0 cursor-pointer"
-            title={resolved === 'dark' ? t('lightMode') : t('darkMode')}>
-            {resolved === 'dark' ? <FiSun size={14} className="text-amber-400" /> : <FiMoon size={14} className="text-indigo-400" />}
+            aria-label={t(resolved === 'dark' ? 'lightMode' : 'darkMode')}
+            title={t(resolved === 'dark' ? 'lightMode' : 'darkMode')}>
+            {resolved === 'dark' ? <FiSun size={14} /> : <FiMoon size={14} />}
           </button>
         )}
       </div>
@@ -436,7 +437,7 @@ function ModelSelector() {
                                   onClick={() => setLimitDraft((d) => ({ ...d, context: String(preset.value) }))}
                                   className={`px-1.5 py-0.5 rounded-md text-[10.5px] border tabular-nums transition-colors ${
                                     active
-                                      ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                                      ? 'bg-[var(--accent)] text-on-solid border-[var(--accent)]'
                                       : 'bg-[var(--bg-1)] text-[var(--text-secondary)] border-[var(--border)] hover:border-[color-mix(in_srgb,var(--accent)_50%,transparent)] hover:text-[var(--text-primary)]'
                                   }`}>
                                   {preset.label}
@@ -454,7 +455,7 @@ function ModelSelector() {
                               className="px-2.5 py-1 rounded-lg bg-[var(--bg-4)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0">{t('reset')}</button>
                             <button onClick={saveLimits}
                               disabled={refreshingLimits || !parseModelLimitDraft(limitDraft)}
-                              className="px-2.5 py-1 rounded-lg bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed shrink-0">{t('save')}</button>
+                              className="px-2.5 py-1 rounded-lg bg-[var(--accent)] text-on-solid hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed shrink-0">{t('save')}</button>
                           </div>
                         </div>
                       )}

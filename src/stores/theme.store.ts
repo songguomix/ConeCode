@@ -26,6 +26,13 @@ export const useThemeStore = create<ThemeStore>((set, get) => {
   }
   const saved = savedTheme();
 
+  // A pre-warmed renderer can outlive a preference change in the main window.
+  window.addEventListener?.('storage', (event) => {
+    if (event.storageArea !== localStorage || (event.key !== 'theme' && event.key !== null)) return;
+    const theme = savedTheme();
+    set({ theme, resolved: apply(theme) });
+  });
+
   systemDark.addEventListener('change', () => {
     if (get().theme === 'system') set({ resolved: apply('system') });
   });

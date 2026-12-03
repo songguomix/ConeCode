@@ -28,10 +28,10 @@ export default function ChatImage({ src, alt = '' }: { src: string; alt?: string
     return (
       <span
         role="img"
-        aria-label={alt || 'ConeCode: image unavailable'}
+        aria-label={alt || t('chatImageUnavailable')}
         className="inline-block rounded-lg border border-[var(--border)] px-3 py-2 text-xs text-[var(--text-muted)]"
       >
-        {alt || 'ConeCode: image unavailable'}
+        {alt || t('chatImageUnavailable')}
       </span>
     );
   }
