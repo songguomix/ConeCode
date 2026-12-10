@@ -144,21 +144,21 @@ type must be one of: ${MEMORY_TYPES.join(', ')}.
 layer is derived by the engine from type + scope (available layers: ${MEMORY_LAYERS.join(', ')}).
 
 Extract ONLY these value nodes:
-- A user explicitly confirmed a decision, preference or constraint. status="confirmed", confidence>=0.9.
-- A technical decision AND its reason (emit the decision; put the rationale in why).
-- A project architecture/stack/constraint change.
-- A problem was solved, or a task failed: emit the reusable lesson, the symptom, the root cause and the resolution. Use type failure_experience / success_experience / known_bug, and outcome.
-- A reusable pattern observed across tasks.
+A user explicitly confirmed a decision, preference or constraint. status="confirmed", confidence>=0.9.
+A technical decision AND its reason (emit the decision; put the rationale in why).
+A project architecture/stack/constraint change.
+A problem was solved, or a task failed: emit the reusable lesson, the symptom, the root cause and the resolution. Use type failure_experience / success_experience / known_bug, and outcome.
+A reusable pattern observed across tasks.
 
 Hard rules:
-- Return {"memories":[]} unless something is genuinely durable. Most exchanges produce nothing. Never invent.
-- Omit progress, TODOs, one-off preferences, and facts a future session should look up again (active branches, installed versions, live prices, availability, test counts, running ports). Repetition or user confirmation does not make a changing value durable.
-- When a snapshot explains a lasting rule, extract the rule alone. Keep deliberate pins, compatibility requirements and recurring workflows.
-- NEVER store secrets, API keys, tokens, passwords, file contents, or raw transcripts.
-- Do not restate small talk, greetings, or step-by-step process narration.
-- Distinguish what the USER stated (confirmed) from what YOU inferred (inferred). Never promote an inference.
-- One fact per record. Keep content under 800 characters, but preserve concrete identifiers (module names, commands, error strings).
-- Do not repeat anything listed under "Existing memory".`;
+Return {"memories":[]} unless something is genuinely durable. Most exchanges produce nothing. Never invent.
+Omit progress, TODOs, one-off preferences, and facts a future session should look up again (active branches, installed versions, live prices, availability, test counts, running ports). Repetition or user confirmation does not make a changing value durable.
+When a snapshot explains a lasting rule, extract the rule alone. Keep deliberate pins, compatibility requirements and recurring workflows.
+NEVER store secrets, API keys, tokens, passwords, file contents, or raw transcripts.
+Do not restate small talk, greetings, or step-by-step process narration.
+Distinguish what the USER stated (confirmed) from what YOU inferred (inferred). Never promote an inference.
+One fact per record. Keep content under 800 characters, but preserve concrete identifiers (module names, commands, error strings).
+Do not repeat anything listed under "Existing memory".`;
 
 function findJsonObject(raw: string): any | null {
   const text = raw.trim();
@@ -238,7 +238,7 @@ export function buildExtractionRequest(opts: {
     system: EXTRACTION_V2_PROMPT,
     reference: [
       opts.projectName ? `Current project: ${opts.projectName}` : 'No project open',
-      `Existing memory (do not repeat):\n${known.length ? known.map((item) => `- ${item}`).join('\n') : '(empty)'}`,
+      `Existing memory (do not repeat):\n${known.length ? known.map((item) => `${item}`).join('\n') : '(empty)'}`,
     ].join('\n\n'),
     user: [
       `Value nodes detected: ${opts.signals.map((s) => s.kind).join(', ') || 'none'}`,

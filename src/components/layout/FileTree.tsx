@@ -90,10 +90,20 @@ export default function FileTree() {
     if (!name.trim()) { setCreating(null); return; }
     setBusy(true);
     try {
-      const ok = creating.kind === 'file'
-        ? await createFile(creating.parentDir, name.trim())
-        : await createFolder(creating.parentDir, name.trim());
-      if (!ok) window.alert(t('createFailed'));
+      if (creating.kind === 'file') {
+        if (!await createFile(creating.parentDir, name.trim())) window.alert(t('createFailed'));
+      } else {
+        const names = new Set(name.split(/\r?\n/).map(line => line.trim()).filter(Boolean));
+        const failed: string[] = [];
+        for (const folderName of names) {
+          try {
+            if (!await createFolder(creating.parentDir, folderName)) failed.push(folderName);
+          } catch {
+            failed.push(folderName);
+          }
+        }
+        if (failed.length) window.alert([t('createFailed'), ...failed].join('\n'));
+      }
     } finally {
       setBusy(false);
       setCreating(null);
@@ -372,6 +382,29 @@ function InlineInput({ initial = '', folder, disabled, onSubmit, onCancel, depth
     onSubmit(value);
   };
   useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
+  const { t } = useLanguageStore();
+  if (folder && !initial) {
+    return (
+      <textarea
+        autoFocus
+        aria-label={t('folderNamesHint')}
+        placeholder={t('folderNamesHint')}
+        rows={3}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={submit}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+          if (e.key === 'Escape') { finished.current = true; onCancel(); }
+        }}
+        spellCheck={false}
+        style={{ marginLeft: depth * 12 + 8, width: `calc(100% - ${depth * 12 + 16}px)` }}
+        className="bg-[var(--bg-2)] border border-[var(--accent)] rounded px-1.5 py-1 text-[12px] outline-none"
+      />
+    );
+  }
   return (
     <div className="flex items-center gap-1.5 px-2 py-0.5" style={{ paddingLeft: `${depth * 12 + 8}px` }}>
       {folder ? <FiFolder size={14} className="text-yellow-500 shrink-0" /> : <FiFile size={14} className="text-[var(--text-muted)] shrink-0" />}

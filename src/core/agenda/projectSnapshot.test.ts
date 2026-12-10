@@ -67,9 +67,9 @@ describe('project snapshot', () => {
     expect(snapshot.readme?.content).toContain('desktop widget manager');
 
     const text = formatProjectSnapshot(snapshot);
-    expect(text).toContain('## Existing project snapshot');
+    expect(text).toContain('Existing project snapshot');
     expect(text).toContain('Detected stack');
-    expect(text).toContain('### package.json');
+    expect(text).toContain('File: package.json');
     expect(text).toContain('src/components/Button.tsx');
   });
 

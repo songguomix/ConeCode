@@ -612,7 +612,7 @@ describe('RSI live execution evidence', () => {
 
     const first = streamCalls[0];
     expect(first.tools?.some((tool) => tool.name === 'cost_snapshot')).toBe(costLock);
-    expect(first.messages.some((message) => String(message.content).includes('## Cost lock'))).toBe(costLock);
+    expect(first.messages.some((message) => String(message.content).includes('Cost lock'))).toBe(costLock);
     const result = transcripts[conversationId].find((message) => message.toolName === 'cost_snapshot');
     expect(result?.content).toContain(costLock ? 'per-episode budget:' : 'Tool unavailable.');
     useSettingsStore.setState({ costLock: false });

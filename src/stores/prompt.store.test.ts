@@ -12,6 +12,10 @@ describe('usePromptStore', () => {
   });
 
   describe('Built-in prompts', () => {
+    it.each(BUILTIN_PROMPTS_META)('keeps $key in plain text', ({ defaultContent }) => {
+      expect(defaultContent).not.toMatch(/^\s*(?:#{1,6} |[-*>] |\d+\. )|`|\*\*/m);
+    });
+
     it('returns default content when no override exists', () => {
       const coreMeta = BUILTIN_PROMPTS_META.find((m) => m.key === 'core');
       expect(coreMeta).toBeDefined();

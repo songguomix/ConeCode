@@ -255,19 +255,19 @@ export async function readProjectSnapshot(
 /** Compact text form placed in the brief prompt; hard-capped to avoid prompt bloat. */
 export function formatProjectSnapshot(snapshot: ProjectSnapshot, maxChars = 8000): string {
   const lines: string[] = [
-    '## Existing project snapshot (read-only evidence)',
-    `- Path: ${snapshot.rootPath}`,
-    `- Name: ${snapshot.name}`,
-    `- Detected stack: ${snapshot.stack.length > 0 ? snapshot.stack.join(', ') : 'unknown'}`,
-    `- Files discovered: ${snapshot.fileCount}${snapshot.truncated ? ' (snapshot truncated)' : ''}`,
+    'Existing project snapshot (read-only evidence)',
+    `Path: ${snapshot.rootPath}`,
+    `Name: ${snapshot.name}`,
+    `Detected stack: ${snapshot.stack.length > 0 ? snapshot.stack.join(', ') : 'unknown'}`,
+    `Files discovered: ${snapshot.fileCount}${snapshot.truncated ? ' (snapshot truncated)' : ''}`,
   ];
-  if (snapshot.notes.length > 0) lines.push(`- Notes: ${snapshot.notes.join('; ')}`);
-  lines.push('', '### Files (partial tree)', '```text', ...snapshot.tree.slice(0, 120), '```');
+  if (snapshot.notes.length > 0) lines.push(`Notes: ${snapshot.notes.join('; ')}`);
+  lines.push('', 'Files (partial tree)', ...snapshot.tree.slice(0, 120));
   for (const manifest of snapshot.manifests) {
-    lines.push('', `### ${manifest.name}`, '```', manifest.content, '```');
+    lines.push('', `File: ${manifest.name}`, manifest.content);
   }
   if (snapshot.readme) {
-    lines.push('', `### ${snapshot.readme.name}`, '```markdown', snapshot.readme.content, '```');
+    lines.push('', `File: ${snapshot.readme.name}`, snapshot.readme.content);
   }
   lines.push(
     '',

@@ -105,7 +105,7 @@ describe('every rule is stated once', () => {
     expect(countOf(p, 'VERIFY')).toBe(1);
     expect(countOf(p, 'REVIEW FROM THE TOP')).toBe(1);
     // VERIFY is about execution only — no re-reading language left in it.
-    const verify = p.slice(p.indexOf('4. VERIFY'), p.indexOf('5. REVIEW'));
+    const verify = p.slice(p.indexOf('Step 4: VERIFY'), p.indexOf('Step 5: REVIEW'));
     expect(verify).toContain('prove it RUNS');
     expect(verify).not.toContain('re-read');
   });
@@ -292,7 +292,8 @@ describe('workspace context', () => {
     }
   });
 
-  it('keeps a paused goal after the workspace cache breakpoint', async () => {
+  it('caches the plan instructions before a changing goal', async () => {
+    useChatStore.setState({ planMode: true });
     useWorkspaceStore.setState({ agentsMd: 'Project rules.', agentsMdPath: '/proj/AGENTS.md', memoryFiles: [] });
     useGoalStore.setState({
       goals: {
@@ -305,7 +306,7 @@ describe('workspace context', () => {
       typeof m.content === 'string' && m.content.startsWith('PAUSED GOAL'),
     );
     expect(goalIdx).toBeGreaterThan(lastBp);
-    expect(messages[lastBp].content).not.toContain('ship the thing');
+    expect(messages[lastBp].content).toContain('PLAN MODE IS ACTIVE');
     useGoalStore.setState({ goals: {} });
   });
 

@@ -116,8 +116,8 @@ describe('existing project brief prompt', () => {
   });
 
   it('puts the project snapshot before the requested change', () => {
-    const content = briefUserContent('Add dark mode', '## Existing project snapshot\n- package.json');
-    expect(content.indexOf('Existing project snapshot')).toBeLessThan(content.indexOf('## Requested change'));
+    const content = briefUserContent('Add dark mode', 'Existing project snapshot\n- package.json');
+    expect(content.indexOf('Existing project snapshot')).toBeLessThan(content.indexOf('Requested change'));
     expect(content).toContain('Add dark mode');
     expect(briefUserContent('Add dark mode', '   ')).toBe('Add dark mode');
   });

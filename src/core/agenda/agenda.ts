@@ -67,18 +67,18 @@ You are given a factual scan of a real codebase. Propose between 3 and ${MAX_TAS
 {"tasks":[{"title":"...","rationale":"...","kind":"bug|feature|refactor|test|docs|chore","effort":"quick|medium|large","risk":"low|medium|high","files":["relative/path.ts"],"prompt":"..."}]}
 
 Requirements for every task:
-- title: under 60 characters, an imperative outcome ("Fix the stale cache in FileTree"), never vague ("improve code").
-- rationale: one sentence, and it MUST cite something from the scan — a TODO comment, an uncommitted change, a missing test, a script that exists. No speculation about code you were not shown.
-- files: the relative paths you actually expect to touch (empty array if genuinely unknown).
-- prompt: a complete, self-contained instruction for the coding agent, written as the user would write it. Say what to do and require strong verification (run the project's real typecheck/build/test script, and for UI changes inspect affected image artifacts with \`view_image\`). 2-4 sentences.
-- effort: quick = under ~15 minutes, medium = under an hour, large = more than that.
-- risk: how likely the change is to break something in use.
+title: under 60 characters, an imperative outcome ("Fix the stale cache in FileTree"), never vague ("improve code").
+rationale: one sentence, and it MUST cite something from the scan — a TODO comment, an uncommitted change, a missing test, a script that exists. No speculation about code you were not shown.
+files: the relative paths you actually expect to touch (empty array if genuinely unknown).
+prompt: a complete, self-contained instruction for the coding agent, written as the user would write it. Say what to do and require strong verification (run the project's real typecheck/build/test script, and for UI changes inspect affected image artifacts with view_image). 2-4 sentences.
+effort: quick = under ~15 minutes, medium = under an hour, large = more than that.
+risk: how likely the change is to break something in use.
 
 Rules:
-- Prefer finishing what is already in flight (uncommitted work, TODO/FIXME comments) over inventing new features.
-- Never propose committing, pushing, deploying, or deleting data.
-- Do not propose the same thing twice in different words.
-- If the scan is nearly empty, propose orientation work instead (read the entry points and write AGENTS.md, add the first test).`;
+Prefer finishing what is already in flight (uncommitted work, TODO/FIXME comments) over inventing new features.
+Never propose committing, pushing, deploying, or deleting data.
+Do not propose the same thing twice in different words.
+If the scan is nearly empty, propose orientation work instead (read the entry points and write AGENTS.md, add the first test).`;
 
 export function buildSuggestSystemPrompt(locale: string = 'en'): string {
   const langRule =

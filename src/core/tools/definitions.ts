@@ -933,6 +933,6 @@ export function toolActionLabel(action: {
 export function renderPromptToolList(tools: ToolDefinition[] = BUILTIN_TOOLS): string {
   return tools
     .filter((tl) => tl.promptExample)
-    .map((tl, i) => `${i + 1}. ${tl.name} — ${tl.description}\n   ${tl.promptExample}`)
+    .map((tl) => `${tl.name} — ${tl.description}\n   ${tl.promptExample}`)
     .join('\n');
 }

@@ -260,7 +260,7 @@ describe('the reason a memory was learned', () => {
     const block = formatMemoryPrompt([
       entry({ kind: 'workflow', text: 'Rebuild before packaging', why: 'a stale dmg shipped once' }),
     ]);
-    expect(block).toContain('- Rebuild before packaging');
+    expect(block).toContain('Rebuild before packaging');
     expect(block).toContain('(learned: a stale dmg shipped once)');
     expect(block).toContain('no longer holds');
   });

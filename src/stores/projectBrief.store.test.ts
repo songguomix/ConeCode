@@ -44,10 +44,10 @@ describe('project brief with an open folder', () => {
     expect(request.messages[0].content).toContain('Existing project mode');
     expect(request.messages[0].content).toContain('read first');
     const user = request.messages[1].content;
-    expect(user).toContain('## Existing project snapshot');
+    expect(user).toContain('Existing project snapshot');
     expect(user).toContain('package.json');
     expect(user).toContain('src/theme.ts');
-    expect(user.indexOf('Existing project snapshot')).toBeLessThan(user.indexOf('## Requested change'));
+    expect(user.indexOf('Existing project snapshot')).toBeLessThan(user.indexOf('Requested change'));
     expect(user).toContain('Add a dark mode toggle');
 
     const state = useProjectBriefStore.getState();

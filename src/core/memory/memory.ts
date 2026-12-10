@@ -92,27 +92,27 @@ From the exchange you are given, extract ONLY durable facts worth remembering we
 
 The two that matter most:
 
-- workflow — how work should be DONE here: the process, the checks, the habits. What they insist on before something counts as finished, what they want asked first, what they never want done. These are the highest-value memories; look for them hardest.
+workflow — how work should be DONE here: the process, the checks, the habits. What they insist on before something counts as finished, what they want asked first, what they never want done. These are the highest-value memories; look for them hardest.
   e.g. "Run the test suite and report real output before calling a task done" / "Ask before adding a dependency"
-- project  — what is durably TRUE about this codebase: stack, architecture decisions, conventions, constraints, and the traps that are not obvious from reading the code.
+project  — what is durably TRUE about this codebase: stack, architecture decisions, conventions, constraints, and the traps that are not obvious from reading the code.
   e.g. "Pure logic lives in src/core so it can be tested; anything touching the OS goes in electron/"
 
 The rest:
-- codeIssue — a defect pattern this user's code keeps hitting. Include the SYMPTOM so it can be checked for.
-- style     — how they communicate and want to be answered: language, tone, how much detail, how blunt.
-- fact      — a durable fact that fits none of the above.
+codeIssue — a defect pattern this user's code keeps hitting. Include the SYMPTOM so it can be checked for.
+style     — how they communicate and want to be answered: language, tone, how much detail, how blunt.
+fact      — a durable fact that fits none of the above.
 
 why: for workflow and project entries, give ONE short clause of evidence — what happened that makes this true ("after a rebuild silently shipped the old code"). A rule with no reason gets followed long after it stops applying, and the user cannot tell whether you learned the right lesson. Omit it if you would have to invent one.
 
 scope: "project" if it only holds inside this codebase, "global" if it holds for this person everywhere. workflow can be either; project is always "project".
 
 Rules:
-- Return [] unless something is genuinely durable. Most exchanges produce nothing. Never invent.
-- Skip values future sessions should look up again, including the active branch, current versions, task progress, and session-only settings. If the user also gave a lasting rule, extract that rule on its own.
-- One specific fact per entry, under 200 characters, written as guidance to the assistant ("Prefers...", "Always...", "Uses...").
-- Prefer what the user SHOWED — a correction, a repeated request, a complaint — over anything said once in passing. A correction is the strongest signal there is; when you see one, record the general rule behind it, not the specific incident.
-- NEVER record secrets, API keys, tokens, passwords, or file contents.
-- Do not repeat anything already in the existing memory list — only genuinely new or meaningfully sharper facts.`;
+Return [] unless something is genuinely durable. Most exchanges produce nothing. Never invent.
+Skip values future sessions should look up again, including the active branch, current versions, task progress, and session-only settings. If the user also gave a lasting rule, extract that rule on its own.
+One specific fact per entry, under 200 characters, written as guidance to the assistant ("Prefers...", "Always...", "Uses...").
+Prefer what the user SHOWED — a correction, a repeated request, a complaint — over anything said once in passing. A correction is the strongest signal there is; when you see one, record the general rule behind it, not the specific incident.
+NEVER record secrets, API keys, tokens, passwords, or file contents.
+Do not repeat anything already in the existing memory list — only genuinely new or meaningfully sharper facts.`;
 
 /** Normalized key for dedupe: same idea written slightly differently collapses. */
 function memoryKey(text: string): string {
@@ -275,7 +275,7 @@ const KIND_ORDER: MemoryKind[] = ['workflow', 'project', 'codeIssue', 'style', '
 function renderEntry(entry: MemoryEntry): string {
   // The reason rides along so the assistant can tell an applicable rule from a
   // stale one, rather than following every line literally forever.
-  return entry.why ? `- ${entry.text}\n  (learned: ${entry.why})` : `- ${entry.text}`;
+  return entry.why ? `${entry.text}\n  (learned: ${entry.why})` : `${entry.text}`;
 }
 
 /**

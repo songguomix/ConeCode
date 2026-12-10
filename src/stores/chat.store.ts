@@ -2163,7 +2163,7 @@ function buildSystemMessages(
   // syntax there would fight the API's own format and invite malformed calls.
   const callFormat = nativeTools
     ? `Call tools through the function-calling interface — never paste a call as text, JSON or XML in your reply.`
-    : `Emit each action as a fenced \`\`\`json block containing exactly ONE action object, in the shape shown below. NEVER use XML or native tool-call syntax (<tool_call>, <function=...>, <invoke ...>, <parameter ...>) — ConeCode cannot read those, your turn will silently fail, and the conversation stalls. The action name belongs only in the JSON "action" field.
+    : `Emit each action as a fenced json block (open with three backticks followed by json and close with three backticks) containing exactly ONE action object, in the shape shown below. NEVER use XML or native tool-call syntax (<tool_call>, <function=...>, <invoke ...>, <parameter ...>) — ConeCode cannot read those, your turn will silently fail, and the conversation stalls. The action name belongs only in the JSON "action" field.
 
 Available actions:
 
@@ -2173,13 +2173,13 @@ ${renderPromptToolList(promptToolset)}`;
   // heading, and a rule repeated in two voices reads as two weaker rules.
   const parallelRule = nativeTools
     ? `Issue several INDEPENDENT read-only calls in one turn — they run and return together, so read five files in one round-trip rather than five. Emit any mutating call (edit_file, create_file, create_dir, delete, rename, copy, exec) ALONE, and wait for a result you depend on before acting on it.`
-    : `Emit several INDEPENDENT read-only actions in one turn, each in its own \`\`\`json block — they run and return together, so read five files in one round-trip rather than five. Emit any mutating action (edit_file, create_file, create_dir, delete, rename, copy, exec) ALONE, and wait for a result you depend on before acting on it.`;
+    : `Emit several INDEPENDENT read-only actions in one turn, each in its own fenced json block — they run and return together, so read five files in one round-trip rather than five. Emit any mutating action (edit_file, create_file, create_dir, delete, rename, copy, exec) ALONE, and wait for a result you depend on before acting on it.`;
 
   // Tell the model the shape of its own confinement, so a denial reads as a
   // policy boundary to report rather than an obstacle to route around.
   const sandbox = settings.sandboxMode === 'workspaceWrite' && isMacPlatform();
   const sandboxNote = sandbox
-    ? `\n- Your commands are SANDBOXED: they can read the machine but only write inside the workspace${settings.sandboxAllowNetwork ? '' : ', and have NO network access'}. An "Operation not permitted" failure is that policy, not a bug — say what wider access is needed and why; never work around it.`
+    ? `\nYour commands are SANDBOXED: they can read the machine but only write inside the workspace${settings.sandboxAllowNetwork ? '' : ', and have NO network access'}. An "Operation not permitted" failure is that policy, not a bug — say what wider access is needed and why; never work around it.`
     : '';
 
   // The gate names all three phases on purpose: without "reviewed" here, step 5
@@ -2201,13 +2201,13 @@ ${renderPromptToolList(promptToolset)}`;
   systemMessages.push({
     role: 'system',
     cacheControl: { type: 'ephemeral' },
-    content: `# Tools
+    content: `Tools
 ${callFormat}
 ${parallelRule}
-- In Work mode, the app applies the selected approval policy to tool calls. Submit the call directly instead of asking the user to approve it in chat. Use ask_user for missing task information.
-- Always use absolute paths.
-- update_todos REPLACES the entire list: resend every item with its current status and exactly one in_progress.
-- ${closingRule}${sandboxNote}`,
+In Work mode, the app applies the selected approval policy to tool calls. Submit the call directly instead of asking the user to approve it in chat. Use ask_user for missing task information.
+Always use absolute paths.
+update_todos REPLACES the entire list: resend every item with its current status and exactly one in_progress.
+${closingRule}${sandboxNote}`,
   });
 
   if (isChatMode) {
@@ -2243,7 +2243,7 @@ ${parallelRule}
     systemMessages.push({
       role: 'system',
       content: 'Connected MCP tools (call via {"action":"mcp_call","server":"…","tool":"…","args":{…}}):\n' +
-        ws.mcpTools.map((tl) => `- ${tl.server}:${tl.name}${tl.description ? ` — ${tl.description}` : ''}`).sort().join('\n'),
+        ws.mcpTools.map((tl) => `${tl.server}:${tl.name}${tl.description ? ` — ${tl.description}` : ''}`).sort().join('\n'),
     });
   }
 
@@ -2254,12 +2254,37 @@ ${parallelRule}
     if (cp.content?.trim()) {
       systemMessages.push({
         role: 'system',
-        content: `# Custom Instructions: ${cp.title}${cp.description ? ` (${cp.description})` : ''}\n${cp.content.trim()}`,
+        content: `Custom Instructions: ${cp.title}${cp.description ? ` (${cp.description})` : ''}\n${cp.content.trim()}`,
       });
     }
   }
 
-  // A separate breakpoint lets project instructions & custom prompts survive mode and goal changes.
+  // Plan / review / agent-mode overlays are stable across goal updates.
+  // Review and Plan win over agentMode: a read-only overlay must not be diluted
+  // by an execution protocol that expects mutations.
+  if (reviewMode) {
+    systemMessages.push({
+      role: 'system',
+      content: usePromptStore.getState().getPrompt('review'),
+    });
+  } else if (planMode) {
+    systemMessages.push({
+      role: 'system',
+      content: usePromptStore.getState().getPrompt('plan'),
+    });
+  } else if (agentMode !== 'standard') {
+    let overlay: string | null = null;
+    if (agentMode === 'goal') overlay = usePromptStore.getState().getPrompt('goal');
+    else if (agentMode === 'orchestrate') overlay = usePromptStore.getState().getPrompt('orchestrate');
+    else if (agentMode === 'rsi') overlay = usePromptStore.getState().getPrompt('rsi');
+    else overlay = agentModePrompt(agentMode);
+    if (overlay) systemMessages.push({ role: 'system', content: overlay });
+    if (agentMode === 'rsi' && settings.costLock === true) {
+      systemMessages.push({ role: 'system', content: RSI_COST_LOCK_PROMPT });
+    }
+  }
+
+  // A separate breakpoint lets project, custom and mode instructions survive goal changes.
   for (let i = systemMessages.length - 1; i >= 0; i--) {
     if (systemMessages[i].role === 'system' && typeof systemMessages[i].content === 'string') {
       systemMessages[i] = {
@@ -2286,31 +2311,6 @@ ${parallelRule}
       role: 'system',
       content: 'You are a delegated worker. Complete only the assigned task directly, within the existing sandbox and approval rules. Do not spawn agents or start background tasks. Return concise results, verification, and any blockers to the parent conversation.',
     });
-  }
-
-  // Plan / review / agent-mode overlays change mid-session — keep them after BP3.
-  // Review and Plan win over agentMode: a read-only overlay must not be diluted
-  // by an execution protocol that expects mutations.
-  if (reviewMode) {
-    systemMessages.push({
-      role: 'system',
-      content: usePromptStore.getState().getPrompt('review'),
-    });
-  } else if (planMode) {
-    systemMessages.push({
-      role: 'system',
-      content: usePromptStore.getState().getPrompt('plan'),
-    });
-  } else if (agentMode !== 'standard') {
-    let overlay: string | null = null;
-    if (agentMode === 'goal') overlay = usePromptStore.getState().getPrompt('goal');
-    else if (agentMode === 'orchestrate') overlay = usePromptStore.getState().getPrompt('orchestrate');
-    else if (agentMode === 'rsi') overlay = usePromptStore.getState().getPrompt('rsi');
-    else overlay = agentModePrompt(agentMode);
-    if (overlay) systemMessages.push({ role: 'system', content: overlay });
-    if (agentMode === 'rsi' && settings.costLock === true) {
-      systemMessages.push({ role: 'system', content: RSI_COST_LOCK_PROMPT });
-    }
   }
 
   return systemMessages;
@@ -2494,8 +2494,8 @@ async function investigateSubAgent(
   const native = tools.length > 0;
 
   const howToCall = native
-    ? 'Call the read-only tools you were given. Because they are all independent, issue SEVERAL in a single turn whenever you can — they run and return together, which covers far more ground within your step budget. When you have enough information, stop calling tools and reply with a plain-text Markdown report.'
-    : 'Emit ```json actions (one object per fenced block), chosen from: read_file, view_image, list_dir, search, glob, git_status, git_diff, web_fetch, web_search. Because these are all independent and read-only, batch several in a single turn whenever you can — they all run and return together, which lets you cover far more ground within your step budget. When you have enough information, STOP issuing actions and reply with a plain-text Markdown report (no json block).';
+    ? 'Call the read-only tools you were given. Because they are all independent, issue SEVERAL in a single turn whenever you can — they run and return together, which covers far more ground within your step budget. When you have enough information, stop calling tools and reply with a plain-text report.'
+    : 'Emit JSON actions (one object per block fenced with three backticks and labeled json), chosen from: read_file, view_image, list_dir, search, glob, git_status, git_diff, web_fetch, web_search. Because these are all independent and read-only, batch several in a single turn whenever you can — they all run and return together, which lets you cover far more ground within your step budget. When you have enough information, STOP issuing actions and reply with a plain-text report (no json block).';
 
   const sys = `You are a focused research sub-agent inside ConeCode. Investigate the assigned task using ONLY read-only tools, then return a concise findings report.
 
