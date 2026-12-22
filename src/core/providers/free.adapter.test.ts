@@ -7,6 +7,28 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 describe('ConeCode Free boundary', () => {
+  it('keeps declared effort levels and forwards each preference for unknown models', async () => {
+    const sent: string[] = [];
+    const adapter = new FreeAdapter(FREE_PROVIDER, async (url, options) => {
+      if (url.endsWith('/status')) return Response.json({ available: true, models: [
+        { id: 'new-model', name: 'New' },
+        { id: 'limited', name: 'Limited', reasoning_efforts: ['high', 'invalid', 'low'] },
+      ] });
+      const body = JSON.parse(String(options.body));
+      expect(body).not.toHaveProperty('max_tokens');
+      expect(body).not.toHaveProperty('temperature');
+      sent.push(body.reasoning_effort);
+      return Response.json({ choices: [{ message: { role: 'assistant', content: 'ok' } }] });
+    });
+    const [unknown, limited] = await adapter.listModels();
+    expect(unknown.reasoningEfforts).toBeUndefined();
+    expect(limited.reasoningEfforts).toEqual(['low', 'high']);
+    for (const reasoningEffort of ['low', 'medium', 'high'] as const) {
+      await adapter.sendMessage({ model: unknown.id, messages: [{ role: 'user', content: 'Test' }], reasoningEffort });
+    }
+    expect(sent).toEqual(['low', 'medium', 'high']);
+  });
+
   it('ignores any client supplied URL/key and exposes model names from server status', async () => {
     const fetcher = vi.fn(async (_url: string, _options?: RequestInit) => new Response(JSON.stringify({ available: true, mode: 'on', models: [{ id: 'gift', name: 'Gift' }], apiKey: 'never-accept', upstreamUrl: 'https://private.test' })));
     vi.stubGlobal('fetch', fetcher);

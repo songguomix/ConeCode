@@ -81,7 +81,9 @@ function ModelSelector() {
   const setAgentMode = useChatStore((s) => s.setAgentMode);
 
   const selectedModel = useModelStore((s) => s.getSelectedModel());
-  const showThinking = selectedModel?.supportsReasoning || selectedModel?.userEnabledReasoning || false;
+  // Effort is a request preference. A missing capability flag or unfamiliar
+  // model name must not hide the control, including for cached catalogs.
+  const showThinking = selectedModel != null && selectedModel.supportsText !== false;
 
   const grouped = useMemo(() => {
     const all = Array.from(models.values()).flat();
@@ -413,9 +415,7 @@ function ModelSelector() {
                                 className="w-full bg-[var(--bg-0)] border border-[var(--border)] rounded-lg px-2 py-1 outline-none focus:border-[var(--accent)]" />
                               <LimitInputHint raw={limitDraft.context} invalidLabel={t('limitInputInvalid')} />
                             </label>
-                            {/* Max output is read-only: it always mirrors the
-                                provider API, never a hand-typed cap. */}
-                            <div className="flex flex-col gap-0.5 flex-1 min-w-0">
+                            {model.providerId !== FREE_PROVIDER_ID && <div className="flex flex-col gap-0.5 flex-1 min-w-0">
                               <span className="text-[var(--text-muted)]">{t('maxOutput')}</span>
                               <div
                                 aria-readonly="true"
@@ -424,7 +424,7 @@ function ModelSelector() {
                                 {formatLimitTokens(model.autoMaxOutputTokens ?? model.maxOutputTokens)}
                               </div>
                               <span className="text-[10px] leading-tight text-[var(--text-muted)]">{t('maxOutputFromApi')}</span>
-                            </div>
+                            </div>}
                           </div>
                           {/* Common context windows, tap-to-fill — most users
                               never need to type a number at all. */}
@@ -486,7 +486,7 @@ function ModelSelector() {
           </div>
           <div className="border-t border-[var(--border)] pt-1">
             <div>{t('context')}: {formatLimitTokens(tooltipModel.contextWindow)} tokens</div>
-            <div>{t('maxOutput')}: {formatLimitTokens(tooltipModel.maxOutputTokens)} tokens</div>
+            {tooltipModel.providerId !== FREE_PROVIDER_ID && <div>{t('maxOutput')}: {formatLimitTokens(tooltipModel.maxOutputTokens)} tokens</div>}
           </div>
         </div>
       )}

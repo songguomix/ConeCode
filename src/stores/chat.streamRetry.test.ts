@@ -331,6 +331,21 @@ describe('auto-retry on transient stream failures', () => {
     expect(streamCalls[1].tools).toBeUndefined();
   });
 
+  it('sends the selected free effort without a legacy output ceiling', async () => {
+    const providerId = 'conecode-free';
+    useModelStore.setState({ models: new Map([[providerId, [{ ...model, providerId, maxOutputTokens: 4096 }]]]), selectedProviderId: providerId });
+    const previous = useChatStore.getState().reasoningEffort;
+    try {
+      useChatStore.getState().setReasoningEffort('high');
+      await useChatStore.getState().sendMessage('hi', providerId, model.id);
+      expect(streamCalls[0]).toMatchObject({ providerId, reasoningEffort: 'high' });
+      expect(streamCalls[0]).not.toHaveProperty('maxTokens');
+    } finally {
+      useChatStore.getState().setReasoningEffort(previous);
+      useModelStore.setState({ selectedProviderId: null });
+    }
+  });
+
   it('respects the advertised output limit for reasoning models', async () => {
     useModelStore.setState({ models: new Map([['p1', [{ ...model, supportsReasoning: true, maxOutputTokens: 8192 }]]]) });
     await useChatStore.getState().sendMessage('hi', 'p1', 'gpt-test');

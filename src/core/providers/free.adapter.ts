@@ -1,3 +1,4 @@
+import { detectReasoningEfforts } from '../model/reasoningEfforts';
 import { OpenAIAdapter } from './openai.adapter';
 import type { AIModel, ProviderConfig, SendMessageParams, StreamChunk } from '../../types';
 
@@ -166,7 +167,7 @@ export interface FreeStatus {
   mode: 'off' | 'on' | 'scheduled';
   startsAt: string | null;
   endsAt: string | null;
-  models: { id: string; name: string; supportsVision?: boolean; context_window?: number; max_output_tokens?: number }[];
+  models: { id: string; name: string; supportsVision?: boolean; reasoningEfforts?: AIModel['reasoningEfforts']; context_window?: number }[];
   limits?: { maxRequestBytes: number; streamIdleTimeoutMs: number };
   /** Weekly usage for the gifted model. Absent for self-provided providers. */
   usage?: FreeUsage;
@@ -240,8 +241,8 @@ export async function freeStatus(fetcher: FreeFetch = fetch): Promise<FreeStatus
       models: data.available === true && Array.isArray(data.models) ? data.models.slice(0, 100).filter((m: any) => m && typeof m.id === 'string' && typeof m.name === 'string').map((m: any) => ({
         id: m.id, name: m.name,
         supportsVision: m.supportsVision === true,
+        reasoningEfforts: detectReasoningEfforts(m),
         ...(Number.isSafeInteger(m.context_window) && m.context_window > 0 ? { context_window: m.context_window } : {}),
-        ...(Number.isSafeInteger(m.max_output_tokens) && m.max_output_tokens > 0 ? { max_output_tokens: m.max_output_tokens } : {}),
       })) : [],
       limits: {
         maxRequestBytes: Number.isSafeInteger(data.limits?.maxRequestBytes) && data.limits.maxRequestBytes > 0
@@ -267,6 +268,13 @@ export class FreeAdapter extends OpenAIAdapter {
 
   constructor(_config: ProviderConfig, private readonly fetcher?: FreeFetch) {
     super({ ...FREE_PROVIDER });
+  }
+
+  protected buildRequestBody(params: SendMessageParams) {
+    const body = super.buildRequestBody(params);
+    // Use the upstream's sampling default unless the caller chose a temperature.
+    if (params.temperature == null) delete body.temperature;
+    return body;
   }
 
   protected buildHeaders(): Record<string, string> { return { 'Content-Type': 'application/json' }; }

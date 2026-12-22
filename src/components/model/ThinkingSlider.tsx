@@ -50,7 +50,7 @@ export default function ThinkingSlider({ value, onChange, levels, compact = fals
   const thumbRef = useRef<HTMLDivElement>(null);
 
   const stops = useMemo<ReasoningEffort[]>(() => {
-    const declared = levels?.length ? new Set(levels) : null;
+    const declared = levels?.some(level => level !== 'auto') ? new Set(levels) : null;
     const out: ReasoningEffort[] = ['auto'];
     for (const e of FULL_LADDER) if (!declared || declared.has(e)) out.push(e);
     return out;
@@ -262,6 +262,7 @@ export default function ThinkingSlider({ value, onChange, levels, compact = fals
               ))}
             </div>
           </div>
+          <p className="mt-3 text-[11px] leading-4 text-[var(--text-muted)]">{t('effortCompatibility')}</p>
         </div>
       )}
     </div>

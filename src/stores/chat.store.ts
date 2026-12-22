@@ -3232,7 +3232,8 @@ async function runAgentLoopBody(
             messages: request,
             ...(observedFrame && { computerFrameId: observedFrame.frameId }),
             reasoningEffort: effort,
-            maxTokens,
+            // Free uses the estimate above only for local context accounting.
+            ...(providerId === FREE_PROVIDER_ID ? {} : { maxTokens }),
             // Tags every chunk and keys the main-process abort controller, so
             // concurrent conversations never cancel or mix each other's output.
             conversationId: convId,
