@@ -7,6 +7,12 @@ import type { GithubCreateBranchOptions, GithubPushOptions, GithubRemoteOptions 
 contextBridge.exposeInMainWorld('electronAPI', {
   // File.path was removed in modern Electron; dropped Files resolve via webUtils.
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
+  enterprise: {
+    remoteRequest: (payload: { url: string; method?: 'GET' | 'POST'; token?: string; body?: unknown }) => ipcRenderer.invoke('enterprise:remote-request', payload),
+    githubStatus: (repo?: string) => ipcRenderer.invoke('enterprise:github-status', repo),
+    githubPull: (options: { repo: string; path: string; branch?: string }) => ipcRenderer.invoke('enterprise:github-pull', options),
+    githubPush: (options: { repo: string; path: string; branch?: string; content: string; message?: string; sha?: string }) => ipcRenderer.invoke('enterprise:github-push', options),
+  },
   aegis: { testKey: (key: string) => ipcRenderer.invoke('aegis:test-key', key), hasKey: () => ipcRenderer.invoke('aegis:has-key'), setKey: (key: string) => ipcRenderer.invoke('aegis:set-key', key), scan: (urls: string[]) => ipcRenderer.invoke('aegis:scan', urls) },
   free: {
     status: () => ipcRenderer.invoke('free:status'),
