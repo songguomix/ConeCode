@@ -57,6 +57,9 @@ const providerRegistry = new ProviderRegistry((url, init) =>
 );
 
 let mainWindow: BrowserWindow | null = null;
+let enterpriseCloseInFlight = false;
+let allowEnterpriseWindowClose = false;
+let enterpriseCloseTimer: ReturnType<typeof setTimeout> | null = null;
 let historyStorage: ConversationStorageClient | undefined;
 let waitingForHistory = false;
 const computerPreview = new ComputerPreviewWindow({
@@ -866,6 +869,25 @@ function createWindow() {
   });
   const window = mainWindow;
   window.once('ready-to-show', () => window.show());
+  window.on('close', (event) => {
+    if (allowEnterpriseWindowClose) return;
+    if (enterpriseCloseInFlight) {
+      event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    enterpriseCloseInFlight = true;
+    window.webContents.send('enterprise:auto-save-before-close');
+    const finish = () => {
+      if (enterpriseCloseTimer) clearTimeout(enterpriseCloseTimer);
+      enterpriseCloseTimer = null;
+      enterpriseCloseInFlight = false;
+      allowEnterpriseWindowClose = true;
+      if (!window.isDestroyed()) window.close();
+      allowEnterpriseWindowClose = false;
+    };
+    enterpriseCloseTimer = setTimeout(finish, 12_000);
+  });
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
   let lastRendererLoad = Date.now();
   let consecutiveCrashes = 0;
@@ -1069,6 +1091,15 @@ function registerIPC() {
     else mainWindow?.maximize();
   });
   ipcMain.handle('window:close', () => mainWindow?.close());
+  ipcMain.on('enterprise:auto-save-complete', () => {
+    if (!enterpriseCloseInFlight || !mainWindow || mainWindow.isDestroyed()) return;
+    if (enterpriseCloseTimer) clearTimeout(enterpriseCloseTimer);
+    enterpriseCloseTimer = null;
+    enterpriseCloseInFlight = false;
+    allowEnterpriseWindowClose = true;
+    mainWindow.close();
+    allowEnterpriseWindowClose = false;
+  });
 
   ipcMain.handle('notification:show', (_, options: {
     title: string;
