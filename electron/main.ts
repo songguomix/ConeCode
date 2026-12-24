@@ -7,8 +7,6 @@ import type { GithubCreateBranchOptions, GithubPushOptions, GithubRemoteOptions 
 import { DshMarketService } from './dsh-market/market-service';
 import { registerDshMarketIpc } from './dsh-market/ipc';
 import { registerUpdateIpc } from './updates/ipc';
-import { registerEnterpriseRemoteIpc } from './enterpriseRemote';
-import { githubConnectorStatus, pullGithubSnapshot, pushGithubSnapshot } from './enterpriseConnector';
 import { isDshChatServer } from '../src/core/dsh-market/naming';
 import { app, BrowserWindow, ipcMain, dialog, Menu, clipboard, shell, Notification, powerSaveBlocker, desktopCapturer, screen, systemPreferences, globalShortcut, nativeImage, safeStorage, net } from 'electron';
 import path from 'path';
@@ -974,7 +972,6 @@ app.whenReady().then(() => {
   });
   registerIPC();
   registerUpdateIpc();
-  registerEnterpriseRemoteIpc();
   initProviders();
   // Connect any globally-configured MCP servers in the background.
   mcpManager.reload(readMcpConfig(), getShellEnv()).catch(() => {});
@@ -1715,12 +1712,6 @@ function registerIPC() {
   ipcMain.handle('github-account:begin', () => githubAuth.login());
   ipcMain.handle('github-account:cancel', () => githubAuth.cancel());
   ipcMain.handle('github-account:logout', () => githubAuth.logout());
-
-  // Enterprise connector operations keep the GitHub token in the main
-  // process. The renderer receives only a status or a snapshot result.
-  ipcMain.handle('enterprise:github-status', (_, repo?: string) => githubConnectorStatus(githubAuth, repo));
-  ipcMain.handle('enterprise:github-pull', (_, options) => pullGithubSnapshot(githubAuth, options));
-  ipcMain.handle('enterprise:github-push', (_, options) => pushGithubSnapshot(githubAuth, options));
 
   ipcMain.handle('git:publishRelease', async (event, options: Omit<ReleaseOptions, 'token'> & { token?: string }) =>
     publishGithubRelease({ ...options, token: await githubToken(options?.token) }, undefined, getShellEnv(), (progress) => {

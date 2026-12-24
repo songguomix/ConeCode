@@ -28,7 +28,6 @@ remote-tls.json
 .claude/
 .codex/
 .agents/
-.pw-verify/
 .memory-cloud-data/
 
 # Machine-local files and temporary media

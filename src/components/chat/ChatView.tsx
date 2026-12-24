@@ -13,7 +13,6 @@ import GoalProgressRow from './GoalProgressRow';
 import GithubReleaseProgressCard from './GithubReleaseProgressCard';
 import { useInstallGateStore, activeInstallLabel, isHolding } from '../../stores/installGate.store';
 import AgentHome from '../home/AgentHome';
-import EnterpriseDashboard from '../home/EnterpriseDashboard';
 import NewChatHero from './NewChatHero';
 import { formatUSD, messageCost } from '../../core/pricing/cost';
 import { isVisibleAssistantProse, transcriptProcesses } from './workProcess';
@@ -261,10 +260,10 @@ function ChatView() {
         {isNewChat ? (
           <NewChatHero />
         ) : (
-          <div className={`${viewMode === 'work' && messages.length === 0 ? 'max-w-[1120px] pt-1' : 'max-w-[900px]'} mx-auto w-full px-4 sm:px-6`}>
+          <div className="max-w-[900px] mx-auto w-full px-4">
             {/* Nothing said yet — in Work mode, show the agent's own
                 reading of the workspace and offer concrete work to start. */}
-            {messages.length === 0 && (viewMode === 'work' ? <EnterpriseDashboard /> : <AgentHome />)}
+            {messages.length === 0 && <AgentHome />}
 
         {hasMoreAbove && (
           <div ref={topSentinelRef} className="py-2 text-center text-[11px] text-[var(--text-muted)]">

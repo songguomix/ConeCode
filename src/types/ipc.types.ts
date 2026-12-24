@@ -211,12 +211,6 @@ export interface ElectronAPI {
     setKey: (key: string) => Promise<void>;
     scan: (urls: string[]) => Promise<{ results: { decision: 'allow' | 'review' | 'block'; vt: string }[] }>;
   };
-  enterprise?: {
-    remoteRequest: (payload: { url: string; method?: 'GET' | 'POST'; token?: string; body?: unknown }) => Promise<{ ok: boolean; status: number; data?: unknown; error?: string }>;
-    githubStatus?: (repo?: string) => Promise<{ state: import('./github.types').GithubAccountStatus['state']; login?: string; repo?: string }>;
-    githubPull?: (options: { repo: string; path: string; branch?: string }) => Promise<{ ok: boolean; error?: string; content?: string; sha?: string; url?: string; branch?: string }>;
-    githubPush?: (options: { repo: string; path: string; branch?: string; content: string; message?: string; sha?: string }) => Promise<{ ok: boolean; error?: string; sha?: string; url?: string; branch?: string }>;
-  };
   free: {
     status: () => Promise<import('../core/providers/free.adapter').FreeCatalog>;
     // Durable weekly-usage store (main-process file). Optional so older test
