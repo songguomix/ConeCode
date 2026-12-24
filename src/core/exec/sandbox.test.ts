@@ -560,6 +560,25 @@ describe.skipIf(!canRunRealSandboxTests)('resolveSandboxCommand (the production 
 
 
 describe('agent command isolation', () => {
+  it('forwards disk-image and system-temp permissions into the generated profile', () => {
+    const profileDir = fs.mkdtempSync(path.join(process.cwd(), '.test-policy-'));
+    try {
+      const run = resolveAgentCommand({
+        profileDir,
+        command: 'true',
+        request: { workspaceRoots: [], allowDiskImages: true, allowTempWrites: true },
+      });
+      expect(run?.sandboxed).toBe(true);
+      const profilePath = run!.command.match(/-f '([^']+\.sb)'/)?.[1];
+      expect(profilePath).toBeTruthy();
+      const profile = fs.readFileSync(profilePath!, 'utf8');
+      expect(profile).toContain('r?disk[0-9]+');
+      const tmpRoot = fs.realpathSync('/tmp').replace(/\/+$/, '');
+      expect(profile).toContain(`(subpath "${tmpRoot}")`);
+    } finally {
+      fs.rmSync(profileDir, { recursive: true, force: true });
+    }
+  });
   it('rejects arbitrary commands if confinement is unavailable or initialization fails', () => {
     for (const platform of ['linux', 'darwin']) {
       expect(resolveAgentCommand({ platform, profileDir: '/dev/null', command: 'pwd && echo unsafe > file' })).toBeNull();

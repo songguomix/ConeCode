@@ -138,6 +138,10 @@ async function applyEffect(change: CodeChange) {
         mode: 'workspaceWrite',
         allowNetwork: settings.sandboxAllowNetwork,
         workspaceRoots: change.workspaceRoots ?? [],
+        // Packaging toolchains (electron-builder DMG/NSIS) stay workspace-confined
+        // but need disk-image devices and hardcoded /tmp temp files.
+        allowDiskImages: true,
+        allowTempWrites: true,
       });
       success = execResult.success;
       result = execResult.success

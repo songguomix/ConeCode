@@ -136,7 +136,7 @@ export function resolveAgentCommand(opts: {
   command: string;
   profileDir: string;
   platform?: string;
-  request?: { workspaceRoots?: string[]; allowNetwork?: boolean };
+  request?: { workspaceRoots?: string[]; allowNetwork?: boolean; allowDiskImages?: boolean; allowTempWrites?: boolean };
 }): { command: string; sandboxed: boolean } | null {
   const { command, profileDir, request, platform } = opts;
   if (!sandboxAvailable(platform)) {
@@ -147,7 +147,13 @@ export function resolveAgentCommand(opts: {
     command, profileDir, platform,
     request: {
       mode: 'workspaceWrite', allowNetwork: request?.allowNetwork ?? true,
-      extraWritableRoots: request?.workspaceRoots ?? [],
+      extraWritableRoots: [
+        ...(request?.workspaceRoots ?? []),
+        // Tools like makensis hardcode /tmp/makensisXXXXXX rather than TMPDIR;
+        // realPathOrNull below resolves /tmp to /private/tmp for seatbelt.
+        ...(request?.allowTempWrites ? ['/tmp'] : []),
+      ],
+      allowDiskImages: request?.allowDiskImages === true,
     },
   });
   return resolved.sandboxed ? resolved : null;

@@ -129,6 +129,10 @@ export interface SandboxRequest {
   mode: 'workspaceWrite';
   allowNetwork?: boolean;
   workspaceRoots?: string[];
+  /** Allow hdiutil and APFS helpers to write /dev/r?disk* devices for packaging DMGs. */
+  allowDiskImages?: boolean;
+  /** Allow writes to the system temp directory (/tmp → /private/tmp) for tools with hardcoded temp paths. */
+  allowTempWrites?: boolean;
 }
 
 export interface SearchMatch {

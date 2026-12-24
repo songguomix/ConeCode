@@ -587,6 +587,8 @@ interface SandboxRequest {
   mode: SandboxMode;
   allowNetwork?: boolean;
   workspaceRoots?: string[];
+  allowDiskImages?: boolean;
+  allowTempWrites?: boolean;
 }
 
 function resolveSandbox(
@@ -595,7 +597,15 @@ function resolveSandbox(
 ) {
   return resolveAgentCommand({
     command,
-    request: req,
+    request: req
+      ? {
+          ...req,
+          // Keep workspaceWrite confinement while allowing packaging toolchains
+          // (hdiutil disk devices and makensis's hardcoded /tmp temp files).
+          allowDiskImages: req.allowDiskImages ?? true,
+          allowTempWrites: req.allowTempWrites ?? true,
+        }
+      : { workspaceRoots: [], allowDiskImages: true, allowTempWrites: true },
     profileDir: app.getPath('userData'),
   });
 }
