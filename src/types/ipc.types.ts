@@ -179,6 +179,8 @@ export interface ChatStreamParams {
   silent?: boolean;
   /** Keep an owned main request stoppable without forwarding its chunks to the transcript. */
   emitChunks?: boolean;
+  /** Independent abort-registry key; lets a helper share conversationId (cache/session) without owning or colliding with its stream slot. */
+  runKey?: string;
   /** Native function-calling tool schemas; omitted in prompt mode. */
   tools?: { name: string; description: string; parameters: any }[];
   toolChoice?: 'auto' | 'none' | 'required';

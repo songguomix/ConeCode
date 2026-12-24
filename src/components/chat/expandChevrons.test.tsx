@@ -58,5 +58,8 @@ describe('expand chevron semantics', () => {
     const todoClosed = renderToStaticMarkup(<TodoList />);
     expect(todoClosed).toContain('points="9 18 15 12 9 6"');
     expect(todoClosed).toContain('shrink-0');
+    // Match the composer column (ChatInput columnClass) width and gutter.
+    expect(todoClosed).toContain('max-w-[770px] mx-auto w-full px-4');
+    expect(todoClosed).not.toContain('max-w-[900px]');
   });
 });

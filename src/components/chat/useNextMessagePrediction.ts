@@ -93,12 +93,16 @@ export function useNextMessagePrediction(options: {
         if (activeRequest.current === active) activeRequest.current = undefined;
         if (disposed || requestVersion.current !== version) return;
         if (!result || result.conversationId !== anchor.conversationId || result.sourceMessageId !== anchor.sourceMessageId) {
+          // Do not permanently burn the anchor on an empty/sanitized result;
+          // clearing or editing the draft can trigger a fresh attempt.
+          requestedAnchors.current.delete(key);
           setState({ status: 'idle' });
           return;
         }
         setState({ status: 'ready', ...anchor, text: result.text, requestId });
       } catch {
         if (activeRequest.current === active) activeRequest.current = undefined;
+        requestedAnchors.current.delete(key);
         if (disposed || requestVersion.current !== version) return;
         setState({ status: 'error', ...anchor, requestId });
       }

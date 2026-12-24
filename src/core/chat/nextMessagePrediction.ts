@@ -2,19 +2,19 @@ import type { ChatStreamParams } from '../../types/ipc.types';
 import type { Message } from '../../types/chat.types';
 
 export const MAX_PREDICTION_LENGTH = 280;
-// Speed budget: the ghost text must land while the user is still deciding what
-// to type, so prefill stays small (few, short recent messages) and generation
-// is capped near one line of output.
-const MAX_CONTEXT_MESSAGES = 4;
-const MAX_CONTEXT_CHARS = 6_000;
-const MAX_PREDICTION_TOKENS = 90;
+// Share the live conversation context (after the latest compaction summary)
+// instead of an amnesiac 4-message slice, bounded so prefill stays quick.
+const MAX_CONTEXT_MESSAGES = 24;
+const MAX_CONTEXT_CHARS = 32_000;
+// Headroom for models that spend thinking tokens before emitting content; a
+// tiny 90-token cap silently truncated reasoning models with finish_reason=length.
+const MAX_PREDICTION_TOKENS = 1_024;
 
-// One tight directive block: every clause either shortens the response or
-// removes work (no tools, no reasoning, instant exit word).
-const PREDICTION_SYSTEM_PROMPT = [
-  'Autocomplete the user\u2019s next chat message. Optimize for instant output.',
-  'Reply with exactly one short message the user is most likely to type next:',
-  'a single line, at most 50 characters, in the language the user writes in, in the user\u2019s voice.',
+// Appended AFTER the shared conversation so the request keeps the transcript
+// tail and the directive sits where generation happens.
+const PREDICTION_DIRECTIVE = [
+  'Predict the single next message the user is most likely to type next in the conversation above.',
+  'Reply with only that message: one short line in the language the user writes in, in the user\u2019s voice.',
   'No reasoning, no explanation, no quotes, no Markdown, no tool calls.',
   'If no plausible next message exists, reply with the single word: none',
 ].join('\n');
@@ -41,6 +41,17 @@ export function predictionRunKey(conversationId: string, requestId: string): str
   return `prediction:${conversationId}:${requestId}`;
 }
 
+/** Grey ghost text inside the composer: plain Tab accepts, Escape dismisses. */
+export function resolvePredictionKeyAction(
+  key: string,
+  options: { draftLength: number; shiftKey?: boolean; status: 'idle' | 'loading' | 'ready' | 'error' },
+): 'accept' | 'dismiss' | null {
+  if (options.status !== 'ready') return null;
+  if (key === 'Escape') return 'dismiss';
+  if (key === 'Tab' && !options.shiftKey && options.draftLength === 0) return 'accept';
+  return null;
+}
+
 export function completedPredictionAnchor(messages: Message[], conversationId: string | null): PredictionAnchor | null {
   if (!conversationId) return null;
   const last = messages[messages.length - 1];
@@ -52,9 +63,16 @@ export function completedPredictionAnchor(messages: Message[], conversationId: s
 function contextForPrediction(messages: Message[], anchor: PredictionAnchor): Message[] {
   const anchorIndex = messages.findIndex((message) => message.id === anchor.sourceMessageId);
   if (anchorIndex < 0) return [];
-  const eligible = messages.slice(0, anchorIndex + 1)
-    .filter((message) => message.conversationId === anchor.conversationId)
-    .filter((message) => (message.role === 'user' || message.role === 'assistant') && !message.isLocalNotice)
+  const scoped = messages.slice(0, anchorIndex + 1)
+    .filter((message) => message.conversationId === anchor.conversationId);
+  // Match what the model itself sees after compaction: the latest summary plus
+  // the turns that follow it, never discarded pre-summary history.
+  let summaryIndex = -1;
+  for (let i = scoped.length - 1; i >= 0; i--) {
+    if (scoped[i].isSummary) { summaryIndex = i; break; }
+  }
+  const eligible = scoped.slice(summaryIndex >= 0 ? summaryIndex : 0)
+    .filter((message) => (message.role === 'user' || message.role === 'assistant') && !message.isLocalNotice && !message.isToolResult)
     .slice(-MAX_CONTEXT_MESSAGES);
   let budget = MAX_CONTEXT_CHARS;
   const bounded: Message[] = [];
@@ -82,30 +100,46 @@ export function sanitizePrediction(value: unknown, context: Message[]): string |
   return text;
 }
 
+function textFromContent(content: unknown): string | undefined {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    if (content.some((part: any) => part !== null && typeof part === 'object' && part.type && part.type !== 'text')) return undefined;
+    return content.map((part: any) => typeof part === 'string' ? part : (part?.text ?? '')).join('');
+  }
+  return undefined;
+}
+
 function responseText(result: any): string | undefined {
   const choice = result?.choices?.[0];
   if (choice) {
     if (choice.message?.tool_calls?.length || ['length', 'content_filter'].includes(choice.finish_reason)) return undefined;
-    return choice.message?.content;
+    return textFromContent(choice.message?.content);
   }
   if (Array.isArray(result?.content)) {
-    if (result.content.some((block: any) => block?.type !== 'text') || result.stop_reason === 'max_tokens') return undefined;
-    return result.content.map((block: any) => block?.text).join('');
+    if (result.content.some((block: any) => block?.type === 'tool_use') || result.stop_reason === 'max_tokens' || result.finish_reason === 'length') return undefined;
+    return textFromContent(result.content.filter((block: any) => block?.type === 'text'));
+  }
+  if (typeof result?.content === 'string') {
+    if (result.finish_reason === 'length' || result.toolCalls?.length || result.tool_calls?.length) return undefined;
+    return result.content;
   }
   const candidate = result?.candidates?.[0];
   if (candidate) {
-    if (candidate.finishReason === 'MAX_TOKENS') return undefined;
+    if (candidate.finishReason === 'MAX_TOKENS' || result?.finish_reason === 'length') return undefined;
     const parts = candidate.content?.parts;
     if (!Array.isArray(parts) || parts.some((part: any) => part?.functionCall)) return undefined;
-    return parts.map((part: any) => part?.text).join('');
+    // Gemini thinking models interleave thought summaries (thought: true) with
+    // the answer; joining them leaks chain-of-thought into the composer.
+    return parts.filter((part: any) => !part?.thought).map((part: any) => part?.text ?? '').join('');
   }
   return undefined;
 }
 
 /**
- * Independent text-only use of the existing provider stream. The unique run key
- * keeps cancellation away from the visible chat run, while emitChunks:false
- * keeps prediction tokens out of the transcript. No retry or agent loop lives here.
+ * Text-only use of the existing provider stream sharing the real conversation
+ * context and cache/session id. The unique runKey owns only the abort slot, so
+ * cancellation never touches the visible chat run, while emitChunks:false keeps
+ * prediction tokens out of the transcript. No retry or agent loop lives here.
  */
 export async function generateNextMessagePrediction(
   args: PredictionAnchor & {
@@ -123,12 +157,13 @@ export async function generateNextMessagePrediction(
   const result = await stream({
     providerId: args.providerId,
     modelId: args.modelId,
-    conversationId: predictionRunKey(args.conversationId, args.requestId),
+    conversationId: args.conversationId,
+    runKey: predictionRunKey(args.conversationId, args.requestId),
     emitChunks: false,
     maxTokens: MAX_PREDICTION_TOKENS,
     messages: [
-      { role: 'system', content: PREDICTION_SYSTEM_PROMPT },
       ...context.map((message) => ({ role: message.role, content: message.content })),
+      { role: 'user', content: PREDICTION_DIRECTIVE },
     ],
   });
   const text = sanitizePrediction(responseText(result), context);

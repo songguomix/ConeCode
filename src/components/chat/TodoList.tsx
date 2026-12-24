@@ -15,7 +15,7 @@ export default function TodoList() {
   const { done, total, percent, allDone, current } = summarizeTodos(todos);
 
   return (
-    <div className="max-w-[900px] mx-auto w-full px-4 mb-1.5">
+    <div className="max-w-[770px] mx-auto w-full px-4 mb-1.5">
     <div className="rounded-2xl border border-[var(--glass-border)] bg-[color-mix(in_srgb,var(--glass-surface)_85%,transparent)] backdrop-blur-xl overflow-hidden group/todos shadow-xs">
       <div className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[var(--text-secondary)] min-h-8">
         <button

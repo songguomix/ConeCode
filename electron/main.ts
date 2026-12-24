@@ -1265,7 +1265,7 @@ function registerIPC() {
     return recents;
   });
 
-  ipcMain.handle('chat:stream', async (event, { providerId, modelId, messages, computerFrameId, reasoningEffort, maxTokens, silent, emitChunks, tools, toolChoice, conversationId }) => {
+  ipcMain.handle('chat:stream', async (event, { providerId, modelId, messages, computerFrameId, reasoningEffort, maxTokens, silent, emitChunks, runKey, tools, toolChoice, conversationId }) => {
     if (computerFrameId !== undefined) {
       computerPreview.assertMain(event);
       if (!computerController.isCurrentFrame(computerFrameId)) {
@@ -1282,14 +1282,18 @@ function registerIPC() {
     const ownsMainStream = !silent;
     // A stream without a conversation id (legacy callers) shares one slot so
     // stop still reaches it; two such callers would replace each other.
-    const runKey = (ownsMainStream && conversationId) ? String(conversationId) : '__unkeyed__';
+    // An explicit runKey separates the abort slot from the provider-facing
+    // conversationId (prompt_cache_key / session_id shared context).
+    const controllerKey = (ownsMainStream && (runKey || conversationId))
+      ? String(runKey || conversationId)
+      : '__unkeyed__';
     if (ownsMainStream) {
-      mainStreamControllers.get(runKey)?.abort();
-      mainStreamControllers.set(runKey, controller);
+      mainStreamControllers.get(controllerKey)?.abort();
+      mainStreamControllers.set(controllerKey, controller);
     }
     const onChunk = (!silent && emitChunks !== false)
       ? (chunk: any) => {
-        if (mainStreamControllers.get(runKey) === controller && !event.sender.isDestroyed()) {
+        if (mainStreamControllers.get(controllerKey) === controller && !event.sender.isDestroyed()) {
           event.sender.send('chat:chunk', { ...chunk, conversationId });
         }
       }
@@ -1303,7 +1307,7 @@ function registerIPC() {
       );
       return result;
     } finally {
-      if (mainStreamControllers.get(runKey) === controller) mainStreamControllers.delete(runKey);
+      if (mainStreamControllers.get(controllerKey) === controller) mainStreamControllers.delete(controllerKey);
     }
   });
 

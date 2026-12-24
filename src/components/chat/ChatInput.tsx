@@ -20,6 +20,7 @@ import { attachDroppedFiles } from '../../core/dropAttachments';
 import { parseQuickCapture, captureMemory } from '../../core/memory/quickCapture';
 import { resolveDisplayPath } from '../../core/workspace/roots';
 import { useNextMessagePrediction } from './useNextMessagePrediction';
+import { resolvePredictionKeyAction } from '../../core/chat/nextMessagePrediction';
 
 export function mentionTokenAt(value: string, caret: number): string | null {
   // A mention can consume at most 80 characters after @, plus its separator.
@@ -449,14 +450,18 @@ export default function ChatInput({ centered = false }: ChatInputProps) {
       }
     }
 
-    if (e.key === 'Escape' && prediction.status === 'ready') {
+    const predictionAction = resolvePredictionKeyAction(e.key, {
+      draftLength: input.length,
+      shiftKey: e.shiftKey,
+      status: prediction.status,
+    });
+    if (predictionAction === 'dismiss') {
       e.preventDefault();
       clearPrediction();
       return;
     }
-    if (e.key === 'Tab' && prediction.status === 'ready' && input.length === 0) {
-      // Accept the ghost prediction: fill the composer so the user can review
-      // and send — Tab never sends on its own.
+    if (predictionAction === 'accept' && prediction.status === 'ready') {
+      // Grey ghost text inside the textarea: Tab fills it for review, never sends.
       e.preventDefault();
       applyPrediction(prediction.text);
       return;
@@ -722,22 +727,6 @@ export default function ChatInput({ centered = false }: ChatInputProps) {
         )}
 
         {activeConversationId && <QueuedMessages key={activeConversationId} conversationId={activeConversationId} />}
-        {prediction.status === 'loading' && (
-          <div role="status" className="mb-1.5 flex items-center justify-between gap-3 px-2 text-xs text-[var(--text-muted)]">
-            <span>{t('predictionLoading')}</span>
-            <button type="button" onClick={clearPrediction} aria-label={t('dismissSuggestion')} title={t('dismissSuggestion')} className="shrink-0 rounded p-1 hover:text-[var(--text-primary)]">
-              <FiX size={12} />
-            </button>
-          </div>
-        )}
-        {prediction.status === 'error' && (
-          <div role="status" className="mb-1.5 flex items-center justify-between gap-3 px-2 text-xs text-[var(--text-muted)]">
-            <span>{t('predictionUnavailable')}</span>
-            <button type="button" onClick={clearPrediction} aria-label={t('dismissSuggestion')} title={t('dismissSuggestion')} className="shrink-0 rounded p-1 hover:text-[var(--text-primary)]">
-              <FiX size={12} />
-            </button>
-          </div>
-        )}
         <div
           className="chat-composer relative"
           onDragEnter={handleFileDragEnter}
@@ -757,10 +746,10 @@ export default function ChatInput({ centered = false }: ChatInputProps) {
             {showPredictionGhost && prediction.status === 'ready' && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 overflow-hidden px-1 py-0.5 text-sm leading-6 whitespace-pre-wrap break-words text-[var(--composer-subtle)] opacity-70"
+                data-prediction-ghost="true"
+                className="pointer-events-none absolute inset-0 overflow-hidden px-1 py-0.5 text-sm leading-6 whitespace-pre-wrap break-words text-[var(--composer-subtle)] opacity-60"
               >
                 {prediction.text}
-                <kbd className="ml-2 inline-block rounded border border-[var(--composer-edge)] bg-[var(--composer-bg)] px-1 align-baseline font-sans text-[10px] leading-4 not-italic">Tab</kbd>
               </div>
             )}
             <textarea
