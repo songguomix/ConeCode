@@ -6,6 +6,8 @@ export interface EnterpriseTask {
   title: string;
   prompt: string;
   assignee: string;
+  assigneeId?: string;
+  assignmentPrompt?: string;
   functionName: string;
   status: TaskStatus;
   priority: TaskPriority;
@@ -25,6 +27,7 @@ export interface CloudWorkspace {
   memberIds?: string[];
   isPersonal?: boolean;
   role?: 'owner' | 'member';
+  members?: Array<{ id: string; name: string; email?: string }>;
 }
 
 export interface EnterpriseMember {
@@ -64,6 +67,17 @@ export interface EnterpriseState {
 export interface RemoteSnapshot {
   tasks: EnterpriseTask[];
   workspaces: CloudWorkspace[];
+  models?: Array<{
+    id: string;
+    name: string;
+    provider: string;
+    model: string;
+    endpoint?: string;
+    enabled?: boolean;
+    assignedUserIds?: string[];
+    updatedAt?: number;
+  }>;
+  user?: { id: string; email: string; name: string; role?: string };
   deletedIds?: Record<string, number>;
   deletedWorkspaceIds?: Record<string, number>;
   connectors?: Array<{

@@ -2,18 +2,19 @@ import { createDomainLookup, reviewSearch, testVirusTotalKey } from './aegis';
 import { publishGithubRelease, type ReleaseOptions } from './githubRelease';
 import { getReplyThread, listReplyThreads, postReply } from './githubReply';
 import { createGithubAuth } from './githubAuth';
-import { createGithubBranch, listGithubBranches, listGithubRemoteBranches, pushGithubProject } from './githubProject';
-import type { GithubCreateBranchOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
+import { createGithubBranch, listGithubBranches, listGithubRemoteBranches, pullGithubProject, pushGithubProject } from './githubProject';
+import type { GithubCreateBranchOptions, GithubPullOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
 import { DshMarketService } from './dsh-market/market-service';
 import { registerDshMarketIpc } from './dsh-market/ipc';
 import { registerUpdateIpc } from './updates/ipc';
 import { registerEnterpriseRemoteIpc } from './enterpriseRemote';
-import { githubConnectorStatus, pullGithubSnapshot, pushGithubSnapshot } from './enterpriseConnector';
 import { isDshChatServer } from '../src/core/dsh-market/naming';
 import { app, BrowserWindow, ipcMain, dialog, Menu, clipboard, shell, Notification, powerSaveBlocker, desktopCapturer, screen, systemPreferences, globalShortcut, nativeImage, safeStorage, net } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { exec, spawn, execSync } from 'child_process';
+import http from 'node:http';
+import crypto from 'node:crypto';
 import os from 'os';
 import { providerRepo } from '../src/core/storage/repositories/provider.repo';
 import { modelRepo } from '../src/core/storage/repositories/model.repo';
@@ -57,6 +58,59 @@ const providerRegistry = new ProviderRegistry((url, init) =>
 );
 
 let mainWindow: BrowserWindow | null = null;
+let accountAuthServer: http.Server | null = null;
+let accountAuthTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function beginAccountAuth(): Promise<{ ok: boolean; token?: string; user?: unknown; error?: string }> {
+  if (accountAuthServer) return { ok: false, error: '账号授权已经在进行中，请先完成浏览器登录' };
+  const state = crypto.randomBytes(18).toString('hex');
+  const baseUrl = 'https://account.agibase.dev';
+  return await new Promise((resolve) => {
+    const finish = (result: { ok: boolean; token?: string; user?: unknown; error?: string }) => {
+      if (accountAuthTimer) clearTimeout(accountAuthTimer);
+      accountAuthTimer = null;
+      const server = accountAuthServer;
+      accountAuthServer = null;
+      server?.close();
+      resolve(result);
+    };
+    const server = http.createServer(async (req, res) => {
+      try {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        if (url.pathname !== '/callback') { res.writeHead(404); res.end('Not found'); return; }
+        if (url.searchParams.get('state') !== state) { res.writeHead(400); res.end('Invalid state'); finish({ ok: false, error: '桌面授权状态无效' }); return; }
+        const code = url.searchParams.get('code') || '';
+        if (!code) { res.writeHead(400); res.end('Missing code'); finish({ ok: false, error: '没有收到授权码' }); return; }
+        const response = await fetch(`${baseUrl}/api/auth/exchange`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+        const data = await response.json().catch(() => ({}));
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><meta charset="utf-8"><title>ConeCode</title><p>授权完成，请返回 ConeCode 桌面软件。</p>');
+        finish(response.ok && data?.ok && typeof data.token === 'string' ? { ok: true, token: data.token, user: data.user } : { ok: false, error: data?.error || '桌面端授权失败' });
+      } catch (error) {
+        try { res.writeHead(500); res.end('Authorization failed'); } catch {}
+        finish({ ok: false, error: error instanceof Error ? error.message : '桌面端授权失败' });
+      }
+    });
+    accountAuthServer = server;
+    server.once('error', (error) => finish({ ok: false, error: error instanceof Error ? error.message : '无法启动授权回调' }));
+    server.listen(0, '127.0.0.1', async () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      if (!port) { finish({ ok: false, error: '无法创建授权回调地址' }); return; }
+      const redirectUri = `http://127.0.0.1:${port}/callback`;
+      const authUrl = new URL(`${baseUrl}/`);
+      authUrl.searchParams.set('authorize', '1');
+      authUrl.searchParams.set('redirect_uri', redirectUri);
+      authUrl.searchParams.set('state', state);
+      try {
+        await shell.openExternal(authUrl.toString());
+      } catch (error) {
+        finish({ ok: false, error: error instanceof Error ? error.message : '无法打开 account.agibase.dev' });
+      }
+    });
+    accountAuthTimer = setTimeout(() => finish({ ok: false, error: '桌面端授权超时，请重试' }), 5 * 60_000);
+  });
+}
 let enterpriseCloseInFlight = false;
 let allowEnterpriseWindowClose = false;
 let enterpriseCloseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1698,6 +1752,7 @@ function registerIPC() {
   // Live process metrics for the RSI performance monitor (per-process CPU /
   // memory straight from Electron, plus host pressure). Polled, never pushed.
   ipcMain.handle('app:getVersion', () => app.getVersion());
+  ipcMain.handle('account:begin-auth', () => beginAccountAuth());
   ipcMain.handle('app:getAppMetrics', async () => {
     let processes: { pid: number; type: string; cpu: number; memory: number }[] = [];
     try {
@@ -1747,12 +1802,6 @@ function registerIPC() {
   ipcMain.handle('github-account:cancel', () => githubAuth.cancel());
   ipcMain.handle('github-account:logout', () => githubAuth.logout());
 
-  // Enterprise connector operations keep the GitHub token in the main
-  // process. The renderer receives only a status or a snapshot result.
-  ipcMain.handle('enterprise:github-status', (_, repo?: string) => githubConnectorStatus(githubAuth, repo));
-  ipcMain.handle('enterprise:github-pull', (_, options) => pullGithubSnapshot(githubAuth, options));
-  ipcMain.handle('enterprise:github-push', (_, options) => pushGithubSnapshot(githubAuth, options));
-
   ipcMain.handle('git:publishRelease', async (event, options: Omit<ReleaseOptions, 'token'> & { token?: string }) =>
     publishGithubRelease({ ...options, token: await githubToken(options?.token) }, undefined, getShellEnv(), (progress) => {
       if (!event.sender.isDestroyed()) event.sender.send('github-release:progress', progress);
@@ -1782,6 +1831,8 @@ function registerIPC() {
   ipcMain.handle('git:createBranch', (_, opts: GithubCreateBranchOptions) => createGithubBranch(runGit, opts));
   ipcMain.handle('git:pushProject', async (_, opts: GithubPushOptions) =>
     pushGithubProject(runGit, { ...opts, token: await githubToken(opts?.token) }));
+  ipcMain.handle('git:pullProject', async (_, opts: GithubPullOptions) =>
+    pullGithubProject(runGit, { ...opts, token: await githubToken(opts?.token) }));
 
   ipcMain.handle('git:review', async (_event, cwd: string, options: {
     scope: 'uncommitted' | 'base' | 'commit';

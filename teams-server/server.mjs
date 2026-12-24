@@ -13,13 +13,11 @@ const DATA_FILE = process.env.TEAMS_DATA_FILE || '/var/lib/conecode-teams/data.j
 const ADMIN_EMAIL = (process.env.TEAMS_ADMIN_EMAIL || '').trim().toLowerCase();
 const ADMIN_PASSWORD = process.env.TEAMS_ADMIN_PASSWORD || '';
 const TOKEN_TTL_MS = Number(process.env.TEAMS_TOKEN_TTL_SECONDS || 30 * 24 * 3600) * 1000;
-const GITHUB_CLIENT_ID = (process.env.GITHUB_CLIENT_ID || '').trim();
-const GITHUB_CLIENT_SECRET = (process.env.GITHUB_CLIENT_SECRET || '').trim();
-const GITHUB_REDIRECT_URI = (process.env.GITHUB_OAUTH_REDIRECT_URI || `${PUBLIC_URL}/api/auth/github/callback`).trim();
-const GITHUB_TOKEN_KEY = crypto.createHash('sha256')
-  .update(process.env.TEAMS_GITHUB_TOKEN_KEY || ADMIN_PASSWORD || `${PUBLIC_URL}:github-token-key`)
-  .digest();
-const githubOauthStates = new Map();
+const EMAIL_WEBHOOK_URL = (process.env.TEAMS_EMAIL_WEBHOOK_URL || '').trim();
+const RESEND_API_KEY = (process.env.TEAMS_RESEND_API_KEY || '').trim();
+const EMAIL_FROM = (process.env.TEAMS_EMAIL_FROM || 'ConeCode Teams <no-reply@account.agibase.dev>').trim();
+const EMAIL_CODE_TTL_MS = 10 * 60_000;
+const desktopAuthCodes = new Map();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const STATUSES = new Set(['todo', 'doing', 'review', 'done']);
@@ -32,8 +30,10 @@ const emptyDb = () => ({
   tasks: {},
   models: {},
   assignments: {},
-  // Connector records contain provider metadata. GitHub OAuth access tokens
-  // are stored separately on each user as encrypted ciphertext.
+  emailCodes: {},
+  // Connector records contain only provider metadata. OAuth refresh tokens and
+  // GitHub PATs stay in the user's desktop safe-storage or a managed secret
+  // vault and are never persisted in this file.
   connectors: {},
   deletedTasks: {},
   deletedWorkspaces: {},
@@ -48,30 +48,6 @@ function loadDb() {
   } catch {
     return emptyDb();
   }
-}
-
-function encryptGithubToken(token) {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', GITHUB_TOKEN_KEY, iv);
-  const ciphertext = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
-  return [iv, cipher.getAuthTag(), ciphertext].map((part) => part.toString('base64url')).join('.');
-}
-
-function decryptGithubToken(value) {
-  if (typeof value !== 'string') return '';
-  const [ivRaw, tagRaw, ciphertextRaw] = value.split('.');
-  if (!ivRaw || !tagRaw || !ciphertextRaw) return '';
-  try {
-    const decipher = crypto.createDecipheriv('aes-256-gcm', GITHUB_TOKEN_KEY, Buffer.from(ivRaw, 'base64url'));
-    decipher.setAuthTag(Buffer.from(tagRaw, 'base64url'));
-    return Buffer.concat([decipher.update(Buffer.from(ciphertextRaw, 'base64url')), decipher.final()]).toString('utf8');
-  } catch {
-    return '';
-  }
-}
-
-function githubTokenForUser(user) {
-  return decryptGithubToken(user.githubTokenEncrypted);
 }
 
 let db = loadDb();
@@ -99,14 +75,41 @@ function verifyPassword(user, password) {
   return digest.length === expected.length && crypto.timingSafeEqual(digest, expected);
 }
 
-function publicUser(u) {
-  return {
-    id: u.id,
-    email: u.email,
-    name: u.name,
-    role: u.role || 'member',
-    ...(u.githubLogin ? { githubLogin: u.githubLogin } : {}),
+function cleanEmail(value) {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+async function sendVerificationEmail(email, code) {
+  const payload = {
+    to: email,
+    from: EMAIL_FROM,
+    subject: 'ConeCode Teams 登录验证码',
+    text: `你的 ConeCode Teams 验证码是 ${code}，10 分钟内有效。请勿将验证码转发给他人。`,
+    code,
+    expiresInSeconds: EMAIL_CODE_TTL_MS / 1000,
   };
+  const endpoint = EMAIL_WEBHOOK_URL || (RESEND_API_KEY ? 'https://api.resend.com/emails' : '');
+  if (!endpoint) throw Object.assign(new Error('服务器尚未配置邮箱发送服务'), { status: 503 });
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(RESEND_API_KEY && !EMAIL_WEBHOOK_URL ? { Authorization: `Bearer ${RESEND_API_KEY}` } : {}) },
+    body: JSON.stringify(EMAIL_WEBHOOK_URL ? payload : { from: EMAIL_FROM, to: [email], subject: payload.subject, text: payload.text }),
+  });
+  if (!response.ok) throw Object.assign(new Error('邮箱验证码发送失败'), { status: 502 });
+}
+
+function validDesktopRedirect(value) {
+  if (typeof value !== 'string') return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(parsed.hostname) && parsed.port !== '';
+  } catch {
+    return false;
+  }
+}
+
+function publicUser(u) {
+  return { id: u.id, email: u.email, name: u.name, role: u.role || 'member' };
 }
 
 function publicModel(model) {
@@ -291,11 +294,11 @@ function snapshotFor(user) {
     connectors: Object.values(db.connectors || {})
       .filter((connector) => connector && connector.ownerId === user.id)
       .map(publicConnector),
+    deletedIds,
+    deletedWorkspaceIds,
     models: Object.values(db.models || {})
       .filter((model) => model && model.enabled !== false && (!Array.isArray(model.assignedUserIds) || !model.assignedUserIds.length || model.assignedUserIds.includes(user.id)))
       .map(publicModel),
-    deletedIds,
-    deletedWorkspaceIds,
     revision: db.revision,
     serverTime: nowMs(),
     user: publicUser(user),
@@ -381,114 +384,6 @@ function sanitizeTask(raw, fallbackWorkspaceId, now) {
   };
 }
 
-function githubConfigured() {
-  return Boolean(GITHUB_CLIENT_ID && GITHUB_CLIENT_SECRET);
-}
-
-function safeReturnPath(raw) {
-  if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return '/';
-  return raw.slice(0, 300);
-}
-
-function githubRepoPath(repo, filePath) {
-  const cleanRepo = typeof repo === 'string' ? repo.trim() : '';
-  const cleanPath = typeof filePath === 'string' ? filePath.trim().replace(/^\/+/, '') : '';
-  if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(cleanRepo)) return null;
-  if (!cleanPath || cleanPath.length > 400 || cleanPath.split('/').some((part) => !part || part === '.' || part === '..')) return null;
-  return { repo: cleanRepo, path: cleanPath };
-}
-
-function githubApiHeaders(token, json = false) {
-  return {
-    Accept: 'application/vnd.github+json',
-    Authorization: `Bearer ${token}`,
-    'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'ConeCode-Teams',
-    ...(json ? { 'Content-Type': 'application/json' } : {}),
-  };
-}
-
-async function githubApi(user, endpoint, init = {}) {
-  const token = githubTokenForUser(user);
-  if (!token) throw Object.assign(new Error('请先连接 GitHub 账号'), { status: 401 });
-  const response = await fetch(`https://api.github.com${endpoint}`, {
-    ...init,
-    headers: { ...githubApiHeaders(token, Boolean(init.body)), ...(init.headers || {}) },
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(typeof data?.message === 'string' ? data.message : `GitHub 请求失败（HTTP ${response.status}）`);
-    error.status = response.status === 404 ? 404 : response.status === 401 ? 401 : response.status === 403 ? 403 : 502;
-    throw error;
-  }
-  return data;
-}
-
-async function exchangeGithubCode(code) {
-  const response = await fetch('https://github.com/login/oauth/access_token', {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ client_id: GITHUB_CLIENT_ID, client_secret: GITHUB_CLIENT_SECRET, code, redirect_uri: GITHUB_REDIRECT_URI }),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || typeof data.access_token !== 'string') throw new Error(data.error_description || 'GitHub 登录授权失败');
-  return data.access_token;
-}
-
-async function githubIdentity(token) {
-  const headers = githubApiHeaders(token);
-  const profileResponse = await fetch('https://api.github.com/user', { headers });
-  const profile = await profileResponse.json().catch(() => ({}));
-  if (!profileResponse.ok || !profile?.id || !profile?.login) throw new Error('无法读取 GitHub 账号信息');
-  let email = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : '';
-  if (!EMAIL_RE.test(email)) {
-    const emailsResponse = await fetch('https://api.github.com/user/emails', { headers });
-    const emails = await emailsResponse.json().catch(() => []);
-    if (emailsResponse.ok && Array.isArray(emails)) {
-      const primary = emails.find((entry) => entry && entry.primary && entry.verified && EMAIL_RE.test(entry.email || ''));
-      email = primary?.email?.trim().toLowerCase() || '';
-    }
-  }
-  if (!EMAIL_RE.test(email)) email = `${profile.login}@users.noreply.github.com`;
-  return { id: String(profile.id), login: String(profile.login), name: String(profile.name || profile.login).slice(0, 50), email };
-}
-
-function upsertGithubUser(identity, token) {
-  const existing = Object.values(db.users).find((entry) => entry && entry.githubId === identity.id) || db.users[identity.email];
-  const ts = nowMs();
-  if (existing) {
-    const oldEmail = existing.email;
-    existing.email = identity.email;
-    existing.name = identity.name || existing.name;
-    existing.githubId = identity.id;
-    existing.githubLogin = identity.login;
-    existing.githubTokenEncrypted = encryptGithubToken(token);
-    if (oldEmail !== existing.email && db.users[oldEmail] === existing) delete db.users[oldEmail];
-    db.users[existing.email] = existing;
-    return existing;
-  }
-  const user = {
-    id: userIdForEmail(identity.email),
-    email: identity.email,
-    name: identity.name,
-    role: ADMIN_EMAIL && identity.email === ADMIN_EMAIL ? 'admin' : 'member',
-    githubId: identity.id,
-    githubLogin: identity.login,
-    githubTokenEncrypted: encryptGithubToken(token),
-    createdAt: ts,
-  };
-  db.users[user.email] = user;
-  return user;
-}
-
-function requireAdmin(user, res, origin) {
-  if (user.role !== 'admin') {
-    sendJson(res, 403, { ok: false, error: '只有团队管理员可以执行此操作' }, origin);
-    return false;
-  }
-  return true;
-}
-
 async function handleApi(req, res, url) {
   const method = req.method || 'GET';
   const origin = req.headers.origin || '*';
@@ -508,39 +403,46 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true, service: 'conecode-teams', revision: db.revision, serverTime: nowMs() }, origin);
   }
 
-  if (method === 'POST' && url.pathname === '/api/auth/register') {
-    if (!rateLimit(ip, 'register', 15, 3600_000)) {
-      return sendJson(res, 429, { ok: false, error: '注册请求过于频繁，请稍后再试' }, origin);
-    }
-    const body = await readJsonBody(req, 64 * 1024);
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-    const password = typeof body.password === 'string' ? body.password : '';
-    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 50) : '';
+  if (method === 'POST' && url.pathname === '/api/auth/request-code') {
+    if (!rateLimit(ip, 'email-code', 5, 15 * 60_000)) return sendJson(res, 429, { ok: false, error: '验证码请求过于频繁，请稍后再试' }, origin);
+    const body = await readJsonBody(req, 32 * 1024);
+    const email = cleanEmail(body.email);
     if (!EMAIL_RE.test(email) || email.length > 254) return sendJson(res, 400, { ok: false, error: '请输入有效的邮箱地址' }, origin);
-    if (password.length < 8 || password.length > 512) return sendJson(res, 400, { ok: false, error: '密码长度至少 8 位' }, origin);
-    if (!name) return sendJson(res, 400, { ok: false, error: '请填写姓名或昵称' }, origin);
-    if (db.users[email]) return sendJson(res, 409, { ok: false, error: '该邮箱已注册，请直接登录' }, origin);
-    const salt = crypto.randomBytes(16).toString('hex');
-    const user = { id: userIdForEmail(email), email, name, role: 'member', salt, hash: hashPassword(password, salt), createdAt: nowMs() };
-    db.users[email] = user;
-    createPersonalWorkspace(user);
-    resolvePendingInvites(user);
-    db.revision++;
-    const token = createSession(user);
-    await persistSoon();
-    return sendJson(res, 201, { ok: true, token, email, user: publicUser(user) }, origin, { 'Set-Cookie': sessionCookieHeader(req, token, Math.floor(TOKEN_TTL_MS / 1000)) });
+    const previous = db.emailCodes[email];
+    if (previous && nowMs() - previous.sentAt < 60_000) return sendJson(res, 429, { ok: false, error: '验证码已发送，请稍后再试' }, origin);
+    const code = String(crypto.randomInt(100000, 1000000));
+    db.emailCodes[email] = { digest: sha256(code), sentAt: nowMs(), expiresAt: nowMs() + EMAIL_CODE_TTL_MS, attempts: 0 };
+    try {
+      await sendVerificationEmail(email, code);
+      await persistSoon();
+      return sendJson(res, 200, { ok: true, expiresInSeconds: EMAIL_CODE_TTL_MS / 1000 }, origin);
+    } catch (error) {
+      delete db.emailCodes[email];
+      return sendJson(res, Number(error?.status) || 502, { ok: false, error: error?.message || '验证码发送失败' }, origin);
+    }
   }
 
-  if (method === 'POST' && url.pathname === '/api/auth/login') {
-    if (!rateLimit(ip, 'login', 20, 600_000)) {
-      return sendJson(res, 429, { ok: false, error: '登录尝试过于频繁，请稍后再试' }, origin);
+  if (method === 'POST' && url.pathname === '/api/auth/verify-code') {
+    if (!rateLimit(ip, 'email-verify', 20, 15 * 60_000)) return sendJson(res, 429, { ok: false, error: '验证码尝试过于频繁，请稍后再试' }, origin);
+    const body = await readJsonBody(req, 32 * 1024);
+    const email = cleanEmail(body.email);
+    const code = typeof body.code === 'string' ? body.code.trim() : '';
+    const entry = db.emailCodes[email];
+    if (!EMAIL_RE.test(email) || !/^\d{6}$/.test(code) || !entry || entry.expiresAt <= nowMs()) {
+      return sendJson(res, 401, { ok: false, error: '验证码无效或已过期' }, origin);
     }
-    const body = await readJsonBody(req, 64 * 1024);
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-    const password = typeof body.password === 'string' ? body.password : '';
-    const user = db.users[email];
-    if (!user || !password || !verifyPassword(user, password)) {
-      return sendJson(res, 401, { ok: false, error: '邮箱或密码不正确' }, origin);
+    entry.attempts = Number(entry.attempts || 0) + 1;
+    if (entry.attempts > 5 || !crypto.timingSafeEqual(Buffer.from(entry.digest), Buffer.from(sha256(code)))) {
+      if (entry.attempts >= 5) delete db.emailCodes[email];
+      await persistSoon();
+      return sendJson(res, 401, { ok: false, error: '验证码不正确' }, origin);
+    }
+    delete db.emailCodes[email];
+    let user = db.users[email];
+    if (!user) {
+      const salt = crypto.randomBytes(16).toString('hex');
+      user = { id: userIdForEmail(email), email, name: typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 50) : email.split('@')[0].slice(0, 50), role: ADMIN_EMAIL === email ? 'admin' : 'member', salt, hash: hashPassword(crypto.randomBytes(32).toString('hex'), salt), createdAt: nowMs() };
+      db.users[email] = user;
     }
     createPersonalWorkspace(user);
     resolvePendingInvites(user);
@@ -550,41 +452,32 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true, token, email, user: publicUser(user) }, origin, { 'Set-Cookie': sessionCookieHeader(req, token, Math.floor(TOKEN_TTL_MS / 1000)) });
   }
 
-  if (method === 'GET' && url.pathname === '/api/auth/github/start') {
-    if (!githubConfigured()) return sendJson(res, 503, { ok: false, error: '服务端尚未配置 GitHub OAuth' }, origin);
-    const state = crypto.randomBytes(24).toString('hex');
-    githubOauthStates.set(state, { returnTo: safeReturnPath(url.searchParams.get('return_to') || '/'), expiresAt: nowMs() + 10 * 60_000 });
-    const query = new URLSearchParams({ client_id: GITHUB_CLIENT_ID, redirect_uri: GITHUB_REDIRECT_URI, scope: 'read:user user:email repo', state });
-    res.writeHead(302, { Location: `https://github.com/login/oauth/authorize?${query}` });
-    return res.end();
+  if (method === 'POST' && url.pathname === '/api/auth/exchange') {
+    const body = await readJsonBody(req, 32 * 1024);
+    const code = typeof body.code === 'string' ? body.code.trim() : '';
+    const entry = desktopAuthCodes.get(code);
+    desktopAuthCodes.delete(code);
+    if (!entry || entry.expiresAt <= nowMs()) return sendJson(res, 401, { ok: false, error: '桌面端授权已过期，请重新授权' }, origin);
+    const user = db.users[entry.email];
+    if (!user) return sendJson(res, 401, { ok: false, error: '账号不存在，请先登录 account.agibase.dev' }, origin);
+    const token = createSession(user);
+    await persistSoon();
+    return sendJson(res, 200, { ok: true, token, user: publicUser(user) }, origin);
   }
 
-  if (method === 'GET' && url.pathname === '/api/auth/github/callback') {
+  if (method === 'GET' && url.pathname === '/api/auth/authorize') {
+    const user = getAuthUser(req);
+    const redirectUri = url.searchParams.get('redirect_uri') || '';
     const state = url.searchParams.get('state') || '';
-    const stateEntry = githubOauthStates.get(state);
-    githubOauthStates.delete(state);
-    if (!stateEntry || stateEntry.expiresAt < nowMs()) return sendJson(res, 400, { ok: false, error: 'GitHub 登录状态已过期，请重新开始登录' }, origin);
-    if (url.searchParams.get('error')) return sendJson(res, 401, { ok: false, error: 'GitHub 登录被取消' }, origin);
-    try {
-      const token = await exchangeGithubCode(url.searchParams.get('code') || '');
-      const identity = await githubIdentity(token);
-      const user = upsertGithubUser(identity, token);
-      createPersonalWorkspace(user);
-      resolvePendingInvites(user);
-      db.revision++;
-      const session = createSession(user);
-      await persistSoon();
-      const target = stateEntry.returnTo || '/';
-      res.writeHead(302, {
-        Location: `${target}${target.includes('?') ? '&' : '?'}github=connected`,
-        'Set-Cookie': sessionCookieHeader(req, session, Math.floor(TOKEN_TTL_MS / 1000)),
-      });
-      return res.end();
-    } catch (error) {
-      const target = stateEntry.returnTo || '/';
-      res.writeHead(302, { Location: `${target}${target.includes('?') ? '&' : '?'}github=error` });
-      return res.end();
-    }
+    if (!validDesktopRedirect(redirectUri) || !state || state.length > 200) return sendJson(res, 400, { ok: false, error: '桌面端授权参数无效' }, origin);
+    if (!user) return sendJson(res, 401, { ok: false, error: '请先在 account.agibase.dev 登录' }, origin);
+    const code = crypto.randomBytes(24).toString('hex');
+    desktopAuthCodes.set(code, { email: user.email, expiresAt: nowMs() + 90_000 });
+    const callback = new URL(redirectUri);
+    callback.searchParams.set('code', code);
+    callback.searchParams.set('state', state);
+    res.writeHead(302, { Location: callback.toString() });
+    return res.end();
   }
 
   // Everything below requires a valid Bearer token.
@@ -606,62 +499,6 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true }, origin, { 'Set-Cookie': sessionCookieHeader(req, '', 0) });
   }
 
-  if (method === 'GET' && url.pathname === '/api/github/status') {
-    return sendJson(res, 200, { ok: true, connected: Boolean(githubTokenForUser(user)), login: user.githubLogin || '' }, origin);
-  }
-
-  if (method === 'GET' && url.pathname === '/api/github/repos') {
-    try {
-      const repos = await githubApi(user, '/user/repos?per_page=100&sort=updated&direction=desc');
-      return sendJson(res, 200, {
-        ok: true,
-        repos: Array.isArray(repos) ? repos.map((repo) => ({ fullName: repo.full_name, name: repo.name, private: !!repo.private, defaultBranch: repo.default_branch || 'main', updatedAt: repo.updated_at || 0 })).filter((repo) => typeof repo.fullName === 'string') : [],
-      }, origin);
-    } catch (error) {
-      return sendJson(res, Number(error?.status) || 502, { ok: false, error: error?.message || '无法读取 GitHub 仓库' }, origin);
-    }
-  }
-
-  if ((method === 'GET' || method === 'POST') && url.pathname === '/api/github/workspace') {
-    let body = {};
-    if (method === 'POST') body = await readJsonBody(req, 8 * 1024 * 1024);
-    const repo = method === 'GET' ? url.searchParams.get('repo') : body.repo;
-    const filePath = method === 'GET' ? url.searchParams.get('path') : body.path;
-    const ref = method === 'GET' ? url.searchParams.get('branch') : body.branch;
-    const target = githubRepoPath(repo, filePath || '.conecode/workspace.json');
-    if (!target) return sendJson(res, 400, { ok: false, error: '请输入有效的 GitHub 仓库和文件路径' }, origin);
-    const endpoint = `/repos/${target.repo}/contents/${target.path.split('/').map(encodeURIComponent).join('/')}${ref ? `?ref=${encodeURIComponent(String(ref).slice(0, 120))}` : ''}`;
-    try {
-      if (method === 'GET') {
-        const file = await githubApi(user, endpoint);
-        if (file?.type !== 'file' || typeof file.content !== 'string') return sendJson(res, 400, { ok: false, error: 'GitHub 工作区文件不是普通文件' }, origin);
-        return sendJson(res, 200, { ok: true, repo: target.repo, path: target.path, branch: ref || '', sha: file.sha, url: file.html_url, content: Buffer.from(file.content.replace(/\s/g, ''), 'base64').toString('utf8') }, origin);
-      }
-      if (typeof body.content !== 'string' || body.content.length > 8 * 1024 * 1024) return sendJson(res, 413, { ok: false, error: '工作区文件为空或超过 GitHub 8 MB 限制' }, origin);
-      let sha = typeof body.sha === 'string' ? body.sha : '';
-      if (!sha) {
-        try {
-          const existing = await githubApi(user, endpoint);
-          sha = typeof existing?.sha === 'string' ? existing.sha : '';
-        } catch (error) {
-          if (error?.status !== 404) throw error;
-        }
-      }
-      const result = await githubApi(user, `/repos/${target.repo}/contents/${target.path.split('/').map(encodeURIComponent).join('/')}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          message: typeof body.message === 'string' && body.message.trim() ? body.message.trim().slice(0, 200) : 'Update ConeCode Teams workspace',
-          content: Buffer.from(body.content, 'utf8').toString('base64'),
-          ...(ref ? { branch: String(ref).slice(0, 120) } : {}),
-          ...(sha ? { sha } : {}),
-        }),
-      });
-      return sendJson(res, 200, { ok: true, repo: target.repo, path: target.path, branch: ref || '', sha: result?.content?.sha, url: result?.content?.html_url }, origin);
-    } catch (error) {
-      return sendJson(res, Number(error?.status) || 502, { ok: false, error: error?.message || 'GitHub 工作区同步失败' }, origin);
-    }
-  }
-
   if (method === 'GET' && url.pathname === '/api/sync') {
     return sendJson(res, 200, snapshotFor(user), origin);
   }
@@ -671,10 +508,8 @@ async function handleApi(req, res, url) {
   }
 
   if (url.pathname === '/api/admin/models') {
-    if (!requireAdmin(user, res, origin)) return;
-    if (method === 'GET') {
-      return sendJson(res, 200, { ok: true, models: Object.values(db.models || {}).map(publicModel) }, origin);
-    }
+    if (user.role !== 'admin') return sendJson(res, 403, { ok: false, error: '只有团队管理员可以管理模型分发' }, origin);
+    if (method === 'GET') return sendJson(res, 200, { ok: true, models: Object.values(db.models || {}).map(publicModel) }, origin);
     if (method === 'POST') {
       const body = await readJsonBody(req, 64 * 1024);
       const id = typeof body.id === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(body.id) ? body.id : `model-${crypto.randomBytes(6).toString('hex')}`;
@@ -683,18 +518,10 @@ async function handleApi(req, res, url) {
       const modelName = typeof body.model === 'string' ? body.model.trim().slice(0, 160) : '';
       if (!name || !provider || !modelName) return sendJson(res, 400, { ok: false, error: '模型需要名称、Provider 和模型标识' }, origin);
       const previous = db.models[id] || { id, createdAt: nowMs() };
-      const assignedUserIds = Array.isArray(body.assignedUserIds) ? body.assignedUserIds.filter((entry) => typeof entry === 'string' && Object.values(db.users).some((candidate) => candidate.id === entry)).slice(0, 500) : (previous.assignedUserIds || []);
-      db.models[id] = {
-        ...previous,
-        id,
-        name,
-        provider,
-        model: modelName,
-        endpoint: typeof body.endpoint === 'string' ? body.endpoint.trim().slice(0, 500) : '',
-        enabled: body.enabled !== false,
-        assignedUserIds,
-        updatedAt: nowMs(),
-      };
+      const assignedUserIds = Array.isArray(body.assignedUserIds)
+        ? body.assignedUserIds.filter((entry) => typeof entry === 'string' && Object.values(db.users).some((candidate) => candidate.id === entry)).slice(0, 500)
+        : (previous.assignedUserIds || []);
+      db.models[id] = { ...previous, id, name, provider, model: modelName, endpoint: typeof body.endpoint === 'string' ? body.endpoint.trim().slice(0, 500) : '', enabled: body.enabled !== false, assignedUserIds, updatedAt: nowMs() };
       db.revision++;
       await persistSoon();
       return sendJson(res, 200, { ok: true, model: publicModel(db.models[id]) }, origin);
@@ -702,19 +529,34 @@ async function handleApi(req, res, url) {
   }
 
   if (method === 'POST' && url.pathname === '/api/admin/tasks/assign') {
-    if (!requireAdmin(user, res, origin)) return;
+    if (user.role !== 'admin') return sendJson(res, 403, { ok: false, error: '只有团队管理员可以分配待办' }, origin);
     const body = await readJsonBody(req, 64 * 1024);
     const taskId = typeof body.taskId === 'string' ? body.taskId : '';
     const assigneeId = typeof body.assigneeId === 'string' ? body.assigneeId : '';
     const task = db.tasks[taskId];
     const assignee = Object.values(db.users).find((entry) => entry.id === assigneeId);
     if (!task || !assignee) return sendJson(res, 404, { ok: false, error: '待办或成员不存在' }, origin);
-    const before = task.assignee;
     task.assignee = assignee.name;
     task.assigneeId = assignee.id;
     task.assignmentPrompt = typeof body.assignmentPrompt === 'string' ? body.assignmentPrompt.slice(0, 50000) : task.assignmentPrompt || '';
     task.updatedAt = nowMs();
-    db.assignments[`${taskId}:${nowMs()}`] = { taskId, from: before, to: assignee.id, prompt: task.assignmentPrompt, at: nowMs(), by: user.id };
+    db.assignments[`${taskId}:${task.updatedAt}`] = { taskId, to: assignee.id, prompt: task.assignmentPrompt, at: task.updatedAt, by: user.id };
+    db.revision++;
+    await persistSoon();
+    return sendJson(res, 200, { ok: true, task }, origin);
+  }
+
+  if (method === 'POST' && url.pathname === '/api/tasks/claim') {
+    const body = await readJsonBody(req, 64 * 1024);
+    const taskId = typeof body.taskId === 'string' ? body.taskId : '';
+    const task = db.tasks[taskId];
+    const workspace = task ? db.workspaces[task.workspaceId] : null;
+    if (!task || !workspace || !isMemberOf(workspace, user)) return sendJson(res, 404, { ok: false, error: '待办不存在或你没有访问权限' }, origin);
+    if (task.assigneeId && task.assigneeId !== user.id) return sendJson(res, 409, { ok: false, error: '这个待办已经被其他成员领取' }, origin);
+    task.assignee = user.name;
+    task.assigneeId = user.id;
+    task.updatedAt = nowMs();
+    db.assignments[`${taskId}:${task.updatedAt}`] = { taskId, to: user.id, prompt: task.assignmentPrompt || '', at: task.updatedAt, by: user.id, claimed: true };
     db.revision++;
     await persistSoon();
     return sendJson(res, 200, { ok: true, task }, origin);

@@ -44,6 +44,8 @@
     mobileNavOpen: false,
     authMode: 'login',
     authBusy: false,
+    authCodeSent: false,
+    authEmail: '',
     authError: '',
     authInfo: '',
     serviceOnline: true,
@@ -168,51 +170,58 @@
     const isReg = state.authMode === 'register';
     appEl.innerHTML = `
       <div class="auth-page">
-        <div class="auth-topbar">
-          <button type="button" class="icon-btn" data-action="toggle-theme" aria-label="切换深浅色主题" title="切换主题">${ICONS.sun}</button>
-        </div>
+        <div class="auth-topbar"><button type="button" class="icon-btn" data-action="toggle-theme" aria-label="切换深浅色主题" title="切换主题">${ICONS.sun}</button></div>
         <div class="auth-center">
           <div class="auth-brand-block">
             ${brandMarkHtml(true)}
-            <div class="auth-brand-line">
-              <span class="auth-brand-name serif-brand">ConeCode</span>
-              <span class="tag-soft">团队工作区</span>
-            </div>
-            <p class="auth-brand-sub">个人空间独立，团队工作区协作，与桌面端实时同步。</p>
+            <div class="auth-brand-line"><span class="auth-brand-name serif-brand">ConeCode</span><span class="tag-soft">account</span></div>
+            <p class="auth-brand-sub">统一账号入口。Teams 任务、分配和模型分发在 ConeCode 桌面软件中完成。</p>
           </div>
-
           <div class="auth-card">
-            <h1>${isReg ? '创建你的账号' : '登录团队工作区'}</h1>
-            <p class="auth-card-sub">${isReg ? '注册后自动创建个人空间，也可以加入团队工作区。' : '使用邮箱和密码登录，自动同步你的云端工作区。'}</p>
+            <h1>${isReg ? '创建账号' : '登录 account.agibase.dev'}</h1>
+            <p class="auth-card-sub">使用邮箱验证码完成${isReg ? '注册' : '登录'}。</p>
             <div class="seg auth-seg" role="group" aria-label="登录或注册">
-              <button type="button" class="${!isReg ? 'active' : ''}" data-action="auth-mode" data-mode="login" aria-pressed="${!isReg}">账号登录</button>
-              <button type="button" class="${isReg ? 'active' : ''}" data-action="auth-mode" data-mode="register" aria-pressed="${isReg}">开放注册</button>
+              <button type="button" class="${!isReg ? 'active' : ''}" data-action="auth-mode" data-mode="login" aria-pressed="${!isReg}">登录</button>
+              <button type="button" class="${isReg ? 'active' : ''}" data-action="auth-mode" data-mode="register" aria-pressed="${isReg}">注册</button>
             </div>
             <form id="auth-form" class="form-stack" novalidate>
               ${state.authError ? `<div class="notice error" role="alert">${esc(state.authError)}</div>` : ''}
               ${state.authInfo ? `<div class="notice">${esc(state.authInfo)}</div>` : ''}
-              ${isReg ? `<div class="field"><label for="auth-name">姓名 / 昵称</label><input id="auth-name" name="name" type="text" placeholder="例如：林墨" maxlength="50" autocomplete="name" required /></div>` : ''}
-              <div class="field"><label for="auth-email">邮箱</label><input id="auth-email" name="email" type="email" placeholder="name@company.com" autocomplete="username" required /></div>
-              <div class="field">
-                <label for="auth-password">${isReg ? '设置密码' : '密码'}</label>
-                <input id="auth-password" name="password" type="password" placeholder="${isReg ? '至少 8 个字符' : '输入登录密码'}" minlength="${isReg ? '8' : '1'}" autocomplete="${isReg ? 'new-password' : 'current-password'}" required />
-                ${isReg ? '<span class="field-hint">密码至少 8 位，仅保存加密哈希。</span>' : ''}
-              </div>
-              <button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-submit"${state.authBusy ? ' disabled' : ''}>${state.authBusy ? '请稍候…' : (isReg ? '注册并进入个人空间' : '登录并同步工作区')}</button>
+              ${isReg ? '<div class="field"><label for="auth-name">姓名 / 昵称</label><input id="auth-name" type="text" maxlength="50" autocomplete="name" required /></div>' : ''}
+              <div class="field"><label for="auth-email">邮箱</label><input id="auth-email" type="email" placeholder="name@company.com" autocomplete="email" required value="${esc(state.authEmail || '')}" /></div>
+              ${state.authCodeSent ? '<div class="field"><label for="auth-code">邮箱验证码</label><input id="auth-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="输入 6 位验证码" autocomplete="one-time-code" required /><span class="field-hint">验证码 10 分钟内有效。</span></div>' : ''}
+              <button type="button" class="btn btn-secondary btn-lg btn-block" id="auth-send-code"${state.authBusy ? ' disabled' : ''}>${state.authBusy ? '发送中…' : (state.authCodeSent ? '重新发送验证码' : '发送邮箱验证码')}</button>
+              ${state.authCodeSent ? `<button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-submit"${state.authBusy ? ' disabled' : ''}>${state.authBusy ? '验证中…' : (isReg ? '验证并创建账号' : '验证并登录')}</button>` : ''}
             </form>
-            <div class="auth-divider"><span>或</span></div>
-            <button type="button" class="btn btn-secondary btn-lg btn-block github-login-btn" data-action="github-login">使用 GitHub 登录</button>
-            <p class="field-hint auth-github-hint">登录后可把工作区保存到你有权限的 GitHub 仓库，并在其他设备拉取。</p>
           </div>
-
-          <div class="auth-foot">
-            <span class="ed-conn-badge${state.serviceOnline ? ' online' : ''}"><i></i>${state.serviceOnline ? 'account.agibase.dev 服务正常' : '服务暂时不可达'}</span>
-            <span class="auth-foot-note">数据与 ConeCode 桌面端 Work 实时同步</span>
-          </div>
+          <div class="auth-foot"><span class="ed-conn-badge${state.serviceOnline ? ' online' : ''}"><i></i>${state.serviceOnline ? 'account.agibase.dev 服务正常' : '服务暂时不可达'}</span><span class="auth-foot-note">登录后请在 ConeCode 桌面软件中使用 Teams</span></div>
         </div>
       </div>`;
-
     document.getElementById('auth-form')?.addEventListener('submit', onAuthSubmit);
+    document.getElementById('auth-send-code')?.addEventListener('click', onRequestCode);
+  }
+
+  async function onRequestCode() {
+    const email = String(document.getElementById('auth-email')?.value || '').trim().toLowerCase();
+    const name = String(document.getElementById('auth-name')?.value || '').trim();
+    if (!email || !email.includes('@')) { state.authError = '请输入有效的邮箱地址'; renderAuth(); return; }
+    if (state.authMode === 'register' && !name) { state.authError = '请填写姓名或昵称'; renderAuth(); return; }
+    state.authBusy = true;
+    state.authError = '';
+    state.authEmail = email;
+    renderAuth();
+    try {
+      const res = await api('/api/auth/request-code', 'POST', { email });
+      if (!res.ok || !res.data.ok) throw new Error(res.data.error || '验证码发送失败');
+      state.authCodeSent = true;
+      state.authBusy = false;
+      state.authInfo = `验证码已发送到 ${email}`;
+      renderAuth();
+    } catch (err) {
+      state.authBusy = false;
+      state.authError = err.message || '验证码发送失败';
+      renderAuth();
+    }
   }
 
   async function onAuthSubmit(e) {
@@ -220,35 +229,26 @@
     if (state.authBusy) return;
     const isReg = state.authMode === 'register';
     const email = String(document.getElementById('auth-email')?.value || '').trim().toLowerCase();
-    const password = String(document.getElementById('auth-password')?.value || '');
+    const code = String(document.getElementById('auth-code')?.value || '').trim();
     const name = String(document.getElementById('auth-name')?.value || '').trim();
     state.authError = '';
-    state.authInfo = '';
     if (!email || !email.includes('@')) { state.authError = '请输入有效的邮箱地址'; renderAuth(); return; }
-    if (!password || (isReg && password.length < 8)) { state.authError = isReg ? '密码至少需要 8 个字符' : '请输入登录密码'; renderAuth(); return; }
-    if (isReg && !name) { state.authError = '请填写你的姓名或昵称'; renderAuth(); return; }
-
+    if (!/^\d{6}$/.test(code)) { state.authError = '请输入 6 位邮箱验证码'; renderAuth(); return; }
+    if (isReg && !name) { state.authError = '请填写姓名或昵称'; renderAuth(); return; }
     state.authBusy = true;
     renderAuth();
     try {
-      const res = await api(isReg ? '/api/auth/register' : '/api/auth/login', 'POST', isReg ? { email, password, name } : { email, password });
-      if (!res.ok || !res.data.ok || !res.data.token) {
-        state.authError = res.data.error || '操作失败，请稍后重试';
-        state.authBusy = false;
-        renderAuth();
-        return;
-      }
+      const res = await api('/api/auth/verify-code', 'POST', { email, code, name });
+      if (!res.ok || !res.data.ok || !res.data.token) throw new Error(res.data.error || '验证码验证失败');
       saveSession(res.data.token, res.data.user);
       state.authBusy = false;
       state.authError = '';
-      state.activeWsId = 'all';
-      state.statusFilter = 'all';
-      renderShell();
-      await loadSync({ silent: true });
-      toast(isReg ? `注册成功，欢迎加入，${res.data.user?.name || name}！` : `欢迎回来，${res.data.user?.name || ''}！`);
+      renderAccountShell();
+      await authorizeDesktopIfRequested();
+      toast(isReg ? `账号创建成功，欢迎加入，${res.data.user?.name || name}！` : `欢迎回来，${res.data.user?.name || ''}！`);
     } catch (err) {
       state.authBusy = false;
-      state.authError = err.message || '请求失败';
+      state.authError = err.message || '验证码验证失败';
       renderAuth();
     }
   }
@@ -364,11 +364,7 @@
       ${state.workspaces.map((ws) => {
         const count = state.tasks.filter((t) => t.workspaceId === ws.id).length;
         return item(ws.id, ws.isPersonal ? ICONS.user : ICONS.users, ws.name, count, `<span class="ws-kind-mini">${ws.isPersonal ? '个人' : '团队'}</span>`);
-      }).join('')}
-      <div class="nav-tools">
-        <button type="button" class="nav-item" data-action="github-workspace"><span class="nav-item-icon">↕</span><span class="nav-item-label">GitHub 工作区</span></button>
-        ${state.user?.role === 'admin' ? '<button type="button" class="nav-item" data-action="admin-models"><span class="nav-item-icon">◆</span><span class="nav-item-label">模型分发</span></button>' : ''}
-      </div>`;
+      }).join('')}`;
   }
 
   function renderTopbarCrumb() {
@@ -839,101 +835,33 @@
     });
   }
 
-  function workspacePackage() {
-    return JSON.stringify({ schema: 1, savedAt: Date.now(), workspaces: state.workspaces, tasks: state.tasks });
+  function renderAccountShell() {
+    applyTheme();
+    const user = state.user || { name: '用户', email: '' };
+    appEl.innerHTML = `
+      <div class="auth-page account-page">
+        <div class="auth-topbar"><button type="button" class="icon-btn" data-action="toggle-theme" aria-label="切换深浅色主题" title="切换主题">${ICONS.sun}</button></div>
+        <div class="auth-center">
+          <div class="auth-brand-block">${brandMarkHtml(true)}<div class="auth-brand-line"><span class="auth-brand-name serif-brand">ConeCode</span><span class="tag-soft">account</span></div><p class="auth-brand-sub">账号与桌面端授权中心</p></div>
+          <div class="auth-card account-card">
+            <div class="account-avatar">${avatarHtml(user.name)}</div>
+            <h1>${esc(user.name)}</h1>
+            <p class="auth-card-sub">${esc(user.email)}</p>
+            <div class="notice">已登录 account.agibase.dev</div>
+            <p class="account-desktop-note">Teams 的待办、任务分配、任务领取、分工提示词和模型分发都在 ConeCode 桌面软件中完成。</p>
+            <button type="button" class="btn btn-primary btn-lg btn-block" data-action="desktop-help">打开 ConeCode 桌面软件</button>
+            <button type="button" class="btn btn-ghost btn-block" data-action="logout">退出登录</button>
+          </div>
+          <div class="auth-foot"><span class="ed-conn-badge online"><i></i>账号授权有效</span><span class="auth-foot-note">代码始终保存在你自己的 GitHub 仓库</span></div>
+        </div>
+      </div>`;
   }
 
-  async function openGithubWorkspaceModal() {
-    let repos = [];
-    try {
-      const res = await api('/api/github/repos', 'GET');
-      if (!res.ok) throw new Error(res.data.error || '无法读取 GitHub 仓库');
-      repos = Array.isArray(res.data.repos) ? res.data.repos : [];
-    } catch (err) {
-      toast(err.message || '无法读取 GitHub 仓库', true);
-      return;
-    }
-    openModal({
-      title: 'GitHub 工作区',
-      bodyHtml: `
-        <p class="modal-note">工作区数据会保存为仓库中的 JSON 文件。每次推送都会生成 GitHub 提交，其他设备可以从同一文件拉取。</p>
-        <form id="github-ws-form" class="modal-body">
-          <div class="field"><label for="gh-repo">GitHub 仓库</label><select id="gh-repo" required>${repos.map((repo) => `<option value="${esc(repo.fullName)}">${esc(repo.fullName)}${repo.private ? ' · 私有' : ''}</option>`).join('')}</select></div>
-          <div class="field"><label for="gh-path">工作区文件路径</label><input id="gh-path" value=".conecode/workspace.json" maxlength="400" required /></div>
-          <div class="field"><label for="gh-branch">分支（可选）</label><input id="gh-branch" placeholder="默认分支" maxlength="120" /></div>
-          <div id="gh-feedback" hidden></div>
-          <div class="modal-foot"><button type="button" class="btn btn-secondary" data-action="close-modal">取消</button><button type="button" class="btn btn-secondary" id="gh-pull">从 GitHub 拉取</button><button type="submit" class="btn btn-primary" id="gh-push">上传并提交</button></div>
-        </form>`,
-      onMount(modalEl) {
-        const form = modalEl.querySelector('#github-ws-form');
-        const feedback = modalEl.querySelector('#gh-feedback');
-        const payload = () => ({ repo: modalEl.querySelector('#gh-repo').value, path: modalEl.querySelector('#gh-path').value.trim(), branch: modalEl.querySelector('#gh-branch').value.trim() || undefined });
-        const showFeedback = (message, error = false) => { feedback.hidden = false; feedback.className = error ? 'notice error' : 'notice'; feedback.textContent = message; };
-        modalEl.querySelector('#gh-pull')?.addEventListener('click', async (event) => {
-          event.target.disabled = true;
-          try {
-            const target = payload();
-            const query = new URLSearchParams({ repo: target.repo, path: target.path, ...(target.branch ? { branch: target.branch } : {}) });
-            const res = await api(`/api/github/workspace?${query.toString()}`, 'GET');
-            if (!res.ok) throw new Error(res.data.error || '拉取失败');
-            const incoming = JSON.parse(res.data.content || '{}');
-            if (!Array.isArray(incoming.tasks) || !Array.isArray(incoming.workspaces)) throw new Error('GitHub 工作区文件格式无效');
-            state.tasks = incoming.tasks;
-            state.workspaces = incoming.workspaces;
-            closeModal();
-            renderShell();
-            toast('已从 GitHub 拉取工作区');
-          } catch (err) { showFeedback(err.message || '拉取失败', true); }
-          finally { event.target.disabled = false; }
-        });
-        form?.addEventListener('submit', async (event) => {
-          event.preventDefault();
-          const button = modalEl.querySelector('#gh-push');
-          button.disabled = true;
-          try {
-            const target = payload();
-            const res = await api('/api/github/workspace', 'POST', { ...target, content: workspacePackage(), message: 'Update ConeCode Teams workspace' });
-            if (!res.ok) throw new Error(res.data.error || '上传失败');
-            closeModal();
-            toast('工作区已上传并提交到 GitHub');
-          } catch (err) { showFeedback(err.message || '上传失败', true); }
-          finally { button.disabled = false; }
-        });
-      },
-    });
-  }
-
-  async function openAdminModal() {
-    try {
-      const res = await api('/api/admin/models', 'GET');
-      if (!res.ok) throw new Error(res.data.error || '无法读取模型配置');
-      const models = Array.isArray(res.data.models) ? res.data.models : [];
-      openModal({
-        title: '团队管理员 · 模型分发',
-        bodyHtml: `<p class="modal-note">管理员在这里维护团队可用模型，并把待办和分工提示词分发给成员。</p><div class="admin-model-list">${models.map((model) => `<div class="admin-model-row"><strong>${esc(model.name)}</strong><span>${esc(model.provider)} · ${esc(model.model)}</span><em>${model.enabled ? '已启用' : '已停用'}</em></div>`).join('') || '<div class="field-hint">还没有模型配置。</div>'}</div><form id="admin-model-form" class="modal-body"><div class="field-grid-2"><div class="field"><label for="model-name">显示名称</label><input id="model-name" required /></div><div class="field"><label for="model-provider">Provider</label><input id="model-provider" placeholder="openai" required /></div></div><div class="field"><label for="model-id">模型标识</label><input id="model-id" placeholder="gpt-4.1" required /></div><div class="field"><label for="model-endpoint">Endpoint（可选）</label><input id="model-endpoint" placeholder="https://api.example.com/v1" /></div><div class="modal-foot"><button type="button" class="btn btn-secondary" data-action="close-modal">关闭</button><button type="submit" class="btn btn-primary">保存模型</button></div></form><div class="admin-assignment"><h4>分配待办</h4><div class="field"><label for="assignment-task">待办</label><select id="assignment-task">${state.tasks.map((task) => `<option value="${esc(task.id)}">${esc(task.title)}</option>`).join('')}</select></div><div class="field"><label for="assignment-user">成员</label><select id="assignment-user">${Array.from(new Map(state.workspaces.flatMap((ws) => ws.members || []).map((member) => [member.id, member])).values()).map((member) => `<option value="${esc(member.id)}">${esc(member.name)} · ${esc(member.email)}</option>`).join('')}</select></div><div class="field"><label for="assignment-prompt">分工提示词</label><textarea id="assignment-prompt" placeholder="给成员的执行要求、验收条件和上下文"></textarea></div><button type="button" class="btn btn-secondary" id="assignment-save">保存分配</button></div>`,
-        onMount(modalEl) {
-          modalEl.querySelector('#admin-model-form')?.addEventListener('submit', async (event) => {
-            event.preventDefault();
-            const body = { name: modalEl.querySelector('#model-name').value.trim(), provider: modalEl.querySelector('#model-provider').value.trim(), model: modalEl.querySelector('#model-id').value.trim(), endpoint: modalEl.querySelector('#model-endpoint').value.trim() };
-            const res = await api('/api/admin/models', 'POST', body);
-            if (!res.ok) { toast(res.data.error || '模型保存失败', true); return; }
-            closeModal();
-            toast('模型配置已保存并分发给团队');
-          });
-          modalEl.querySelector('#assignment-save')?.addEventListener('click', async (event) => {
-            const button = event.target;
-            button.disabled = true;
-            try {
-              const res = await api('/api/admin/tasks/assign', 'POST', { taskId: modalEl.querySelector('#assignment-task').value, assigneeId: modalEl.querySelector('#assignment-user').value, assignmentPrompt: modalEl.querySelector('#assignment-prompt').value.trim() });
-              if (!res.ok) throw new Error(res.data.error || '分配失败');
-              await loadSync({ silent: true });
-              toast('待办和分工提示词已分发');
-            } catch (err) { toast(err.message || '分配失败', true); }
-            finally { button.disabled = false; }
-          });
-        },
-      });
-    } catch (err) { toast(err.message || '管理员配置不可用', true); }
+  async function authorizeDesktopIfRequested() {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('authorize') !== '1' || !params.get('redirect_uri') || !params.get('state')) return;
+    const query = new URLSearchParams({ redirect_uri: params.get('redirect_uri'), state: params.get('state') });
+    window.location.assign(`/api/auth/authorize?${query.toString()}`);
   }
 
   // ---------- Events ----------
@@ -970,11 +898,11 @@
         state.authInfo = '';
         renderAuth();
         break;
-      case 'github-login':
-        window.location.assign('/api/auth/github/start?return_to=/');
-        break;
       case 'logout':
         void logout();
+        break;
+      case 'desktop-help':
+        toast('请切回已安装的 ConeCode 桌面软件继续使用 Teams');
         break;
       case 'select-ws':
         state.activeWsId = target.dataset.wsId || 'all';
@@ -1039,12 +967,6 @@
       case 'open-members':
         openMembersModal(target.dataset.wsId);
         break;
-      case 'github-workspace':
-        void openGithubWorkspaceModal();
-        break;
-      case 'admin-models':
-        void openAdminModal();
-        break;
       default:
         break;
     }
@@ -1085,24 +1007,6 @@
       state.serviceOnline = h.ok;
     } catch { state.serviceOnline = false; }
 
-    const githubResult = new URLSearchParams(window.location.search).get('github');
-    if (githubResult === 'error') state.authError = 'GitHub 登录失败或被取消，请重试';
-
-    // GitHub OAuth returns an HttpOnly session cookie. Resolve that cookie
-    // before asking the user to type an email and password.
-    if (!state.token) {
-      try {
-        const me = await api('/api/auth/me', 'GET');
-        if (me.ok && me.data?.user) {
-          state.user = me.data.user;
-          state.authInfo = githubResult === 'connected' ? 'GitHub 登录成功' : '';
-          renderShell();
-          await loadSync({ silent: true });
-          return;
-        }
-      } catch {}
-    }
-
     if (!state.token) {
       renderAuth();
       return;
@@ -1117,12 +1021,11 @@
         return;
       }
       state.user = me.data.user || state.user;
-      renderShell();
-      const ok = await loadSync({ silent: true });
-      if (!ok) toast('云端拉取暂未成功，可点击「立即同步」重试', true);
+      renderAccountShell();
+      await authorizeDesktopIfRequested();
     } catch (err) {
       if (state.token) {
-        renderShell();
+        renderAccountShell();
         toast(err.message || '网络暂时不可用', true);
       }
     }

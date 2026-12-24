@@ -7,6 +7,7 @@ import {
   createGithubBranch,
   listGithubBranches,
   listGithubRemoteBranches,
+  pullGithubProject,
   pushGithubProject,
   type GithubGitRunner,
 } from './githubProject';
@@ -107,6 +108,34 @@ describe('GitHub plugin branch operations', () => {
     expect(git(['show', 'refs/heads/release/next:notes.txt'], pushRemote)).toBe('published edit');
     expect(git(['for-each-ref', 'refs/heads'], remote)).toBe('');
     await expect(listGithubRemoteBranches(runGit, { cwd: workspace })).resolves.toEqual({ ok: true, branches: ['release/next'] });
+  });
+
+  it('pulls a fast-forward update from the user GitHub remote', async () => {
+    const initial = commit();
+    git(['push', '--quiet', 'origin', 'main']);
+    const other = join(fixture, 'other');
+    execFileSync('git', ['clone', '--quiet', '--branch', 'main', remote, other], { env, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Other User'], { cwd: other, env, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'other@example.test'], { cwd: other, env, stdio: 'ignore' });
+    writeFileSync(join(other, 'notes.txt'), 'from github');
+    execFileSync('git', ['add', 'notes.txt'], { cwd: other, env, stdio: 'ignore' });
+    execFileSync('git', ['commit', '--quiet', '-m', 'remote update'], { cwd: other, env, stdio: 'ignore' });
+    execFileSync('git', ['push', '--quiet', 'origin', 'main'], { cwd: other, env, stdio: 'ignore' });
+
+    await expect(pullGithubProject(runGit, { cwd: workspace, branch: 'main' })).resolves.toMatchObject({ ok: true });
+    expect(git(['rev-parse', 'HEAD'])).not.toBe(initial);
+    expect(git(['show', 'HEAD:notes.txt'])).toBe('from github');
+  });
+
+  it('refuses to pull over uncommitted local files', async () => {
+    commit();
+    git(['push', '--quiet', 'origin', 'main']);
+    writeFileSync(join(workspace, 'notes.txt'), 'local edit');
+    await expect(pullGithubProject(runGit, { cwd: workspace })).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringContaining('Commit or stash local changes'),
+    });
+    expect(git(['status', '--porcelain'])).toBe('M notes.txt');
   });
 
   it('pushes the committed tip of another branch without touching the working tree', async () => {

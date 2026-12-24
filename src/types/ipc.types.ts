@@ -3,7 +3,7 @@ import type { Conversation, Message } from './chat.types';
 import type { SubAgentRun } from './subAgent.types';
 import type { ProviderConfig } from './provider.types';
 import type {
-  GithubAccountStatus, GithubBranches, GithubCreateBranchOptions, GithubLocalBranches,
+  GithubAccountStatus, GithubBranches, GithubCreateBranchOptions, GithubLocalBranches, GithubPullOptions,
   GithubPushOptions, GithubRemoteOptions,
 } from './github.types';
 import type {
@@ -213,9 +213,6 @@ export interface ElectronAPI {
   };
   enterprise?: {
     remoteRequest: (payload: { url: string; method?: 'GET' | 'POST'; token?: string; body?: unknown }) => Promise<{ ok: boolean; status: number; data?: unknown; error?: string }>;
-    githubStatus?: (repo?: string) => Promise<{ state: import('./github.types').GithubAccountStatus['state']; login?: string; repo?: string }>;
-    githubPull?: (options: { repo: string; path: string; branch?: string }) => Promise<{ ok: boolean; error?: string; content?: string; sha?: string; url?: string; branch?: string }>;
-    githubPush?: (options: { repo: string; path: string; branch?: string; content: string; message?: string; sha?: string }) => Promise<{ ok: boolean; error?: string; sha?: string; url?: string; branch?: string }>;
     onBeforeClose?: (callback: () => void) => () => void;
     autoSaveComplete?: () => void;
   };
@@ -323,6 +320,9 @@ export interface ElectronAPI {
     getAppMetrics: () => Promise<AppMetricsSnapshot>;
     getVersion: () => Promise<string>;
   };
+  account: {
+    beginAuth: () => Promise<{ ok: boolean; token?: string; user?: { id: string; email: string; name: string; role?: string }; error?: string }>;
+  };
   /** Self-update: metadata from agibase, installer fetched by Chromium. */
   update: {
     check: () => Promise<import('../core/updates/updateClient').UpdateCheckResult>;
@@ -341,6 +341,8 @@ export interface ElectronAPI {
     remoteBranches: (opts: GithubRemoteOptions) => Promise<GithubBranches>;
     createBranch: (opts: GithubCreateBranchOptions) => Promise<{ ok: boolean; message: string }>;
     pushProject: (opts: GithubPushOptions) =>
+      Promise<{ ok: boolean; message: string }>;
+    pullProject: (opts: GithubPullOptions) =>
       Promise<{ ok: boolean; message: string }>;
     review: (cwd: string, options: {
       scope: 'uncommitted' | 'base' | 'commit';

@@ -34,27 +34,27 @@ import {
 import {
   DEFAULT_REMOTE_URL,
   loadRemoteConfig,
-  loginRemote,
-  registerRemote,
   pullRemoteSync,
   pushRemoteSync,
   createRemoteWorkspace,
   inviteRemoteWorkspace,
+  listRemoteTeamModels,
+  saveRemoteAdminModel,
+  assignRemoteTask,
+  claimRemoteTask,
   saveRemoteConnector,
   saveRemoteConfig,
   type RemoteConfig,
+  type RemoteTeamModel,
 } from './remoteSync';
 import {
-  DEFAULT_GITHUB_PATH,
   buildEnterpriseSnapshot,
   connectGoogleDrive,
   disconnectGoogleDrive,
   getGithubConnectorStatus,
   getGoogleDriveConnectorStatus,
   loadConnectorSettings,
-  pullGithubSnapshot,
   pullGoogleDriveSnapshot,
-  pushGithubSnapshot,
   pushGoogleDriveSnapshot,
   saveConnectorSettings,
   type ConnectorStatus,
@@ -112,12 +112,10 @@ export default function EnterpriseDashboard() {
   const [remote, setRemote] = useState<RemoteConfig>(loadRemoteConfig);
   const remoteRef = useRef(remote);
   remoteRef.current = remote;
-  const [remoteUrlInput, setRemoteUrlInput] = useState(remote.baseUrl || DEFAULT_REMOTE_URL);
-  const [remoteEmailInput, setRemoteEmailInput] = useState(remote.email);
-  const [remotePassword, setRemotePassword] = useState('');
-  const [remoteAuthMode, setRemoteAuthMode] = useState<'login' | 'register'>('login');
-  const [remoteNameInput, setRemoteNameInput] = useState('');
   const [remoteBusy, setRemoteBusy] = useState(false);
+  const [remoteModels, setRemoteModels] = useState<RemoteTeamModel[]>([]);
+  const [assignmentDrafts, setAssignmentDrafts] = useState<Record<string, { assigneeId: string; prompt: string }>>({});
+  const [modelDraft, setModelDraft] = useState({ name: '', provider: '', model: '', endpoint: '', assignedUserIds: [] as string[] });
   const [cloudProbeState, setCloudProbeState] = useState<'checking' | 'reachable' | 'offline'>('checking');
   const [newTeamWsOpen, setNewTeamWsOpen] = useState(false);
   const [newTeamWsName, setNewTeamWsName] = useState('');
@@ -163,11 +161,11 @@ export default function EnterpriseDashboard() {
   const refreshConnectorStatuses = useCallback(async () => {
     const [drive, github] = await Promise.all([
       getGoogleDriveConnectorStatus(),
-      getGithubConnectorStatus(connectorSettings.github.repo),
+      getGithubConnectorStatus(),
     ]);
     setDriveConnectorStatus(drive);
     setGithubConnectorStatus(github);
-  }, [connectorSettings.github.repo]);
+  }, []);
 
   useEffect(() => { void refreshConnectorStatuses(); }, [refreshConnectorStatuses, hasElectron]);
 
@@ -193,7 +191,7 @@ export default function EnterpriseDashboard() {
     }));
   };
 
-  const runConnector = async (provider: 'drive' | 'github', direction: 'push' | 'pull') => {
+  const runConnector = async (provider: 'drive', direction: 'push' | 'pull') => {
     if (connectorBusy) return;
     setConnectorBusy(provider);
     try {
@@ -208,19 +206,47 @@ export default function EnterpriseDashboard() {
           if (!incoming) notify('Google Drive 中还没有企业工作台快照', true);
           else { applyConnectorSnapshot(incoming, 'Google Drive'); notify('已从 Google Drive 恢复工作台快照'); }
         }
-      } else if (direction === 'push') {
-        const result = await pushGithubSnapshot(connectorSettings.github, snapshot);
-        if (remoteRef.current.token) void saveRemoteConnector(remoteRef.current, { provider: 'github', target: connectorSettings.github.repo, label: 'GitHub 企业快照' }).catch(() => {});
-        notify(result.url ? '已推送快照到 GitHub 私有仓库' : '已推送快照到 GitHub');
-      } else {
-        const incoming = await pullGithubSnapshot(connectorSettings.github);
-        if (!incoming) notify('GitHub 中还没有企业工作台快照', true);
-        else { applyConnectorSnapshot(incoming, 'GitHub'); notify('已从 GitHub 恢复工作台快照'); }
       }
       await refreshConnectorStatuses();
     } catch (error) {
       notify(error instanceof Error ? error.message : '连接器操作失败', true);
     } finally { setConnectorBusy(null); }
+  };
+
+  const runGithubProject = async (direction: 'push' | 'pull') => {
+    if (connectorBusy) return;
+    if (!rootPath) {
+      notify('请先打开一个本地 Git 工作区', true);
+      return;
+    }
+    setConnectorBusy('github');
+    try {
+      const info = await window.electronAPI.git.info(rootPath);
+      if (!info.isRepo) throw new Error('当前工作区还不是 Git 仓库，请先克隆或初始化你的 GitHub 仓库');
+      if (direction === 'push') {
+        const result = await window.electronAPI.git.pushProject({
+          cwd: rootPath,
+          commitChanges: true,
+          message: 'Update workspace via ConeCode Teams',
+        });
+        if (!result.ok) throw new Error(result.message);
+        notify(result.message);
+      } else {
+        const branches = await window.electronAPI.git.localBranches(rootPath);
+        const result = await window.electronAPI.git.pullProject({
+          cwd: rootPath,
+          branch: connectorSettings.github.branch.trim() || branches.current || undefined,
+          originKey: branches.originKey,
+        });
+        if (!result.ok) throw new Error(result.message);
+        notify(result.message);
+        await useWorkspaceStore.getState().refreshFiles();
+      }
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'GitHub 工作区操作失败', true);
+    } finally {
+      setConnectorBusy(null);
+    }
   };
 
   const handleDriveConnect = async () => {
@@ -255,6 +281,14 @@ export default function EnterpriseDashboard() {
   const workspaceLabel = rootPath ? rootPath.split(/[\\/]/).filter(Boolean).pop() || rootPath : '本地工作区';
 
   const localWorkspace = useMemo(() => (rootPath ? buildLocalWorkspace(rootPath, selfName) : null), [rootPath, selfName]);
+  const remoteMembers = useMemo(() => {
+    const members = new Map<string, { id: string; name: string; email?: string }>();
+    for (const workspace of state.cloudWorkspaces) {
+      for (const member of workspace.members || []) members.set(member.id, member);
+    }
+    if (remote.userId && remote.email) members.set(remote.userId, { id: remote.userId, name: remote.userName || remote.email, email: remote.email });
+    return [...members.values()];
+  }, [remote.email, remote.userId, remote.userName, state.cloudWorkspaces]);
 
   /** Perform real remote sync against Teams cloud. Returns true on success; never fakes success. */
   const runRemoteSync = useCallback(async (
@@ -279,6 +313,12 @@ export default function EnterpriseDashboard() {
             deletedWorkspaceIds: current.deletedWorkspaceIds,
           })
         : await pullRemoteSync(cfg);
+      if (Array.isArray(payload.models)) setRemoteModels(payload.models as RemoteTeamModel[]);
+      if (payload.user?.id || payload.user?.role) {
+        const nextConfig = { ...cfg, ...(payload.user?.id ? { userId: payload.user.id } : {}), ...(payload.user?.role ? { role: payload.user.role } : {}) };
+        saveRemoteConfig(nextConfig);
+        setRemote(nextConfig);
+      }
       setState((prev) => applyRemoteSync(prev, payload, Date.now(), { silent: opts?.silent }));
       if (!opts?.silent) {
         notify(direction === 'both'
@@ -334,14 +374,23 @@ export default function EnterpriseDashboard() {
   const handleRemoteConnect = async () => {
     setRemoteBusy(true);
     try {
-      const cfg = remoteAuthMode === 'register'
-        ? await registerRemote(remoteUrlInput, remoteEmailInput, remotePassword, remoteNameInput)
-        : await loginRemote(remoteUrlInput, remoteEmailInput, remotePassword);
+      if (!window.electronAPI?.account?.beginAuth) {
+        throw new Error('请在 ConeCode 桌面软件中完成账号授权');
+      }
+      const result = await window.electronAPI.account.beginAuth();
+      if (!result.ok || !result.token) throw new Error(result.error || '账号授权未完成');
+      const cfg: RemoteConfig = {
+        baseUrl: DEFAULT_REMOTE_URL,
+        email: result.user?.email || '',
+        token: result.token,
+        userName: result.user?.name,
+        userId: result.user?.id,
+        role: result.user?.role,
+      };
       let previousOwner = '';
       try { previousOwner = window.localStorage.getItem(OWNER_KEY) || ''; window.localStorage.setItem(OWNER_KEY, cfg.email); } catch {}
       saveRemoteConfig(cfg);
       setRemote(cfg);
-      setRemotePassword('');
       setCloudProbeState('reachable');
       if (previousOwner && previousOwner !== cfg.email) {
         // Never carry the previous account's local profile, members, model
@@ -360,16 +409,75 @@ export default function EnterpriseDashboard() {
         }));
       }
       const pullOk = await runRemoteSync('pull', cfg, { silent: true });
-      const pushOk = remoteAuthMode === 'login' && pullOk ? await runRemoteSync('both', cfg, { silent: true }) : pullOk;
+      const pushOk = pullOk ? await runRemoteSync('both', cfg, { silent: true }) : false;
       if (pushOk) {
-        notify(remoteAuthMode === 'register'
-          ? `注册成功！已创建你的个人空间并连接 ${cfg.baseUrl}`
-          : `欢迎回来，${cfg.userName || cfg.email}！已加载你的云端工作区`);
+        notify(`欢迎回来，${cfg.userName || cfg.email}！已加载你的云端工作区`);
       } else {
         notify(`已连接 ${cfg.baseUrl}，稍后点击「立即同步」重试`, true);
       }
     } catch (error) {
       notify(error instanceof Error ? error.message : '连接远端失败', true);
+    } finally {
+      setRemoteBusy(false);
+    }
+  };
+
+  const handleAssignRemoteTask = async (task: EnterpriseTask) => {
+    if (!remote.token || remote.role !== 'admin') return;
+    const draft = assignmentDrafts[task.id] || { assigneeId: task.assigneeId || '', prompt: task.assignmentPrompt || '' };
+    if (!draft.assigneeId) {
+      notify('请选择要分配的团队成员', true);
+      return;
+    }
+    setRemoteBusy(true);
+    try {
+      await assignRemoteTask(remote, task.id, draft.assigneeId, draft.prompt);
+      await runRemoteSync('pull', undefined, { silent: true });
+      notify(`任务「${task.title}」已完成分配`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '任务分配失败', true);
+    } finally {
+      setRemoteBusy(false);
+    }
+  };
+
+  const handleClaimRemoteTask = async (task: EnterpriseTask) => {
+    if (!remote.token || !remote.userId || remoteBusy) return;
+    setRemoteBusy(true);
+    try {
+      await claimRemoteTask(remote, task.id);
+      await runRemoteSync('pull', undefined, { silent: true });
+      notify(`已领取任务「${task.title}」`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '领取任务失败', true);
+    } finally {
+      setRemoteBusy(false);
+    }
+  };
+
+  const handleSaveRemoteModel = async () => {
+    if (!remote.token || remote.role !== 'admin') return;
+    const draft = modelDraft;
+    if (!draft.name.trim() || !draft.provider.trim() || !draft.model.trim()) {
+      notify('请填写模型名称、Provider 和模型标识', true);
+      return;
+    }
+    setRemoteBusy(true);
+    try {
+      const saved = await saveRemoteAdminModel(remote, {
+        id: `model-${draft.provider.trim()}-${draft.model.trim()}`.replace(/[^A-Za-z0-9_.-]+/g, '-').slice(0, 100),
+        name: draft.name.trim(),
+        provider: draft.provider.trim(),
+        model: draft.model.trim(),
+        endpoint: draft.endpoint.trim(),
+        enabled: true,
+        assignedUserIds: draft.assignedUserIds,
+      });
+      setRemoteModels((current) => [...current.filter((item) => item.id !== saved.id), saved]);
+      setModelDraft({ name: '', provider: '', model: '', endpoint: '', assignedUserIds: [] });
+      notify(`已分发模型「${saved.name}」`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '模型分发失败', true);
     } finally {
       setRemoteBusy(false);
     }
@@ -767,6 +875,42 @@ export default function EnterpriseDashboard() {
                   {expanded && (
                     <div className="ed-task-detail">
                       <div className="ed-detail-prompt">{task.prompt}</div>
+                      {task.assignmentPrompt && <div className="ed-assignment-prompt"><strong>分工提示词</strong><span>{task.assignmentPrompt}</span></div>}
+                      {isRemoteConnected && !task.assigneeId && (
+                        <div className="ed-claim-row">
+                          <span className="ed-sub">这个待办还没有成员领取</span>
+                          <button type="button" className="ed-btn ed-btn-secondary ed-btn-sm" disabled={remoteBusy} onClick={() => void handleClaimRemoteTask(task)}>领取任务</button>
+                        </div>
+                      )}
+                      {isRemoteConnected && remote.role === 'admin' && (
+                        <div className="ed-assignment-panel">
+                          <div className="ed-panel-head"><h3 className="ed-h3">管理员分配</h3><span className="ed-sub">把任务和分工提示词发给指定成员</span></div>
+                          <div className="ed-field-grid">
+                            <div className="ed-field">
+                              <label htmlFor={`ed-assignee-${task.id}`}>领取成员</label>
+                              <select
+                                id={`ed-assignee-${task.id}`}
+                                value={(assignmentDrafts[task.id] || { assigneeId: task.assigneeId || '', prompt: task.assignmentPrompt || '' }).assigneeId}
+                                onChange={(event) => setAssignmentDrafts((current) => ({ ...current, [task.id]: { ...(current[task.id] || { prompt: task.assignmentPrompt || '' }), assigneeId: event.target.value } }))}
+                              >
+                                <option value="">选择成员</option>
+                                {remoteMembers.map((member) => <option key={member.id} value={member.id}>{member.name} {member.email ? `（${member.email}）` : ''}</option>)}
+                              </select>
+                            </div>
+                            <div className="ed-field">
+                              <label htmlFor={`ed-assignment-prompt-${task.id}`}>分工提示词</label>
+                              <textarea
+                                id={`ed-assignment-prompt-${task.id}`}
+                                rows={2}
+                                value={(assignmentDrafts[task.id] || { assigneeId: task.assigneeId || '', prompt: task.assignmentPrompt || '' }).prompt}
+                                onChange={(event) => setAssignmentDrafts((current) => ({ ...current, [task.id]: { ...(current[task.id] || { assigneeId: task.assigneeId || '' }), prompt: event.target.value } }))}
+                                placeholder="给成员的专属执行提示词"
+                              />
+                            </div>
+                          </div>
+                          <button type="button" className="ed-btn ed-btn-primary ed-btn-sm" disabled={remoteBusy || !remoteMembers.length} onClick={() => void handleAssignRemoteTask(task)}>保存分配</button>
+                        </div>
+                      )}
                       <div className="ed-detail-footer">
                         <span>状态：{STATUS_LABEL[task.status]} · 下一步可流转为「{STATUS_LABEL[NEXT_STATUS[task.status]]}」</span>
                         <button type="button" className="ed-text-btn" onClick={() => setState((current) => setTaskStatus(current, task.id, NEXT_STATUS[task.status]))}>
@@ -813,45 +957,21 @@ export default function EnterpriseDashboard() {
                 </div>
               </>
             ) : (
-              <form
-                className="ed-remote-form"
-                onSubmit={(e) => { e.preventDefault(); if (!remoteBusy) void handleRemoteConnect(); }}
-              >
-                <div className="ed-segments ed-auth-switch" role="group" aria-label="登录或注册云端账号">
-                  <button type="button" aria-pressed={remoteAuthMode === 'login'} className={`ed-segment${remoteAuthMode === 'login' ? ' active' : ''}`} onClick={() => setRemoteAuthMode('login')}>账号登录</button>
-                  <button type="button" aria-pressed={remoteAuthMode === 'register'} className={`ed-segment${remoteAuthMode === 'register' ? ' active' : ''}`} onClick={() => setRemoteAuthMode('register')}>开放注册</button>
-                </div>
-                <div className="ed-field">
-                  <label htmlFor="ed-remote-url">远端服务器地址</label>
-                  <input id="ed-remote-url" value={remoteUrlInput} onChange={(e) => setRemoteUrlInput(e.target.value)} placeholder={DEFAULT_REMOTE_URL} />
-                </div>
-                {remoteAuthMode === 'register' && (
-                  <div className="ed-field">
-                    <label htmlFor="ed-remote-name">你的姓名</label>
-                    <input id="ed-remote-name" value={remoteNameInput} onChange={(e) => setRemoteNameInput(e.target.value)} placeholder="姓名或昵称，会用于个人空间名称" maxLength={50} />
-                  </div>
-                )}
-                <div className="ed-field-grid ed-remote-creds">
-                  <div className="ed-field">
-                    <label htmlFor="ed-remote-email">账号邮箱</label>
-                    <input id="ed-remote-email" type="email" value={remoteEmailInput} onChange={(e) => setRemoteEmailInput(e.target.value)} placeholder="name@company.com" autoComplete="username" />
-                  </div>
-                  <div className="ed-field">
-                    <label htmlFor="ed-remote-password">{remoteAuthMode === 'register' ? '设置密码（至少 8 位）' : '登录密码'}</label>
-                    <input id="ed-remote-password" type="password" value={remotePassword} onChange={(e) => setRemotePassword(e.target.value)} placeholder={remoteAuthMode === 'register' ? '至少 8 个字符' : '登录密码'} autoComplete={remoteAuthMode === 'register' ? 'new-password' : 'current-password'} />
+              <div className="ed-remote-form">
+                <div className="ed-account-authorization">
+                  <div className="ed-account-authorization-icon"><FiCloud size={20} /></div>
+                  <div>
+                    <h3 className="ed-h3">通过 account.agibase.dev 授权</h3>
+                    <p className="ed-sub">桌面软件会打开统一账号网站。请在那里使用邮箱验证码登录或注册，完成后自动返回 ConeCode。</p>
                   </div>
                 </div>
                 <div className="ed-action-row">
-                  <button
-                    type="submit"
-                    className="ed-btn ed-btn-primary"
-                    disabled={remoteBusy || !remoteEmailInput.trim() || !remotePassword || (remoteAuthMode === 'register' && (!remoteNameInput.trim() || remotePassword.length < 8))}
-                  >
-                    <FiCloud size={14} />{remoteBusy ? '正在连接并同步…' : remoteAuthMode === 'register' ? '注册并进入我的工作区' : '登录并同步我的空间'}
+                  <button type="button" className="ed-btn ed-btn-primary" disabled={remoteBusy} onClick={() => void handleRemoteConnect()}>
+                    <FiCloud size={14} />{remoteBusy ? '正在等待账号授权…' : '打开 account.agibase.dev 登录'}
                   </button>
-                  <span className="ed-action-hint">每个账号拥有独立工作区；也可被邀请加入团队工作区。</span>
+                  <span className="ed-action-hint">Teams 任务、分配、领取、提示词和模型分发都在此桌面控制台完成。</span>
                 </div>
-              </form>
+              </div>
             )}
           </div>
 
@@ -919,7 +1039,7 @@ export default function EnterpriseDashboard() {
             <div className="ed-panel-head">
               <div>
                 <h3 className="ed-h3">数据连接器</h3>
-                <p className="ed-sub">Teams 负责团队协作。Google Drive 和 GitHub 用于保存或恢复当前用户的工作台快照，凭据只保存在桌面端安全存储。</p>
+                <p className="ed-sub">Teams 负责团队协作和管理员分发。GitHub 代码操作直接作用于你本机的 Git 工作区和你自己的仓库，凭据只保存在桌面端安全存储。</p>
               </div>
             </div>
             <div className="ed-connector-grid">
@@ -947,19 +1067,18 @@ export default function EnterpriseDashboard() {
                   <div className="ed-connector-brand"><FiGithub size={16} /><strong>GitHub</strong></div>
                   <span className={`ed-conn-badge${githubConnectorStatus.state === 'connected' ? ' online' : ''}`}><i />{githubConnectorStatus.state === 'connected' ? '已连接' : githubConnectorStatus.state === 'unavailable' ? '不可用' : '未连接'}</span>
                 </div>
-                <p className="ed-sub">快照写入私有仓库的单个 JSON 文件。每次保存使用 GitHub Contents API 的版本号，避免静默覆盖他人的更新。</p>
+                <p className="ed-sub">直接使用你本机的 GitHub CLI 凭据，对当前本地 Git 工作区执行提交、推送和拉取。代码不会经过 Teams 服务器。</p>
                 <div className="ed-field-grid ed-connector-fields">
-                  <div className="ed-field"><label htmlFor="ed-github-repo">仓库</label><input id="ed-github-repo" value={connectorSettings.github.repo} onChange={(e) => updateConnectorSettings({ ...connectorSettings, github: { ...connectorSettings.github, repo: e.target.value } })} placeholder="owner/repository" /></div>
-                  <div className="ed-field"><label htmlFor="ed-github-branch">分支（可选）</label><input id="ed-github-branch" value={connectorSettings.github.branch} onChange={(e) => updateConnectorSettings({ ...connectorSettings, github: { ...connectorSettings.github, branch: e.target.value } })} placeholder="默认分支" /></div>
+                  <div className="ed-field"><label htmlFor="ed-github-branch">分支（可选）</label><input id="ed-github-branch" value={connectorSettings.github.branch} onChange={(e) => updateConnectorSettings({ ...connectorSettings, github: { ...connectorSettings.github, branch: e.target.value } })} placeholder="当前分支" /></div>
+                  <div className="ed-field"><label>当前工作区</label><div className="ed-connector-detail">{rootPath || '未打开本地工作区'}</div></div>
                 </div>
-                <div className="ed-field"><label htmlFor="ed-github-path">快照文件路径</label><input id="ed-github-path" value={connectorSettings.github.path} onChange={(e) => updateConnectorSettings({ ...connectorSettings, github: { ...connectorSettings.github, path: e.target.value } })} placeholder={DEFAULT_GITHUB_PATH} /></div>
                 {githubConnectorStatus.account && <div className="ed-connector-account">@{githubConnectorStatus.account}</div>}
                 {githubConnectorStatus.detail && <div className="ed-connector-detail">{githubConnectorStatus.detail}</div>}
                 <div className="ed-action-row">
                   {githubConnectorStatus.state !== 'connected' ? <button type="button" className="ed-btn ed-btn-secondary ed-btn-sm" disabled={connectorBusy !== null || githubConnectorStatus.state === 'unavailable'} onClick={async () => { try { await window.electronAPI.githubAccount.begin(); await refreshConnectorStatuses(); } catch (error) { notify(error instanceof Error ? error.message : 'GitHub 登录失败', true); } }}>{connectorBusy === 'github' ? '正在连接…' : '登录 GitHub'}</button> : (
                     <>
-                      <button type="button" className="ed-btn ed-btn-primary ed-btn-sm" disabled={connectorBusy !== null || !connectorSettings.github.repo.trim()} onClick={() => void runConnector('github', 'push')}>{connectorBusy === 'github' ? '处理中…' : '保存到 GitHub'}</button>
-                      <button type="button" className="ed-btn ed-btn-secondary ed-btn-sm" disabled={connectorBusy !== null || !connectorSettings.github.repo.trim()} onClick={() => void runConnector('github', 'pull')}>恢复快照</button>
+                      <button type="button" className="ed-btn ed-btn-primary ed-btn-sm" disabled={connectorBusy !== null || !rootPath} onClick={() => void runGithubProject('push')}>{connectorBusy === 'github' ? '处理中…' : '提交并推送代码'}</button>
+                      <button type="button" className="ed-btn ed-btn-secondary ed-btn-sm" disabled={connectorBusy !== null || !rootPath} onClick={() => void runGithubProject('pull')}>从仓库拉取代码</button>
                     </>
                   )}
                 </div>
@@ -1027,6 +1146,52 @@ export default function EnterpriseDashboard() {
             </div>
             <button type="button" className="ed-btn ed-btn-secondary" onClick={toggleSettings}><FiSettings size={14} />模型与密钥设置</button>
           </div>
+
+          {isRemoteConnected && remote.role === 'admin' && (
+            <div className="ed-surface ed-admin-models">
+              <div className="ed-panel-head">
+                <div><h3 className="ed-h3">管理员模型分发</h3><p className="ed-sub">在桌面控制台登记团队模型，成员只会看到管理员分发给他们的模型。</p></div>
+                <button type="button" className="ed-btn ed-btn-ghost ed-btn-sm" disabled={remoteBusy} onClick={async () => { try { setRemoteModels(await listRemoteTeamModels(remote)); } catch (error) { notify(error instanceof Error ? error.message : '模型列表加载失败', true); } }}>刷新分发</button>
+              </div>
+              <div className="ed-field-grid">
+                <div className="ed-field"><label htmlFor="ed-admin-model-name">显示名称</label><input id="ed-admin-model-name" value={modelDraft.name} onChange={(event) => setModelDraft({ ...modelDraft, name: event.target.value })} placeholder="例如：团队 GPT-4.1" /></div>
+                <div className="ed-field"><label htmlFor="ed-admin-model-provider">Provider</label><input id="ed-admin-model-provider" value={modelDraft.provider} onChange={(event) => setModelDraft({ ...modelDraft, provider: event.target.value })} placeholder="openai" /></div>
+                <div className="ed-field"><label htmlFor="ed-admin-model-id">模型标识</label><input id="ed-admin-model-id" value={modelDraft.model} onChange={(event) => setModelDraft({ ...modelDraft, model: event.target.value })} placeholder="gpt-4.1" /></div>
+                <div className="ed-field"><label htmlFor="ed-admin-model-endpoint">Endpoint（选填）</label><input id="ed-admin-model-endpoint" value={modelDraft.endpoint} onChange={(event) => setModelDraft({ ...modelDraft, endpoint: event.target.value })} placeholder="https://api.example.com" /></div>
+              </div>
+              <div className="ed-field">
+                <label>分发给成员（不选择表示全员可用）</label>
+                <div className="ed-check-list">
+                  {remoteMembers.map((member) => (
+                    <label key={member.id} className="ed-check-item">
+                      <input
+                        type="checkbox"
+                        checked={modelDraft.assignedUserIds.includes(member.id)}
+                        onChange={(event) => setModelDraft((current) => ({ ...current, assignedUserIds: event.target.checked ? [...current.assignedUserIds, member.id] : current.assignedUserIds.filter((id) => id !== member.id) }))}
+                      />
+                      <span>{member.name}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <button type="button" className="ed-btn ed-btn-primary ed-btn-sm" disabled={remoteBusy} onClick={() => void handleSaveRemoteModel()}>保存并分发模型</button>
+              {remoteModels.length > 0 && <div className="ed-inline-empty">已分发 {remoteModels.length} 个模型：{remoteModels.map((model) => model.name).join('、')}</div>}
+            </div>
+          )}
+
+          {isRemoteConnected && remote.role !== 'admin' && remoteModels.length > 0 && (
+            <div className="ed-surface">
+              <div className="ed-panel-head"><div><h3 className="ed-h3">管理员分发的模型</h3><p className="ed-sub">以下模型由团队管理员分发。模型密钥仍由桌面端本机配置管理。</p></div></div>
+              <div className="ed-model-list">
+                {remoteModels.map((model) => (
+                  <div key={model.id} className="ed-model-row">
+                    <div className="ed-model-info"><span className="ed-model-name">{model.name}</span><span className="ed-model-meta">{model.provider} · {model.model}</span></div>
+                    <span className="ed-shared-tag">已分发</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {enabledProviders.length === 0 ? (
             <div className="ed-surface ed-empty">

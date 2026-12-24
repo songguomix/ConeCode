@@ -24,6 +24,12 @@ export interface GithubPushOptions extends GithubRemoteOptions, GithubPushBranch
   message?: string;
 }
 
+export interface GithubPullOptions extends GithubRemoteOptions {
+  branch?: string;
+  /** Fingerprint of the origin push URL shown during review. */
+  originKey?: string;
+}
+
 export interface GithubCreateBranchOptions {
   cwd: string;
   name: string;

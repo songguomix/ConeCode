@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_REMOTE_URL,
   loadRemoteConfig,
+  listRemoteTeamModels,
+  saveRemoteAdminModel,
+  assignRemoteTask,
+  claimRemoteTask,
   loginRemote,
   normalizeBaseUrl,
   pullRemoteSync,
@@ -100,6 +104,28 @@ describe('enterprise remote sync merge', () => {
       setItem: () => {},
     }).baseUrl).toBe(DEFAULT_REMOTE_URL);
     await expect(pullRemoteSync({ baseUrl: DEFAULT_REMOTE_URL, email: '', token: '' })).rejects.toThrow('尚未登录');
+  });
+
+  it('keeps administrator task and model operations on the authenticated desktop API', async () => {
+    const calls: Array<{ url: string; method: string; token: string; body: any }> = [];
+    const transport = async (url: string, method: 'GET' | 'POST', token: string, body?: unknown) => {
+      calls.push({ url, method, token, body });
+      if (url.endsWith('/api/team/models')) return { ok: true, status: 200, data: { ok: true, models: [{ id: 'm-1', name: '团队模型', provider: 'openai', model: 'gpt-4.1', enabled: true, assignedUserIds: [], updatedAt: T0 }] } };
+      if (url.endsWith('/api/admin/models')) return { ok: true, status: 200, data: { ok: true, model: { ...(body as any), enabled: true, assignedUserIds: [], updatedAt: T0 } } };
+      return { ok: true, status: 200, data: { ok: true, task: { id: 'task-1', title: '任务', prompt: '提示词', assignee: 'Alice', functionName: '研发', status: 'todo', priority: '中', updatedAt: T0 } } };
+    };
+    const cfg = { baseUrl: DEFAULT_REMOTE_URL, email: 'admin@example.com', token: 'desktop-token', role: 'admin' };
+    expect((await listRemoteTeamModels(cfg, transport))[0].id).toBe('m-1');
+    expect((await saveRemoteAdminModel(cfg, { id: 'm-1', name: '团队模型', provider: 'openai', model: 'gpt-4.1' }, transport)).name).toBe('团队模型');
+    expect((await assignRemoteTask(cfg, 'task-1', 'u-1', '请完成登录流程', transport)).assignee).toBe('Alice');
+    expect((await claimRemoteTask(cfg, 'task-1', transport)).id).toBe('task-1');
+    expect(calls.map((call) => call.url)).toEqual([
+      `${DEFAULT_REMOTE_URL}/api/team/models`,
+      `${DEFAULT_REMOTE_URL}/api/admin/models`,
+      `${DEFAULT_REMOTE_URL}/api/admin/tasks/assign`,
+      `${DEFAULT_REMOTE_URL}/api/tasks/claim`,
+    ]);
+    expect(calls.every((call) => call.token === 'desktop-token')).toBe(true);
   });
 });
 

@@ -6,6 +6,8 @@ export interface RemoteConfig {
   email: string;
   token: string;
   userName?: string;
+  userId?: string;
+  role?: string;
 }
 
 export const REMOTE_CONFIG_KEY = ['conecode', 'enterprise', 'remote', 'v1'].join('.');
@@ -49,6 +51,8 @@ export function loadRemoteConfig(storage: StorageLike | null = defaultStorage())
         email: typeof parsed.email === 'string' ? parsed.email : '',
         token: typeof parsed.token === 'string' ? parsed.token : '',
         ...(typeof parsed.userName === 'string' ? { userName: parsed.userName } : {}),
+        ...(typeof parsed.userId === 'string' ? { userId: parsed.userId } : {}),
+        ...(typeof parsed.role === 'string' ? { role: parsed.role } : {}),
       };
     }
   } catch {
@@ -67,7 +71,7 @@ export interface SyncPayloadResponse extends RemoteSnapshot {
   serverTime?: number;
   error?: string;
   applied?: number;
-  user?: { id: string; email: string; name: string };
+  user?: { id: string; email: string; name: string; role?: string };
 }
 
 export interface RemoteConnectorRecord {
@@ -78,6 +82,17 @@ export interface RemoteConnectorRecord {
   target: string;
   label?: string;
   status: string;
+  updatedAt: number;
+}
+
+export interface RemoteTeamModel {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+  endpoint?: string;
+  enabled: boolean;
+  assignedUserIds: string[];
   updatedAt: number;
 }
 
@@ -125,11 +140,11 @@ export async function loginRemote(
   const cleanEmail = email.trim().toLowerCase();
   if (!cleanEmail || !password) throw new Error('请输入远端账号邮箱和密码');
   const result = await transport(`${baseUrl}/api/auth/login`, 'POST', '', { email: cleanEmail, password });
-  const data = result.data as { ok?: boolean; token?: unknown; email?: unknown; user?: { name?: string } } | undefined;
+  const data = result.data as { ok?: boolean; token?: unknown; email?: unknown; user?: { id?: string; name?: string; role?: string } } | undefined;
   if (!result.ok || !data || data.ok !== true || typeof data.token !== 'string') {
     throw new Error(extractErrorMessage(result));
   }
-  return { baseUrl, email: cleanEmail, token: data.token, userName: typeof data.user?.name === 'string' ? data.user.name : undefined };
+  return { baseUrl, email: cleanEmail, token: data.token, userName: typeof data.user?.name === 'string' ? data.user.name : undefined, userId: data.user?.id, role: data.user?.role };
 }
 
 function parseSyncPayload(result: { ok: boolean; status: number; data?: unknown; error?: string }): SyncPayloadResponse {
@@ -156,6 +171,55 @@ export async function pushRemoteSync(
   return parseSyncPayload(result);
 }
 
+export async function listRemoteTeamModels(
+  config: RemoteConfig,
+  transport: RawTransport = defaultTransport,
+): Promise<RemoteTeamModel[]> {
+  if (!config.token) throw new Error('尚未登录远端账号');
+  const result = await transport(`${config.baseUrl}/api/team/models`, 'GET', config.token);
+  const data = result.data as { ok?: boolean; models?: unknown } | undefined;
+  if (!result.ok || !data?.ok || !Array.isArray(data.models)) throw new Error(extractErrorMessage(result));
+  return data.models as RemoteTeamModel[];
+}
+
+export async function saveRemoteAdminModel(
+  config: RemoteConfig,
+  model: Pick<RemoteTeamModel, 'id' | 'name' | 'provider' | 'model'> & Partial<Pick<RemoteTeamModel, 'endpoint' | 'enabled' | 'assignedUserIds'>>,
+  transport: RawTransport = defaultTransport,
+): Promise<RemoteTeamModel> {
+  if (!config.token) throw new Error('尚未登录远端账号');
+  const result = await transport(`${config.baseUrl}/api/admin/models`, 'POST', config.token, model);
+  const data = result.data as { ok?: boolean; model?: RemoteTeamModel } | undefined;
+  if (!result.ok || !data?.ok || !data.model) throw new Error(extractErrorMessage(result));
+  return data.model;
+}
+
+export async function assignRemoteTask(
+  config: RemoteConfig,
+  taskId: string,
+  assigneeId: string,
+  assignmentPrompt: string,
+  transport: RawTransport = defaultTransport,
+): Promise<EnterpriseTask> {
+  if (!config.token) throw new Error('尚未登录远端账号');
+  const result = await transport(`${config.baseUrl}/api/admin/tasks/assign`, 'POST', config.token, { taskId, assigneeId, assignmentPrompt });
+  const data = result.data as { ok?: boolean; task?: EnterpriseTask } | undefined;
+  if (!result.ok || !data?.ok || !data.task) throw new Error(extractErrorMessage(result));
+  return data.task;
+}
+
+export async function claimRemoteTask(
+  config: RemoteConfig,
+  taskId: string,
+  transport: RawTransport = defaultTransport,
+): Promise<EnterpriseTask> {
+  if (!config.token) throw new Error('尚未登录远端账号');
+  const result = await transport(`${config.baseUrl}/api/tasks/claim`, 'POST', config.token, { taskId });
+  const data = result.data as { ok?: boolean; task?: EnterpriseTask } | undefined;
+  if (!result.ok || !data?.ok || !data.task) throw new Error(extractErrorMessage(result));
+  return data.task;
+}
+
 export async function registerRemote(
   baseUrlInput: string,
   email: string,
@@ -167,11 +231,11 @@ export async function registerRemote(
   const cleanEmail = email.trim().toLowerCase();
   if (!cleanEmail || !name.trim()) throw new Error('请输入姓名、邮箱和密码');
   const result = await transport(`${baseUrl}/api/auth/register`, 'POST', '', { email: cleanEmail, password, name: name.trim() });
-  const data = result.data as { ok?: boolean; token?: unknown; user?: { name?: string }; error?: string } | undefined;
+  const data = result.data as { ok?: boolean; token?: unknown; user?: { id?: string; name?: string; role?: string }; error?: string } | undefined;
   if (!result.ok || !data || data.ok !== true || typeof data.token !== 'string') {
     throw new Error(extractErrorMessage(result));
   }
-  return { baseUrl, email: cleanEmail, token: data.token, userName: typeof data.user?.name === 'string' ? data.user.name : name.trim() };
+  return { baseUrl, email: cleanEmail, token: data.token, userName: typeof data.user?.name === 'string' ? data.user.name : name.trim(), userId: data.user?.id, role: data.user?.role };
 }
 
 export async function checkRemoteHealth(baseUrlInput: string, transport: RawTransport = defaultTransport): Promise<{ reachable: boolean; authenticated: boolean; user?: { name: string; email: string } }> {

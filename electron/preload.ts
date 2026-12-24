@@ -2,16 +2,13 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { SubAgentRun } from '../src/types/subAgent.types';
 import type { ComputerPreviewAppearance } from '../src/core/computer/preview';
 import type { UpdateDownloadProgress } from '../src/core/updates/updateClient';
-import type { GithubCreateBranchOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
+import type { GithubCreateBranchOptions, GithubPullOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
 
 contextBridge.exposeInMainWorld('electronAPI', {
   // File.path was removed in modern Electron; dropped Files resolve via webUtils.
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   enterprise: {
     remoteRequest: (payload: { url: string; method?: 'GET' | 'POST'; token?: string; body?: unknown }) => ipcRenderer.invoke('enterprise:remote-request', payload),
-    githubStatus: (repo?: string) => ipcRenderer.invoke('enterprise:github-status', repo),
-    githubPull: (options: { repo: string; path: string; branch?: string }) => ipcRenderer.invoke('enterprise:github-pull', options),
-    githubPush: (options: { repo: string; path: string; branch?: string; content: string; message?: string; sha?: string }) => ipcRenderer.invoke('enterprise:github-push', options),
     onBeforeClose: (callback: () => void) => {
       const listener = () => callback();
       ipcRenderer.on('enterprise:auto-save-before-close', listener);
@@ -126,6 +123,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getAppMetrics: () => ipcRenderer.invoke('app:getAppMetrics'),
     getVersion: () => ipcRenderer.invoke('app:getVersion'),
   },
+  account: {
+    beginAuth: () => ipcRenderer.invoke('account:begin-auth'),
+  },
   git: {
     publishRelease: (options: any) => ipcRenderer.invoke('git:publishRelease', options),
     onReleaseProgress: (callback: (progress: unknown) => void) => {
@@ -141,6 +141,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     remoteBranches: (opts: GithubRemoteOptions) => ipcRenderer.invoke('git:remoteBranches', opts),
     createBranch: (opts: GithubCreateBranchOptions) => ipcRenderer.invoke('git:createBranch', opts),
     pushProject: (opts: GithubPushOptions) => ipcRenderer.invoke('git:pushProject', opts),
+    pullProject: (opts: GithubPullOptions) => ipcRenderer.invoke('git:pullProject', opts),
     review: (cwd: string, options: any) => ipcRenderer.invoke('git:review', cwd, options),
   },
   githubAccount: {

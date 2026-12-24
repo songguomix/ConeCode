@@ -4,6 +4,7 @@ import type {
   GithubCreateBranchOptions,
   GithubLocalBranches,
   GithubPushOptions,
+  GithubPullOptions,
   GithubRemoteOptions,
 } from '../src/types/github.types';
 
@@ -316,5 +317,44 @@ export function pushGithubProject(runGit: GithubGitRunner, options: GithubPushOp
 
     const summary = `branch "${source}" to ${destination.label} → "${target}".`;
     return { ok: true, message: committed ? `Committed and pushed ${summary}` : `Pushed ${summary}` };
+  });
+}
+
+/** Pull a user's selected GitHub branch into the checked-out project.
+ *
+ * The operation is deliberately fast-forward only and refuses a dirty
+ * worktree. This keeps the user's local edits intact and prevents the Teams
+ * surface from silently creating merge commits on a user's behalf.
+ */
+export function pullGithubProject(runGit: GithubGitRunner, options: GithubPullOptions): Promise<OperationResult> {
+  return editWorktree(runGit, options?.cwd, async (cwd) => {
+    const current = await currentBranch(runGit, cwd);
+    const branch = clean(options.branch) || current;
+    if (!branch || !await validBranch(runGit, cwd, branch)) {
+      return { ok: false, message: 'Select a valid local branch before pulling.' };
+    }
+    const status = await runGit(['status', '--porcelain'], cwd);
+    if (status.code !== 0) return { ok: false, message: gitError(status, 'Could not read Git status.') };
+    if (status.stdout.trim()) return { ok: false, message: 'Commit or stash local changes before pulling from GitHub.' };
+
+    const destination = await resolveDestination(runGit, cwd, options);
+    if (typeof destination === 'string') return { ok: false, message: destination };
+    if (!destination.isOrigin && !await unchangedUrl(runGit, cwd, destination)) {
+      return { ok: false, message: 'Git configuration rewrites the selected GitHub URL.' };
+    }
+    if (destination.isOrigin && options.originKey !== undefined && options.originKey !== originKey(destination.url)) {
+      return { ok: false, message: 'The origin fetch URL changed. Review and confirm the new destination.' };
+    }
+
+    const fetched = await runRemoteGit(runGit, cwd, destination, ['fetch', '--prune', destination.remote, branch]);
+    if (fetched.code !== 0) {
+      return { ok: false, message: redact(gitError(fetched, 'git fetch failed.'), destination.token) };
+    }
+    const remoteRef = `${destination.remote}/${branch}`;
+    const merge = await runGit(['merge', '--ff-only', '--', remoteRef], cwd);
+    if (merge.code !== 0) {
+      return { ok: false, message: redact(gitError(merge, 'Could not fast-forward from GitHub.'), destination.token) };
+    }
+    return { ok: true, message: `Pulled branch "${branch}" from ${destination.label}.` };
   });
 }

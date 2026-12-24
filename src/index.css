@@ -274,6 +274,15 @@ textarea { scrollbar-gutter: stable; }
 .ed-run-btn:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .ed-task-detail { margin: 10px 0 0 30px; padding: 12px; border-radius: 8px; background: var(--bg-0); border: 1px solid var(--glass-border); }
 .ed-detail-prompt { font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; color: var(--text-secondary); overflow-wrap: anywhere; }
+.ed-assignment-prompt { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; padding: 9px 10px; border-radius: 7px; background: var(--accent-soft); color: var(--text-secondary); font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
+.ed-assignment-prompt strong { color: var(--accent); font-size: 11px; }
+.ed-claim-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--glass-border); }
+.ed-assignment-panel { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--glass-border); }
+.ed-assignment-panel .ed-panel-head { padding: 0 0 10px; border-bottom: 0; }
+.ed-admin-models { padding: 0 0 16px; }
+.ed-admin-models > .ed-field-grid, .ed-admin-models > .ed-field, .ed-admin-models > .ed-btn { margin-left: 16px; margin-right: 16px; }
+.ed-check-list { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 6px; }
+.ed-check-item { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
 .ed-detail-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 11px; color: var(--text-muted); }
 .ed-text-btn { color: var(--accent); font-size: 12px; font-weight: 600; }
 .ed-text-btn:hover { text-decoration: underline; text-underline-offset: 3px; }

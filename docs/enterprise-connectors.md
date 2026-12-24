@@ -1,13 +1,13 @@
 # 企业数据连接器
 
-`account.agibase.dev` 是团队协作主库，负责账号、个人空间、团队工作区、成员邀请和任务同步。Google Drive 与 GitHub 是可选的数据连接器，用来保存和恢复当前用户的工作台快照。
+`account.agibase.dev` 是团队协作主库，负责账号、个人空间、团队工作区、成员邀请、任务同步和管理员模型分发。GitHub 代码同步完全在用户的 ConeCode 桌面端完成，不经过 Teams 服务。
 
 ## 数据边界
 
 - Google Drive 使用桌面端现有的 OAuth/PKCE 连接，并把快照写入当前 Google 账号的 `appDataFolder`。它适合个人备份。该位置不会被团队成员自动共享。
-- GitHub 使用桌面端的 GitHub CLI 登录状态，通过主进程调用 Contents API，把快照写入用户指定的私有仓库文件。写入会读取现有文件 SHA，避免无条件覆盖。
+- GitHub 使用桌面端的 GitHub CLI 登录状态，通过主进程调用本机 Git，把当前工作区提交、推送到用户自己的仓库，也可以从该仓库快进拉取。代码文件、提交历史和 GitHub token 不会写入 Teams 服务。
 - `localStorage` 只保存 GitHub 仓库、分支和文件路径等偏好。OAuth refresh token、GitHub token 和 client secret 不经过 renderer，也不会写入 teams JSON 数据库。
-- Teams 服务只保存连接器元数据，包括 provider、目标、作用域和更新时间。`POST /api/connectors` 不接受 token 字段。
+- Teams 服务只保存协作数据和连接器元数据，包括 provider、目标、作用域和更新时间。`POST /api/connectors` 不接受 token 字段，也没有代码上传或代码拉取接口。
 
 ## 快照结构
 
