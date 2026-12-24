@@ -28,7 +28,13 @@ chmod 0750 "$APP_DIR" "$DATA_DIR"
 "$NODE_BIN" --check "$APP_DIR/server.mjs"
 install -o root -g root -m 0644 "$SRC_DIR/conecode-teams.service" /etc/systemd/system/conecode-teams.service
 install -o root -g root -m 0644 "$SRC_DIR/nginx-account.agibase.dev.conf" /etc/nginx/sites-available/account.agibase.dev
+install -o root -g root -m 0644 "$SRC_DIR/nginx-legacy-redirects.conf" /etc/nginx/sites-available/account-legacy-redirects
 ln -sfn /etc/nginx/sites-available/account.agibase.dev /etc/nginx/sites-enabled/account.agibase.dev
+# The public web entry point is account.agibase.dev. Keep the old hostnames as
+# redirects so existing links converge on Account instead of exposing a second
+# website or a separate LayerFS console.
+rm -f /etc/nginx/sites-enabled/teams-agibase /etc/nginx/sites-enabled/layerfs-memory-cloud
+ln -sfn /etc/nginx/sites-available/account-legacy-redirects /etc/nginx/sites-enabled/account-legacy-redirects
 
 test -f /etc/letsencrypt/live/account.agibase.dev/fullchain.pem || {
   echo 'TLS certificate missing at /etc/letsencrypt/live/account.agibase.dev' >&2

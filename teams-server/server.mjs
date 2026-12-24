@@ -19,6 +19,7 @@ const EMAIL_FROM = (process.env.TEAMS_EMAIL_FROM || 'ConeCode Teams <no-reply@ac
 const EMAIL_CODE_TTL_MS = 10 * 60_000;
 const PASSWORD_CHALLENGE_TTL_MS = 10 * 60_000;
 const PASSWORD_MIN_LENGTH = 8;
+const CORS_ORIGINS = new Set(['https://account.agibase.dev']);
 const desktopAuthCodes = new Map();
 const passwordChallenges = new Map();
 
@@ -271,7 +272,8 @@ function readSessionCookie(req) {
 }
 
 function sessionCookieHeader(req, token, maxAge) {
-  const secure = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https' ? '; Secure' : '';
+  const forwardedProto = (req.headers['x-forwarded-proto'] || '').toString().split(',')[0].trim();
+  const secure = PUBLIC_URL.startsWith('https://') || forwardedProto === 'https' ? '; Secure' : '';
   return `teams_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
@@ -344,19 +346,28 @@ function rateLimit(ip, scope, limit, windowMs) {
   return true;
 }
 
-function sendJson(res, status, body, origin = '*', extraHeaders = {}) {
+function sendJson(res, status, body, origin = '', extraHeaders = {}) {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(payload),
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': origin || '*',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Max-Age': '86400',
+    ...(origin ? {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Max-Age': '86400',
+      Vary: 'Origin',
+    } : {}),
     ...extraHeaders,
   });
   res.end(payload);
+}
+
+function resolveCorsOrigin(req) {
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  return CORS_ORIGINS.has(origin) ? origin : '';
 }
 
 async function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
@@ -410,15 +421,26 @@ function sanitizeTask(raw, fallbackWorkspaceId, now) {
 
 async function handleApi(req, res, url) {
   const method = req.method || 'GET';
-  const origin = req.headers.origin || '*';
-  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').toString().split(',')[0].trim();
+  const origin = resolveCorsOrigin(req);
+  const hasOriginHeader = typeof req.headers.origin === 'string' && req.headers.origin.trim() !== '';
+  // Nginx supplies X-Real-IP from the connecting client. Trusting the first
+  // X-Forwarded-For value lets a caller spoof the rate-limit bucket.
+  const ip = (req.headers['x-real-ip'] || req.socket.remoteAddress || 'unknown').toString().trim();
 
   if (method === 'OPTIONS') {
+    if (hasOriginHeader && !origin) {
+      res.writeHead(403, { 'Cache-Control': 'no-store' });
+      return res.end();
+    }
     res.writeHead(204, {
-      'Access-Control-Allow-Origin': origin,
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Max-Age': '86400',
+      ...(origin ? {
+        'Access-Control-Allow-Origin': origin,
+        'Access-Control-Allow-Credentials': 'true',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Max-Age': '86400',
+        Vary: 'Origin',
+      } : {}),
     });
     return res.end();
   }
