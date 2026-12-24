@@ -1,0 +1,10 @@
+{
+  "protocol": 1, "id": "sample.review", "version": "1.0.0", "name": "交付检查",
+  "description": "在本机记录本轮检查进度", "zone": "bottom", "permissions": ["theme.read"],
+  "controls": [
+    {"type":"check","label":"回归通过"},
+    {"type":"counter","label":"已检查页面"},
+    {"type":"select","label":"阶段","options":["开发","验证","交付"]},
+    {"type":"status","label":"主题"}
+  ]
+}

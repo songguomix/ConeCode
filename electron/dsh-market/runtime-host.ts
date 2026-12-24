@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -305,7 +306,8 @@ export class RuntimeHost {
         if (typeof entry !== 'function' && typeof entry.apply !== 'function') {
           throw new Error(`${row.name} has no Cordis plugin export`);
         }
-        const declared = Inject.resolve(entry.inject);
+        const named = entry !== module ? module : undefined;
+        const declared = { ...Inject.resolve(named?.inject), ...Inject.resolve(entry.inject) };
         const inject = [...new Set([...Object.keys(declared), ...(row.inject ?? [])])];
         for (const name of inject) {
           if (!shared.has(name) && !name.startsWith('storage.backend.')) privateServices.add(name);
@@ -313,11 +315,11 @@ export class RuntimeHost {
         // Cordis also checks the fiber's injection map on each service access.
         // Keep the actual callback/class so config validation and construction
         // retain their original semantics.
-        const plugin = row.inject?.length ? {
-          name: entry.name,
-          Config: entry.Config,
+        const plugin = row.inject?.length || named?.inject || named?.Config ? {
+          name: named?.name ?? entry.name,
+          Config: entry.Config ?? named?.Config,
           apply: typeof entry === 'function' ? entry : entry.apply,
-          inject: { ...Object.fromEntries(row.inject.map((key) => [key, null])), ...declared },
+          inject: { ...Object.fromEntries((row.inject ?? []).map((key) => [key, null])), ...declared },
         } : entry;
         rows.push({ row, entry: plugin, inject });
       }
@@ -803,8 +805,10 @@ export class RuntimeHost {
     if (!raw || typeof raw.handler !== 'function') {
       return { ok: false, error: `Command ${name} is not registered by ${pluginId}`, durationMs: 0 };
     }
+    const controller = new AbortController();
     try {
-      const value = await withTimeout(Promise.resolve(raw.handler({ rawInput })), 60_000, `command ${name}`);
+      const invocation = { commandId: randomUUID(), rawInput, attachments: [], signal: controller.signal };
+      const value = await withTimeout(Promise.resolve(raw.handler(invocation)), 60_000, `command ${name}`);
       return {
         ok: true,
         value: safeJson(value),
@@ -812,6 +816,7 @@ export class RuntimeHost {
         durationMs: Date.now() - started,
       };
     } catch (error) {
+      controller.abort();
       return { ok: false, error: errorText(error), durationMs: Date.now() - started };
     }
   }
@@ -1000,6 +1005,12 @@ function makeFacade(spec: RuntimePluginSpec, row: RuntimeRowSpec, runtime: RowRu
         runtime.contributions.tools = runtime.contributions.tools.filter((item) => item.name !== definition.name);
       };
     },
+    get(name: string) {
+      return rawTools.find((tool) => tool.name === name);
+    },
+    getAll() {
+      return rawTools.slice();
+    },
     list() {
       return rawTools.slice();
     },
@@ -1084,16 +1095,21 @@ async function runTool(definition: any, args: unknown, started: number): Promise
   const timeout = Number.isFinite(definition.timeoutMs) && definition.timeoutMs > 0
     ? Math.min(120_000, definition.timeoutMs)
     : 60_000;
+  const callId = `conecode-${randomUUID()}`;
+  const input = args ?? {};
   const exec = {
     signal: controller.signal,
-    callId: `conecode-${Date.now()}`,
+    callId,
+    rootCallId: callId,
+    name: definition.name,
+    arguments: input,
   };
   try {
-    const value = await withTimeout(Promise.resolve(definition.execute(args ?? {}, exec)), timeout, `tool ${definition.name}`);
+    const value = await withTimeout(Promise.resolve(definition.execute(input, exec)), timeout, `tool ${definition.name}`);
     let rendered: string | undefined;
     try {
       if (typeof definition.output?.render === 'function') {
-        const content = await definition.output.render(args ?? {}, value);
+        const content = await definition.output.render(input, value);
         if (Array.isArray(content)) {
           rendered = content.map((item) => typeof item?.text === 'string' ? item.text : '').filter(Boolean).join('\n');
         } else if (typeof content === 'string') {

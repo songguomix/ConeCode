@@ -1,8 +1,10 @@
+import { Dock, usePanelLayout } from '../blocks/Controls';
+import { record } from '../../stores/blocks.store';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FiPlus, FiSettings, FiTrash2, FiGlobe, FiEdit3, FiMenu, FiTerminal, FiFileText, FiSmartphone, FiMonitor, FiCpu, FiGrid, FiShield, FiGitBranch, FiLoader, FiMessageSquare, FiBriefcase, FiChevronDown, FiChevronRight, FiClock, FiUsers, FiShare2, FiX, FiZap, FiPackage, FiArchive, FiCornerUpLeft } from 'react-icons/fi';
+import { FiFolder, FiFolderPlus, FiPlus, FiSettings, FiTrash2, FiGlobe, FiEdit3, FiMenu, FiTerminal, FiFileText, FiSmartphone, FiMonitor, FiCpu, FiGrid, FiShield, FiGitBranch, FiLoader, FiMessageSquare, FiBriefcase, FiChevronDown, FiChevronRight, FiClock, FiUsers, FiShare2, FiX, FiZap, FiPackage, FiArchive, FiCornerUpLeft } from 'react-icons/fi';
 import { useChatStore, useUIStore, useLanguageStore, usePreviewStore, useComputerStore, useModelStore, useCodeChangesStore, useWorkspaceStore, useAiHighlightsStore, useSettingsStore, LOCALES, type Locale } from '../../stores';
 import { useBackgroundStore } from '../../stores/background.store';
 import { useDshMarketStore } from '../../stores/dshMarket.store';
@@ -12,8 +14,47 @@ import { activateWorkspaceView } from '../../core/workspace/activateView';
 import HandoffPanel from '../handoff/HandoffPanel';
 import { mostUrgentDot, type DotKind } from './panelDot';
 import { rsiSidebarLayout } from './rsiLayout';
-import RsiFolderHint from './RsiFolderHint';
+import { ProjectDialog } from './ProjectDialog';
 import { indexSidebarChanges } from './sidebarChanges';
+import type { Conversation } from '../../types';
+
+function FolderRows({ items, isRunning, activeId, editingId, renderRow }: {
+  items: Conversation[];
+  isRunning: (conversation: Conversation) => boolean;
+  activeId: string | null;
+  editingId: string | null;
+  renderRow: (conversation: Conversation) => ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const t = useLanguageStore((s) => s.t);
+  const running: Conversation[] = [];
+  const visible: Conversation[] = [];
+  const older: Conversation[] = [];
+  for (const item of items) {
+    if (isRunning(item)) running.push(item);
+    else if (item.id === activeId || item.id === editingId) visible.push(item);
+    else older.push(item);
+  }
+  if (!running.length && !visible.length && older.length) {
+    const latest = older.reduce((a, b) => b.updatedAt > a.updatedAt ? b : a);
+    visible.push(latest);
+    older.splice(older.indexOf(latest), 1);
+  }
+  return (
+    <>
+      {running.map(renderRow)}
+      {visible.map(renderRow)}
+      {older.length > 0 && (
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+          className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--glass-card)] cursor-pointer">
+          {expanded ? <FiChevronDown size={12} className="shrink-0" /> : <FiChevronRight size={12} className="shrink-0" />}
+          {t(expanded ? 'homeShowLess' : 'homeShowMore')} · {older.length}
+        </button>
+      )}
+      {expanded && older.map(renderRow)}
+    </>
+  );
+}
 
 interface PanelItem {
   key: string;
@@ -46,6 +87,7 @@ function shortTime(ts: number): string {
 
 function Sidebar() {
   const viewMode = useUIStore((s) => s.viewMode);
+  const { ordered } = usePanelLayout();
   const [panelsOpen, setPanelsOpen] = useState(false);
   // The panels menu lives in body coordinates (portal): sidebar width,
   // overflow, or backdrop-blur must never clip or squeeze it. Right-aligned
@@ -183,7 +225,11 @@ function Sidebar() {
   );
 
   // Labels disambiguate against every listed project, closed ones included.
-  const projectPaths = useMemo(() => workGroups.map(([path]) => path), [workGroups]);
+  const groups = sidebar.isRsi ? rsiGroups : workGroups;
+  const projectPaths = useMemo(() => groups.map(([path]) => path), [groups]);
+  const createChat = sidebar.isRsi ? newRsiConversation : newConversation;
+  const newChatLabel = t(sidebar.isRsi ? 'rsiConvNew' : 'newChat');
+  const addLabel = t(sidebar.isRsi ? 'addFolder' : 'projectCreate');
 
   const toggleGroup = (key: string) => {
     setCollapsedGroups((prev) => {
@@ -230,22 +276,8 @@ function Sidebar() {
     });
   };
 
-  const handleAddProject = async () => {
-    setFolderError(null);
-    setProjectBusy(true);
-    try {
-      const path = await window.electronAPI.dialog.openFolder();
-      if (!path) return;
-      const stat = await window.electronAPI.fs.stat(path);
-      if (!stat?.isDirectory) throw new Error('Project folder is unavailable');
-      useUIStore.setState((state) => ({ workProjectPaths: [...new Set([...state.workProjectPaths, path])] }));
-      expandProject(path);
-    } catch {
-      setFolderError(t('projectOperationFailed'));
-    } finally {
-      setProjectBusy(false);
-    }
-  };
+  const [creatingProject, setCreatingProject] = useState(false);
+  const projectNames = useUIStore(s => s.projectNames);
 
   const handleProjectChat = async (openChat: () => Promise<string>) => {
     setFolderError(null);
@@ -266,7 +298,7 @@ function Sidebar() {
   };
 
   const handleCloseProject = (path: string) => {
-    useUIStore.setState((state) => ({ workProjectPaths: state.workProjectPaths.filter((item) => item !== path) }));
+    useUIStore.getState().saveProjects({ [path]: '' });
     if (useWorkspaceStore.getState().allRoots().includes(path)) void closeFolderGroup(path);
   };
 
@@ -276,6 +308,7 @@ function Sidebar() {
     setFolderError(null);
     try {
       const result = await addRootFromDialog();
+      if (result.ok && result.path) expandProject(result.path);
       if (!result.ok && result.reason && result.reason !== 'empty') {
         setFolderError(t(`addFolder_${result.reason}`));
       }
@@ -298,10 +331,13 @@ function Sidebar() {
     }
   };
 
+  const isConversationRunning = (conv: Conversation) =>
+    runningConversationIds.has(conv.id) || (isRsiConversation(conv) && conv.rsi?.status === 'running');
+
   const renderConvRow = (conv: typeof conversations[number], isWork = false, isRsi = false) => {
     const isArchived = !isUnarchivedConversation(conv);
     const archiveAction = t(isArchived ? 'restoreConversation' : 'archiveConversation');
-    const isRunning = runningConversationIds.has(conv.id) || (isRsi && conv.rsi?.status === 'running');
+    const isRunning = isConversationRunning(conv);
     const isCompleted = isRsi && conv.rsi?.status === 'completed';
     const isFailed = isRsi && conv.rsi?.status === 'failed';
     const changeSummary = isWork && !isRsi ? changesByConversation.get(conv.id) : undefined;
@@ -453,10 +489,10 @@ function Sidebar() {
               <div className="fixed inset-0 z-40" onClick={() => setPanelsOpen(false)} />
               <div role="menu"
                 className="fixed w-48 bg-[var(--glass-surface)] backdrop-blur-2xl border border-[var(--glass-border)] rounded-2xl shadow-2xl z-50 overflow-hidden py-1.5 anim-menu ring-1 ring-black/5 dark:ring-white/10"
-                style={{ top: panelsPos.top, left: panelsPos.left }}>
-                {panels.map((p) => (
+                style={{ top: panelsPos.top, left: panelsPos.left, maxHeight: `calc(100dvh - ${panelsPos.top + 8}px)`, overflowY: 'auto' }}>
+                {ordered(panels).map((p) => (
                   <button key={p.key} role="menuitem" aria-pressed={p.open}
-                    onClick={() => { p.toggle(); setPanelsOpen(false); }}
+                    onClick={(e) => { if (e.isTrusted && !p.open) record(p.key, 'opens'); p.toggle(); setPanelsOpen(false); }}
                     className={`w-full flex items-center gap-2.5 px-3 py-2 text-[13px] transition-colors cursor-pointer ${
                       p.open ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[color-mix(in_srgb,var(--bg-3)_60%,transparent)] hover:text-[var(--text-primary)]'
                     }`}>
@@ -487,42 +523,29 @@ function Sidebar() {
         </button>
       </div>
 
+      <Dock zone="top" items={panels} />
       <div className="flex-1 flex flex-col min-h-0 px-2 min-w-0 overflow-hidden">
-        {sidebar.showFolderHint && (
-          <RsiFolderHint
-            t={t}
-            paths={openFolderPaths}
-            activePath={rootPath}
-            error={folderError}
-            mode={sidebar.isRsi ? "rsi" : "work"}
-            busy={!sidebar.isRsi && projectBusy}
-            onAdd={sidebar.isRsi ? handleAddRsiFolder : handleAddProject}
-            onRemove={sidebar.isRsi ? handleRemoveRsiFolder : handleCloseProject}
-            onDismissError={() => setFolderError(null)}
-          />
-        )}
-        {/* Work groups chats under open projects; RSI/Chat use the full list height. */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
           <div className="px-1 pt-1 pb-1 text-[11px] font-semibold tracking-wide text-[var(--text-muted)] flex items-center justify-between">
             <div className="flex items-center gap-1.5">
-              {agentMode === 'rsi' ? (
-                <>
-                  <FiZap size={10} className="text-[var(--accent)]" />
-                  <span className="text-[var(--accent)] font-bold">{t('rsiConvList')}</span>
-                </>
-              ) : viewMode === 'chat' ? (
+              {sidebar.showProjects ? <span>{t('sidebarProjects')}</span> : (
                 <>
                   <FiMessageSquare size={10} className="text-[var(--accent)]" />
                   <span>{t('conversations')}</span>
+                  <span>· {chatConversations.length}</span>
                 </>
-              ) : (
-                <span>{t('sidebarProjects')}</span>
-              )}
-              {(sidebar.isRsi || viewMode === 'chat') && (
-                <span>· {sidebar.isRsi ? rsiConversations.length : chatConversations.length}</span>
               )}
             </div>
+            {sidebar.showProjects && (
+              <button type="button" aria-label={addLabel} title={addLabel}
+                onClick={sidebar.isRsi ? handleAddRsiFolder : () => { setFolderError(null); setCreatingProject(true); }}
+                className="grid size-8 place-items-center rounded-lg hover:bg-[var(--bg-3)] hover:text-[var(--text-primary)]">
+                <FiFolderPlus size={16} />
+              </button>
+            )}
           </div>
+          {creatingProject && <ProjectDialog multiple onClose={() => setCreatingProject(false)} onCreated={expandProject} />}
+          {folderError && <div role="alert" className="p-2 text-xs text-[var(--error)]">{folderError}</div>}
 
           {archiveError && (
             <div role="alert" className="px-2 py-1.5 text-xs text-[var(--error)]">{t('conversationArchiveFailed')}</div>
@@ -535,7 +558,7 @@ function Sidebar() {
                 aria-controls="sidebar-conversation-archive"
                 onClick={() => setArchiveOpen(!archiveOpen)}
               >
-                {archiveOpen ? <FiChevronDown size={11} /> : <FiChevronRight size={11} />}
+                {archiveOpen ? <FiChevronDown size={11} className="shrink-0" /> : <FiChevronRight size={11} className="shrink-0" />}
                 <FiArchive size={12} />
                 <span className="truncate">{t('archivedConversations')}</span>
                 <span className="ml-auto">{archivedConversations.length}</span>
@@ -548,66 +571,7 @@ function Sidebar() {
             </div>
           )}
 
-          {agentMode === 'rsi' ? (
-            <div className="space-y-2.5 mt-1">
-              {rsiGroups.map(([folderKey, items]) => {
-                const isCurrent = !!folderKey && folderKey === rootPath;
-                const collapsed = collapsedGroups.has(`rsi:${folderKey}`);
-                return (
-                  <div key={`rsi:${folderKey}`} className="min-w-0">
-                    <div
-                      onClick={() => toggleGroup(`rsi:${folderKey}`)}
-                      title={folderKey || t('unbound')}
-                      className={`flex items-center gap-1 px-2.5 py-2 rounded-lg min-w-0 border transition-colors cursor-pointer ${
-                        isCurrent
-                          ? 'bg-[var(--accent-soft)] border-transparent text-[var(--accent)]'
-                          : 'bg-[var(--glass-card)] border-[var(--glass-border)] text-[var(--text-secondary)] hover:border-[var(--border)] hover:bg-[color-mix(in_srgb,var(--bg-2)_90%,transparent)]'
-                      }`}
-                    >
-                      <button
-                        onClick={(e) => { e.stopPropagation(); toggleGroup(`rsi:${folderKey}`); }}
-                        aria-expanded={!collapsed}
-                        title={t('collapseAll')}
-                        className="p-0.5 -ml-1 rounded-md hover:bg-[color-mix(in_srgb,var(--bg-3)_80%,transparent)] text-[var(--text-muted)] shrink-0 transition-colors"
-                      >
-                        {collapsed ? <FiChevronRight size={12} /> : <FiChevronDown size={12} />}
-                      </button>
-                      <FiZap size={13} className="shrink-0 text-[var(--accent)]" />
-                      <span className="flex-1 truncate text-[12px] font-semibold tracking-wide min-w-0">
-                        {folderKey ? (folderKey.split('/').pop() || folderKey) : t('unbound')}
-                      </span>
-                      {folderKey && (
-                        <button type="button" disabled={projectBusy}
-                          aria-label={`${t('rsiConvNew')} · ${folderDisplayName(folderKey)}`} title={t('rsiConvNew')}
-                          className="p-1 rounded-md hover:bg-[var(--bg-3)] disabled:opacity-50"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            void handleProjectChat(() => newRsiConversation(selectedModel?.providerId || '', selectedModel?.id || '', folderKey));
-                          }}>
-                          <FiPlus size={13} />
-                        </button>
-                      )}
-                      <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
-                        isCurrent ? 'bg-[var(--accent)] text-on-solid shadow-2xs' : 'bg-[var(--bg-3)] text-[var(--text-muted)]'
-                      }`}>
-                        {items.length}
-                      </span>
-                    </div>
-                    {!collapsed && (
-                      <div className="ml-3 pl-2.5 border-l border-[var(--border)] mt-1.5 space-y-0.5">
-                        {items.map((conv) => renderConvRow(conv, true, true))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-              {rsiGroups.length === 0 && (
-                <div className="px-2 py-4 text-center">
-                  <p className="text-[11px] text-[var(--text-muted)]">{t('rsiConvEmpty')}</p>
-                </div>
-              )}
-            </div>
-          ) : viewMode === 'chat' ? (
+          {!sidebar.showProjects ? (
             <div className="space-y-0.5 mt-1">
               {chatConversations.map((conv) => renderConvRow(conv, false, false))}
               {chatConversations.length === 0 && (
@@ -616,31 +580,36 @@ function Sidebar() {
             </div>
           ) : (
             <div className="space-y-2.5 mt-1">
-              {workGroups.map(([folderKey, items]) => {
-                const collapsed = collapsedGroups.has(folderKey);
-                const label = folderKey ? rootLabel(folderKey, projectPaths) : t('sidebarNoProject');
+              {sidebar.isRsi && !groups.length && (
+                <p className="px-2 py-3 text-[11px] text-[var(--text-muted)] text-center">{t('rsiConvEmpty')}</p>
+              )}
+              {groups.map(([folderKey, items]) => {
+                const groupKey = sidebar.isRsi ? `rsi:${folderKey}` : folderKey;
+                const collapsed = collapsedGroups.has(groupKey);
+                const label = folderKey ? projectNames[folderKey] || rootLabel(folderKey, projectPaths) : t(sidebar.isRsi ? 'unbound' : 'sidebarNoProject');
                 const isOpen = openFolderPaths.includes(folderKey);
                 const isCurrent = folderKey === rootPath;
                 return (
-                  <div key={folderKey} className="min-w-0">
+                  <div key={groupKey} className="min-w-0">
                     <div className={`group flex items-center gap-0.5 px-1 py-1 rounded-lg hover:bg-[var(--glass-card)] ${
                       isCurrent ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--text-secondary)]'}`}>
-                      <button onClick={() => toggleGroup(folderKey)} title={folderKey || label}
+                      <button onClick={() => toggleGroup(groupKey)} title={folderKey || label}
                         aria-expanded={!collapsed} aria-current={isCurrent ? 'true' : undefined}
                         className={`flex flex-1 min-w-0 items-center gap-1.5 px-1 py-1 text-left text-[12px] font-medium ${
                           isOpen ? 'hover:text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}`}>
                         {collapsed ? <FiChevronRight size={12} className="shrink-0" /> : <FiChevronDown size={12} className="shrink-0" />}
-                        <span className="truncate">{label}</span>
+                        <FiFolder size={14} className="shrink-0" />
+                        <span className="truncate" title={folderKey}>{label}</span>
                       </button>
                       {folderKey && (
-                        <button onClick={() => void handleProjectChat(() => newConversation(selectedModel?.providerId || '', selectedModel?.id || '', folderKey))} disabled={projectBusy}
-                          aria-label={`${t('newChat')} · ${label}`} title={t('newChat')}
+                        <button onClick={() => void handleProjectChat(() => createChat(selectedModel?.providerId || '', selectedModel?.id || '', folderKey))} disabled={projectBusy}
+                          aria-label={`${newChatLabel} · ${label}`} title={newChatLabel}
                           className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-3)] disabled:opacity-50 cursor-pointer">
                           <FiPlus size={13} />
                         </button>
                       )}
-                      {(isOpen || workProjectPaths.includes(folderKey)) && (
-                        <button onClick={() => handleCloseProject(folderKey)} disabled={projectBusy}
+                      {(isOpen || (!sidebar.isRsi && workProjectPaths.includes(folderKey))) && (
+                        <button onClick={() => sidebar.isRsi ? handleRemoveRsiFolder(folderKey) : handleCloseProject(folderKey)} disabled={projectBusy}
                           aria-label={`${t('closeFolder')} · ${label}`} title={t('closeFolder')}
                           className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-3)] disabled:opacity-50 cursor-pointer">
                           <FiX size={13} />
@@ -649,7 +618,8 @@ function Sidebar() {
                     </div>
                     {!collapsed && (
                       <div className="ml-3 pl-2 border-l border-[var(--border)] mt-0.5 space-y-0.5">
-                        {items.map((conv) => renderConvRow(conv, true, false))}
+                        <FolderRows items={items} isRunning={isConversationRunning} activeId={activeConversationId}
+                          editingId={editingId} renderRow={(conv) => renderConvRow(conv, true, sidebar.isRsi)} />
                       </div>
                     )}
                   </div>
@@ -661,6 +631,7 @@ function Sidebar() {
 
       </div>
 
+      <Dock zone="bottom" items={panels} />
       <div className="p-2.5 border-t border-[var(--glass-border)] bg-[color-mix(in_srgb,var(--glass-subtle)_30%,transparent)]">
         <div className="flex items-center gap-1.5">
           {/* Chat / Work / RSI capsule pill */}

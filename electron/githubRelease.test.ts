@@ -112,4 +112,28 @@ describe('GitHub release publishing', () => {
     expect((await publishGithubRelease({ ...options, draft: true }, run)).ok).toBe(true);
     expect(commands(run)).toEqual(['view']);
   });
+
+  it('emits monotonic upload progress with per-file info and a final done state', async () => {
+    const events: any[] = [];
+    const run = vi.fn().mockResolvedValueOnce(draft())
+      .mockResolvedValueOnce('') // upload file
+      .mockResolvedValueOnce(draft([asset(file)])) // verify view
+      .mockResolvedValueOnce(url); // edit publish
+    const result = await publishGithubRelease({ ...options, files: [file] }, run, process.env, (p) => events.push(p));
+    expect(result.ok).toBe(true);
+    expect(events.length).toBeGreaterThan(5);
+    for (let i = 1; i < events.length; i++) expect(events[i].percent).toBeGreaterThanOrEqual(events[i - 1].percent);
+    const uploads = events.filter(e => e.stage === 'upload' && e.fileName === 'installer.exe');
+    expect(uploads.length).toBeGreaterThan(0);
+    expect(events[events.length - 1]).toMatchObject({ percent: 100, status: 'done', stage: 'done' });
+  });
+
+  it('emits error progress status when an upload fails', async () => {
+    const events: any[] = [];
+    const run = vi.fn().mockResolvedValueOnce(draft()).mockRejectedValueOnce(new Error('upload denied'));
+    const result = await publishGithubRelease(options, run, process.env, (p) => events.push(p));
+    expect(result.ok).toBe(false);
+    expect(events[events.length - 1]).toMatchObject({ status: 'error' });
+    expect(events[events.length - 1].message).toContain('upload denied');
+  });
 });

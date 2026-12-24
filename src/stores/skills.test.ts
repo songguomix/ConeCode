@@ -232,6 +232,37 @@ describe('a deployed skill reaches the agent', () => {
     tags: [], scope: 'global' as const, body: '# Code Review\n\nCorrectness first, then contract, then security.',
   };
 
+  it('keeps a full installed catalog discoverable and loads the disk body over the builtin fallback', async () => {
+    const store = useSkillsStore.getState();
+    for (const item of BUILTIN_SKILLS) {
+      expect(await store.install(item, 'global'), item.id).toBe(true);
+    }
+    const id = 'skill-authoring';
+    const fromDisk = installed.global.find((item) => item.id === id);
+    expect(fromDisk).toBeDefined();
+    fromDisk.body += '\n\nLocal instruction only on disk.';
+    await store.load();
+    const active = useSkillsStore.getState().effective;
+    expect(active).toHaveLength(BUILTIN_SKILLS.length);
+    for (const item of BUILTIN_SKILLS) {
+      expect(active.find((entry) => entry.id === item.id), item.id).toMatchObject({
+        name: item.name, description: item.description, scope: 'global', source: 'builtin', enabled: true,
+      });
+      expect(store.body(item.id)).toBe(item.id === id ? fromDisk.body : item.body);
+    }
+
+    queued = [toolCall('use_skill', { id }), textResponse('done')];
+    await useChatStore.getState().sendMessage('verify a new skill', 'p1', 'm1');
+    const system = streamCalls[0].messages.filter((m: any) => m.role === 'system').map((m: any) => m.content).join('\n');
+    for (const item of BUILTIN_SKILLS) {
+      expect(system).toContain(`${item.id}: ${item.description}`);
+      expect(system).not.toContain(item.body);
+    }
+    expect(system).not.toContain('Local instruction only on disk.');
+    const result = useChatStore.getState().messages.find((m) => m.role === 'tool');
+    expect(result?.content).toContain(fromDisk.body);
+  });
+
   it('is advertised in the system prompt by id and description only', async () => {
     installed = { global: [skill], project: [] };
     await useSkillsStore.getState().load();

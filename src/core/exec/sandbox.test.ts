@@ -9,6 +9,7 @@ import {
   buildSandboxArgv,
   buildSandboxShellCommand,
   resolveSandboxCommand,
+  resolveAgentCommand,
   shellQuote,
   sandboxAvailable,
   looksLikeSandboxDenial,
@@ -554,5 +555,28 @@ describe.skipIf(!canRunRealSandboxTests)('resolveSandboxCommand (the production 
     expect(policies).toHaveLength(2);
     for (const policy of policies) fs.rmSync(path.join(workspace, policy), { force: true });
     fs.rmSync(path.join(workspace, 'sandbox-tmp'), { recursive: true, force: true });
+  });
+});
+
+
+describe('agent command isolation', () => {
+  it('rejects arbitrary commands if confinement is unavailable or initialization fails', () => {
+    for (const platform of ['linux', 'darwin']) {
+      expect(resolveAgentCommand({ platform, profileDir: '/dev/null', command: 'pwd && echo unsafe > file' })).toBeNull();
+    }
+  });
+  it.skipIf(!canRunRealSandboxTests)('keeps the writable roots independent of command cwd', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-work-'));
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-other-'));
+    try {
+      const request = { workspaceRoots: [root], mode: 'off', allowDiskImages: true };
+      const run = resolveAgentCommand({ profileDir: root, request, command: `echo ok > ${shellQuote(path.join(root, 'ok'))} && echo blocked > blocked` });
+      expect(run?.sandboxed).toBe(true);
+      expect(() => execFileSync('/bin/sh', ['-c', run!.command], { cwd: other, stdio: 'pipe' })).toThrow();
+      expect(fs.readFileSync(path.join(root, 'ok'), 'utf8')).toBe('ok\n');
+      expect(fs.existsSync(path.join(other, 'blocked'))).toBe(false);
+    } finally {
+      for (const dir of [root, other]) fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

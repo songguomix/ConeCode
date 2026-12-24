@@ -256,6 +256,36 @@ describe('Cache hit rate smoke test', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
   });
 
+  it.each([false, true])('keeps checklist updates append-only with goal=%s', async (goal) => {
+    const { useGoalStore } = await import('../../stores/goal.store');
+    setupStore(10000, gptModel);
+    if (goal) useGoalStore.getState().setGoal('conv1', 'Check the module');
+    try {
+      const update = (status: string) => toolCallResponse('update_todos', {
+        todos: [{ content: 'Check the module', status }],
+      }, status);
+      queued.push(update('in_progress'));
+      if (goal) queued.push(textResponse('Attempted.\n[GOAL_COMPLETE]'));
+      queued.push(update('completed'), toolCallResponse('read_file', { path: '/proj/src/mod0.ts' }, 'read'),
+        textResponse('Verified.\n[GOAL_COMPLETE]'));
+      await useChatStore.getState().sendMessage('Check the module', 'p1', gptModel.id);
+      const probe = new OpenAIWireProbe(baseConfig);
+      const wires = streamCalls.map(call => probe.wire({ ...call, model: call.modelId }));
+      expect(wires).toHaveLength(goal ? 5 : 4);
+      if (goal) expect(wires[2].messages.at(-1).content).toContain('Continue the active goal');
+      for (let i = 1; i < wires.length; i++) {
+        const previous = wires[i - 1].messages;
+        const prefix = i === 1 ? previous.slice(0, -1) : previous;
+        expect(wires[i].messages.slice(0, prefix.length)).toEqual(prefix);
+        expect(wires[i].tools).toEqual(wires[0].tools);
+        if (!goal || i !== 2) expect(wires[i].messages.at(-1).role).toBe('tool');
+      }
+      if (goal) expect(useGoalStore.getState().goals.conv1.status).toBe('completed');
+    } finally {
+      useGoalStore.getState().clearGoal('conv1');
+    }
+  });
+
   it('Scenario 1: OpenAI caches the open file without dropping context or fresh tool results', async () => {
     setupStore(10000);
     for (let i = 0; i < 4; i++) queued.push(toolCallResponse('read_file', { path: `/proj/src/mod${i}.ts` }, `c${i}`));
@@ -336,10 +366,17 @@ describe('Cache hit rate smoke test', () => {
     expect(followUp.messages.at(-1).content).toContain('Environment: macOS · 2026-11-24 10:03');
     expect(changed.messages.at(-1).content).toContain('Environment: macOS · 2026-11-24 10:05');
     expect(JSON.stringify(changed.messages)).toContain('// Updated editor file');
-    expect(JSON.stringify(changed.messages)).not.toContain('// Open editor file');
+    // The earlier editor snapshot stays verbatim in place so the whole prior
+    // history prefix remains cacheable; the tail snapshot supersedes it.
+    expect(changed.messages.slice(0, followUp.messages.length - 1)).toEqual(followUp.messages.slice(0, -1));
+    const editorMessages = changed.messages.filter((m: { content: unknown }) =>
+      typeof m.content === 'string' && m.content.includes('Open editor context'));
+    expect(editorMessages).toHaveLength(2);
+    expect(editorMessages[1].content).toContain('supersedes earlier open-editor snapshots');
+    expect(measureImplicitPrefixHit(followUp, changed).ratio).toBeGreaterThan(0.8);
   });
 
-  it.each([20, 10_500])('preserves recent GPT history when the editor changes after six replies of %i characters', async (size) => {
+  it.each([20, 10_500])('preserves full GPT prefix cache when the editor changes after six replies of %i characters', async (size) => {
     setupStore(10000, gptModel);
     const send = (index: number) => useChatStore.getState().sendMessage(`Turn ${index}`, 'p1', gptModel.id);
     for (let i = 0; i < 6; i++) {
@@ -353,14 +390,11 @@ describe('Cache hit rate smoke test', () => {
     const [prior, revised] = streamCalls.slice(-2).map((call) => probe.wire({
       model: call.modelId, messages: call.messages, tools: call.tools, conversationId: call.conversationId,
     }));
-    // Short replies may share the previous turn's editor snapshot. For a long
-    // reply the transcript takes priority and must match through the latest turn.
-    const lastReusable = prior.messages.findIndex((m: { content: unknown }) =>
-      m.content === (size > 10000 ? 'Turn 5' : 'Turn 4'));
-    expect(lastReusable).toBeGreaterThan(0);
-    expect(revised.messages.slice(0, lastReusable + 1)).toEqual(prior.messages.slice(0, lastReusable + 1));
-    expect(JSON.stringify(revised.messages)).not.toContain('// Open editor file');
-    expect(JSON.stringify(revised.messages)).toContain('// Revised file');
+    // Only the request-only environment tail may differ before the newly
+    // appended turn and updated editor snapshot.
+    expect(revised.messages.slice(0, prior.messages.length - 1)).toEqual(prior.messages.slice(0, -1));
+    expect(revised.messages.at(-2).content).toContain('// Revised file');
+    expect(measureImplicitPrefixHit(prior, revised).ratio).toBeGreaterThan(0.85);
   });
 
   it('keeps the GPT-5 prompt-mode tool prefix stable after reasoning', async () => {
@@ -413,6 +447,9 @@ describe('Cache hit rate smoke test', () => {
       toolChoice: call.toolChoice, conversationId: call.conversationId, reasoningEffort: call.reasoningEffort,
     }));
 
+    const attachment = wires[0].messages.flatMap((m: any) => m.content)
+      .find((part: any) => part.text?.includes('Keep the attached requirements visible.'));
+    expect(attachment?.cache_control).toEqual({ type: 'ephemeral' });
     const lastWire = wires[wires.length - 1];
     expect(lastWire.cache_control).toEqual({ type: 'ephemeral' });
     expect(JSON.stringify(lastWire.messages)).toContain('Keep the attached requirements visible.');
@@ -430,14 +467,16 @@ describe('Cache hit rate smoke test', () => {
     useChatStore.setState((state) => ({
       conversations: state.conversations.map((c) => ({ ...c, agentMode: 'rsi', rsi: defaultRsiState() })),
     }));
+    window.electronAPI.exec = { ...window.electronAPI.exec, run: async () => ({ success: true, stdout: 'passed', stderr: '', exitCode: 0 }) };
     queued = Array.from({ length: 4 }, (_, i) => toolCallResponse('read_file', { path: '/proj/src/mod' + i + '.ts' }, 'read' + i));
-    queued.push(toolCallResponse('ask_user', { question: 'Which target?' }, 'question'));
+    queued.push(toolCallResponse('exec', { command: 'npm test' }, 'verify'));
+    queued.push(textResponse('Verified.'));
     await useChatStore.getState().sendMessage('Inspect the modules.', 'p1', model.id, { rsiExecution: true });
     const probe = new OpenRouterWireProbe({ ...baseConfig, type: 'openrouter' });
     const wires = streamCalls.map((call) => probe.wire({
       model: 'anthropic/claude-sonnet-4', messages: call.messages, tools: call.tools, conversationId: call.conversationId,
     }));
-    expect(wires).toHaveLength(5);
+    expect(wires).toHaveLength(6);
     const last = wires[4];
     expect(last.session_id).toBe('conv1');
     expect(last.cache_control).toEqual({ type: 'ephemeral' });
@@ -452,6 +491,8 @@ describe('Cache hit rate smoke test', () => {
     for (let i = 0; i < 4; i++) queued.push(toolCallResponse('read_file', { path: `/proj/src/mod${i}.ts` }, `c${i}`, `thinking step ${i}`));
     queued.push(textResponse('done'));
 
+    const intent = '意图理解\n核心目标：读取四个模块';
+    queued[0].choices[0].message.content = intent;
     await useChatStore.getState().sendMessage('Read the 4 modules', 'p1', model.id);
 
     const probe = new AnthropicWireProbe({ ...baseConfig, type: 'anthropic', baseUrl: 'https://api.anthropic.com' });
@@ -463,6 +504,14 @@ describe('Cache hit rate smoke test', () => {
       }));
     }
 
+    const initial = wires[0].messages.flatMap((m: any) => m.content);
+    expect(initial.find((part: any) => part.text?.includes('// Open editor file'))?.cache_control)
+      .toEqual({ type: 'ephemeral' });
+    expect(initial.at(-1).cache_control).toBeUndefined();
+    const intentBlocks = wires[1].messages.at(-2).content;
+    expect(intentBlocks).toContainEqual({ type: 'text', text: intent });
+    expect(wires[2].messages.at(-4).content).toEqual(intentBlocks);
+    expect(wires[1].messages.at(-1).content.at(-1).cache_control).toEqual({ type: 'ephemeral' });
     const lastMessages = wires[wires.length - 1].messages;
     expect(JSON.stringify(lastMessages)).toContain('// Open editor file');
     const toolResult = lastMessages[lastMessages.length - 1];

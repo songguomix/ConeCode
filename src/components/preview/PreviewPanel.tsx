@@ -6,11 +6,12 @@ import {
 } from 'react-icons/fi';
 import { useWorkspaceStore, useLanguageStore, usePreviewStore, useUIStore } from '../../stores';
 import { DEVICE_SIZES, type DevicePreset, type BrowserTab } from '../../stores/preview.store';
-import { pickerScript, pickerStopScript, parsePick, pickToPrompt } from '../../core/preview/picker';
-import { formatPinPrompt, nextPinLabel, pinFromPointer, type AnnotatePin } from '../../core/preview/annotate';
+import { pickerScript, pickerStopScript, parsePick } from '../../core/preview/picker';
+import { formatPinPrompt, nextPinLabel, pinFromPointer } from '../../core/preview/annotate';
 import { setAgentWebview } from '../../core/preview/agentpage';
 import WorkbenchTabs from '../layout/WorkbenchTabs';
 import { outputErrors, errorPrompt } from '../../core/preview/output';
+import { selectLiveGuestIds, updateRecentIds } from '../../core/preview/liveGuests';
 
 // The built-in browser. Tabs, an address bar and history like any browser, but
 // its new-tab page lists the project's own dev server so previewing what the
@@ -101,6 +102,7 @@ const PreviewGuest = memo(function PreviewGuest({ id, url, register }: {
     ref={ref}
     src={initialUrl}
     partition="persist:conecode-preview"
+    webpreferences="backgroundThrottling=yes"
     style={{ width: '100%', height: '100%', display: 'inline-flex' }}
   />;
 });
@@ -108,7 +110,6 @@ const PreviewGuest = memo(function PreviewGuest({ id, url, register }: {
 const PreviewPanel = memo(function PreviewPanel() {
   const rootPath = useWorkspaceStore((s) => s.rootPath);
   const openFolder = useWorkspaceStore((s) => s.openFolder);
-  const setInputContent = useUIStore((s) => s.setInputContent);
   const { t } = useLanguageStore();
 
   const state = usePreviewStore((s) => s.state);
@@ -121,6 +122,11 @@ const PreviewPanel = memo(function PreviewPanel() {
   const tabs = usePreviewStore((s) => s.tabs);
   const activeTabId = usePreviewStore((s) => s.activeTabId);
   const picking = usePreviewStore((s) => s.picking);
+  const draftPins = usePreviewStore((s) => s.draftPins);
+  const addDraftPin = usePreviewStore((s) => s.addDraftPin);
+  const clearDraftPins = usePreviewStore((s) => s.clearDraftPins);
+  const addDraftElement = usePreviewStore((s) => s.addDraftElement);
+  const setDraftDetailOpen = usePreviewStore((s) => s.setDraftDetailOpen);
   // Selected one at a time (the actions are stable) so a chatty dev server
   // logging into the store doesn't re-render the whole panel.
   const detect = usePreviewStore((s) => s.detect);
@@ -139,7 +145,18 @@ const PreviewPanel = memo(function PreviewPanel() {
   const setTabTitle = usePreviewStore((s) => s.setTabTitle);
   const presentServer = usePreviewStore((s) => s.presentServer);
 
-  // Load a tab on first selection, then keep its guest for this panel session.
+  // Keep the active tab plus a small LRU warm set of guests alive; older
+  // background tabs unload their <webview> process and reload tab.url on return.
+  const [recentTabIds, setRecentTabIds] = useState<string[]>([activeTabId]);
+  useEffect(() => {
+    setRecentTabIds((prev) => updateRecentIds(prev, activeTabId));
+  }, [activeTabId]);
+  const liveGuestIds = useMemo(
+    () => selectLiveGuestIds(tabs, activeTabId, recentTabIds),
+    [tabs, activeTabId, recentTabIds],
+  );
+
+  // Load a tab on first selection; keep only a bounded warm set of guests.
   const webviews = useRef(new Map<string, WebviewEl>());
   const appliedReloads = useRef(new Map<string, BrowserTab['reloadRequest']>());
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -268,9 +285,9 @@ const PreviewPanel = memo(function PreviewPanel() {
     const onConsole = (e: any) => {
       const picked = parsePick(e?.message ?? '');
       if (picked) {
-        // The picker answers on the console channel; this is that answer, not
-        // something the page meant to log.
-        setInputContent(pickToPrompt(picked, t('previewPickedElement')));
+        // The picker answers on the console channel. Collapse into the
+        // composer's small icon badge instead of dumping HTML into textarea.
+        addDraftElement({ ...picked, id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 7)}` });
         setPicking(false);
         return;
       }
@@ -298,7 +315,7 @@ const PreviewPanel = memo(function PreviewPanel() {
       wv.removeEventListener('did-fail-load', onFail);
       wv.removeEventListener('console-message', onConsole);
     };
-  }, [activeTab?.id, activeTab?.mountUrl, appendLog, noteTabUrl, reloadWhenReady, setTabTitle, setInputContent, setPicking, t]);
+  }, [activeTab?.id, activeTab?.mountUrl, addDraftElement, appendLog, noteTabUrl, reloadWhenReady, setTabTitle, setPicking]);
 
   // Apply at most one refresh to the displayed guest, even if its files
   // changed several times while another tab was in front.
@@ -362,21 +379,17 @@ const PreviewPanel = memo(function PreviewPanel() {
   const statusColor = state === 'starting' ? 'bg-[var(--warning)] animate-pulse'
     : 'bg-[var(--error)]';
 
-  // Click-to-annotate: pin a coordinate on the preview and hand it to the chat
-  // composer (auto-filled) for a precise second pass.
+  // Click-to-annotate: pin a coordinate on the preview; pins collect in the
+  // composer's small icon badge and ride along when the user sends a prompt.
   const [annotateOn, setAnnotateOn] = useState(false);
-  const [pins, setPins] = useState<AnnotatePin[]>([]);
-  const setChatInput = useUIStore((s) => s.setInputContent);
 
   const onAnnotateClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!annotateOn) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const pin = pinFromPointer(e, rect, nextPinLabel(pins.length));
+    const pin = pinFromPointer(e, rect, nextPinLabel(draftPins.length));
     if (!pin) return;
-    const full: AnnotatePin = { ...pin, id: `pin-${Date.now()}` };
-    const next = [...pins, full];
-    setPins(next);
-    setChatInput(formatPinPrompt(full));
+    const full = { ...pin, id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` };
+    addDraftPin(full);
   };
   const statusLabel = state === 'running' ? t('previewRunning')
     : state === 'starting' ? t('previewStarting')
@@ -484,10 +497,10 @@ const PreviewPanel = memo(function PreviewPanel() {
         >
           <FiMapPin size={14} />
         </IconButton>
-        {pins.length > 0 && (
+        {draftPins.length > 0 && (
           <IconButton
             title={t('previewAnnotateClear')}
-            onClick={() => setPins([])}
+            onClick={clearDraftPins}
           >
             <FiTrash2 size={13} />
           </IconButton>
@@ -542,7 +555,7 @@ const PreviewPanel = memo(function PreviewPanel() {
         </div>
       </div>
 
-      {/* Visited pages stay mounted while only the active one is visible. */}
+      {/* Recent pages stay mounted (bounded LRU); colder tabs remount from tab.url. */}
       <div
         ref={viewportRef}
         className="flex-1 min-h-0 relative bg-[var(--bg-1)] border-t border-[var(--border)]"
@@ -557,7 +570,7 @@ const PreviewPanel = memo(function PreviewPanel() {
               // <webview> comes back blank.
               style={{ visibility: isActive ? 'visible' : 'hidden' }}
             >
-              {tab.mountUrl ? (isActive || webviews.current.has(tab.id)) && (
+              {tab.mountUrl ? liveGuestIds.has(tab.id) && (
                 <div
                   style={{
                     width: frame.width,
@@ -578,13 +591,13 @@ const PreviewPanel = memo(function PreviewPanel() {
                   {annotateOn && isActive && (
                     <div className="absolute inset-0 z-10 cursor-crosshair" onClick={onAnnotateClick} />
                   )}
-                  {isActive && pins.map((pin) => (
+                  {isActive && draftPins.map((pin) => (
                     <button
                       key={pin.id}
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setChatInput(formatPinPrompt(pin));
+                        setDraftDetailOpen(true);
                       }}
                       title={formatPinPrompt(pin)}
                       className="absolute z-20 -translate-x-1/2 -translate-y-full anim-pop"

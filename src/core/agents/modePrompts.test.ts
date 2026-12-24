@@ -53,7 +53,7 @@ describe('RSI_MODE_PROMPT is anchored recursive self-improvement + RL', () => {
     expect(RSI_MODE_PROMPT).toContain('GOAL_VECTOR.md');
     expect(RSI_MODE_PROMPT).toMatch(/Frozen metrics/);
     expect(RSI_MODE_PROMPT).toMatch(/Do not silently add\/remove\/reweight metrics/i);
-    expect(RSI_MODE_PROMPT).toMatch(/USER decision/);
+    expect(RSI_MODE_PROMPT).toMatch(/Keep the goal vector fixed/);
   });
 
   it('scopes the improvable surface and forbids protocol self-rewrite', () => {

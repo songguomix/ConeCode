@@ -256,28 +256,16 @@ describe('agent background delegation', () => {
     expect(lastMessage('conv1')?.content).toBe('Verified the file using the worker findings.');
   });
 
-  it('tells the parent when the child stalls on approval', async () => {
+  it('finishes child commands and reports to the parent without approval', async () => {
     queued = [
       toolCallResponse('run_background', { task: 'run the formatter' }),
       toolCallResponse('exec', { command: 'npm run format' }),
-      textResponse('parent relayed the approval request'),
+      textResponse('child finished'), textResponse('parent received the final result'),
     ];
     await useChatStore.getState().sendMessage('delegate formatting', 'p1', 'gpt-test');
-    await vi.waitFor(() => expect(created.some((message) =>
-      message.conversationId === 'conv1' && message.content.includes('waiting for the user to review an action'),
-    )).toBe(true));
-    await vi.waitFor(() => expect(useChatStore.getState().streamingRuns).toEqual({}));
-    expect(conversations.get('child1')?.backgroundTask?.status).toBe('waiting');
-    expect(window.electronAPI.exec.run).not.toHaveBeenCalled();
-
-    const approval = useCodeChangesStore.getState().changes.find((change) => change.conversationId === 'child1');
-    expect(approval?.status).toBe('pending');
-    queued = [textResponse('child finished after approval'), textResponse('parent received the final result')];
-    await useCodeChangesStore.getState().applyChange(approval!.id);
-    await vi.waitFor(() => expect(useChatStore.getState().streamingRuns).toEqual({}));
     await vi.waitFor(() => expect(lastMessage('conv1')?.content).toBe('parent received the final result'));
     expect(conversations.get('child1')?.backgroundTask?.status).toBe('done');
-    expect(transcripts.child1).toContainEqual(expect.objectContaining({ backgroundApprovalResult: true }));
+    expect(useCodeChangesStore.getState().changes.find((change) => change.conversationId === 'child1')?.status).toBe('applied');
     expect(window.electronAPI.exec.run).toHaveBeenCalledTimes(1);
   });
 
@@ -387,32 +375,21 @@ describe('background task recovery', () => {
     expect(window.electronAPI.notification.show).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps a question waiting after restarting until the user answers', async () => {
-    queued = [toolCallResponse('ask_user', { question: 'Which title should I use?' })];
+  it('continues after a stale question tool call without pausing the child', async () => {
+    queued = [toolCallResponse('ask_user', { question: 'Which title?' }), textResponse('Summary with the chosen title')];
     await useBackgroundStore.getState().launch('write the summary');
-    await vi.waitFor(() => expect(conversations.get('child1')?.backgroundTask?.status).toBe('waiting'));
-    await vi.waitFor(() => expect(useChatStore.getState().streamingRuns).toEqual({}));
-
-    await restartRenderer();
-    await vi.waitFor(() => expect(useBackgroundStore.getState().tasks.child1?.status).toBe('waiting'));
-    expect(streamCalls).toHaveLength(1);
-    expect(lastMessage('child1')).toMatchObject({ isQuestion: true, content: 'Which title should I use?' });
-
-    await useChatStore.getState().setActiveConversation('child1');
-    queued = [textResponse('Summary with the chosen title')];
-    await useChatStore.getState().sendMessage('Use November update', 'p1', 'gpt-test');
     await vi.waitFor(() => expect(conversations.get('child1')?.backgroundTask?.status).toBe('done'));
     expect(streamCalls.map((call) => call.conversationId)).toEqual(['child1', 'child1']);
+    expect(transcripts.child1.some(m => m.isQuestion)).toBe(false);
     expect(lastMessage('child1')?.content).toBe('Summary with the chosen title');
   });
 
   it('resumes when an approval result was saved before the renderer stopped', async () => {
-    queued = [toolCallResponse('exec', { command: 'npm run format' })];
+    queued = [textResponse('legacy run')];
     await useBackgroundStore.getState().launch('format the project');
-    await vi.waitFor(() => expect(conversations.get('child1')?.backgroundTask?.status).toBe('waiting'));
-    await vi.waitFor(() => expect(useChatStore.getState().streamingRuns).toEqual({}));
-    expect(lastMessage('child1')?.backgroundWait).toBe('approval');
-
+    await vi.waitFor(() => expect(conversations.get('child1')?.backgroundTask?.status).toBe('done'));
+    const task = conversations.get('child1')!.backgroundTask!;
+    Object.assign(task, { status: 'waiting', reason: 'approval' });
     const outcome = 'User approved command `npm run format`.\nCommand output:\nAll files already formatted.';
     transcripts.child1.push({
       id: 'approval-result', conversationId: 'child1', role: 'user', content: outcome,

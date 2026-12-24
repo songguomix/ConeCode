@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { parseSlashInput, matchCommands, findCommand, expandTemplate, BUILTIN_COMMANDS, type SlashCommand } from './commands';
+import { parseSlashInput, matchCommands, matchModeSwitchOptions, resolveSlashPalette, findCommand, expandTemplate, BUILTIN_COMMANDS, MODE_SWITCH_OPTIONS, type SlashCommand } from './commands';
+import { useLanguageStore } from '../stores/language.store';
 
 describe('parseSlashInput', () => {
   it('parses a bare command', () => {
@@ -31,6 +32,51 @@ describe('matchCommands', () => {
   it('includes custom commands', () => {
     const custom: SlashCommand[] = [{ name: 'deploy', description: 'ship it', kind: 'prompt', custom: true }];
     expect(matchCommands('de', custom).map((c) => c.name)).toEqual(['deploy']);
+  });
+});
+
+describe('mode slash options', () => {
+  it('matches modes by id prefix and localized label in the active locale', () => {
+    useLanguageStore.getState().setLocale('zh');
+    const t = (key: string) => useLanguageStore.getState().t(key);
+    expect(matchModeSwitchOptions('', t).map((o) => o.mode)).toEqual(['standard', 'goal']);
+    expect(matchModeSwitchOptions('sta', t).map((o) => o.mode)).toEqual(['standard']);
+    expect(matchModeSwitchOptions('目标', t).map((o) => o.mode)).toEqual(['goal']);
+    expect(matchModeSwitchOptions('标准', t).map((o) => o.mode)).toEqual(['standard']);
+    useLanguageStore.getState().setLocale('en');
+    expect(matchModeSwitchOptions('goal', t).map((o) => o.mode)).toEqual(['goal']);
+  });
+
+  it('keeps the mode picker open across `/mode ` and filters by localized query', () => {
+    useLanguageStore.getState().setLocale('zh');
+    const t = (key: string) => useLanguageStore.getState().t(key);
+    const root = resolveSlashPalette('/', [], t);
+    expect(root?.kind).toBe('commands');
+    const bareMode = resolveSlashPalette('/mode', [], t);
+    expect(bareMode?.kind === 'commands' ? bareMode.matches.map((m) => m.name) : []).toEqual(['mode', 'model']);
+    const openPicker = resolveSlashPalette('/mode ', [], t);
+    expect(openPicker?.kind).toBe('mode');
+    expect(openPicker && openPicker.kind === 'mode' ? openPicker.matches.map((m) => m.mode) : []).toEqual(['standard', 'goal']);
+    const filtered = resolveSlashPalette('/mode 目', [], t);
+    expect(filtered && filtered.kind === 'mode' ? filtered.matches.map((m) => m.mode) : []).toEqual(['goal']);
+    // Ordinary command arguments still close the palette.
+    expect(resolveSlashPalette('/goal 完成目标', [], t)).toBeNull();
+    expect(resolveSlashPalette('普通文本', [], t)).toBeNull();
+    useLanguageStore.getState().setLocale('en');
+  });
+
+  it('provides localized cmdMode and mode labels/hints in all four locales', () => {
+    for (const locale of ['en', 'zh', 'zhHant', 'ja'] as const) {
+      useLanguageStore.getState().setLocale(locale);
+      const t = (key: string) => useLanguageStore.getState().t(key);
+      expect(t('cmdMode')).not.toContain('standard |');
+      expect(t('cmdMode')).not.toBe('cmdMode');
+      for (const opt of MODE_SWITCH_OPTIONS) {
+        expect(t(opt.labelKey)).not.toBe(opt.labelKey);
+        expect(t(opt.hintKey)).not.toBe(opt.hintKey);
+      }
+    }
+    useLanguageStore.getState().setLocale('en');
   });
 });
 

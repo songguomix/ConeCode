@@ -1,5 +1,5 @@
 import { AGENT_MODES, type AgentMode } from './agents/modePrompts';
-import { BUILTIN_COMMANDS, expandTemplate, type SlashCommand } from './commands';
+import { BUILTIN_COMMANDS, MODE_SWITCH_OPTIONS, expandTemplate, type SlashCommand } from './commands';
 import { useChatStore, type SendMessageOptions } from '../stores/chat.store';
 import { useGoalStore } from '../stores/goal.store';
 import { useImageGenStore } from '../stores/imageGen.store';
@@ -14,8 +14,13 @@ export function conversationCommandNeedsModel(command: SlashCommand): boolean {
 }
 
 export function conversationCommandMode(args: string): AgentMode | undefined {
-  const mode = args.trim().toLowerCase() as AgentMode;
-  return AGENT_MODES.includes(mode) ? mode : undefined;
+  const raw = args.trim().toLowerCase();
+  if (!raw) return undefined;
+  const mode = raw as AgentMode;
+  if (AGENT_MODES.includes(mode)) return mode;
+  // Allow `/mode 标准` / `/mode 目標` style arguments in the active locale.
+  const { t } = useLanguageStore.getState();
+  return MODE_SWITCH_OPTIONS.find((opt) => t(opt.labelKey).trim().toLowerCase() === raw)?.mode;
 }
 
 /** Shared desktop and remote composer command execution. */

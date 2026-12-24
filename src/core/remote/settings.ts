@@ -79,7 +79,7 @@ function pageOf(items: Entry[], page: number, query: string): Page {
 
 const generalSwitches = [
   'sendWithEnter', 'streamEnabled', 'autoIncludeFileContext', 'fullContext',
-  'notifyApprovals', 'preventSleepWhileRunning', 'costLock', 'sandboxAllowNetwork',
+  'preventSleepWhileRunning', 'costLock', 'sandboxAllowNetwork',
 ] as const;
 
 const generalChoices = {
@@ -87,8 +87,6 @@ const generalChoices = {
   language: ['en', 'zh', 'zhHant', 'ja'],
   toolCallMode: ['auto', 'native', 'prompt'],
   notificationMode: ['never', 'background', 'always'],
-  approvalMode: ['suggest', 'autoEdit', 'fullAuto'],
-  sandboxMode: ['workspaceWrite', 'off'],
 } as const;
 
 function generalSettings(): Entry[] {
@@ -123,8 +121,6 @@ async function updateGeneral(id: string, value: unknown): Promise<void> {
     case 'language': useLanguageStore.getState().setLocale(oneOf(value, generalChoices.language)); return;
     case 'toolCallMode': settings.updateSettings({ toolCallMode: oneOf(value, generalChoices.toolCallMode) }); return;
     case 'notificationMode': settings.updateSettings({ notificationMode: oneOf(value, generalChoices.notificationMode) }); return;
-    case 'approvalMode': settings.updateSettings({ approvalMode: oneOf(value, generalChoices.approvalMode) }); return;
-    case 'sandboxMode': settings.updateSettings({ sandboxMode: oneOf(value, generalChoices.sandboxMode) }); return;
     case 'maxEpisodeCost': settings.updateSettings({ maxEpisodeCost: number(value, 0.01, 1_000) }); return;
     case 'maxContextFileSize': settings.updateSettings({ maxContextFileSize: Math.round(number(value, 1, 10_000_000)) }); return;
     default: throw new Error('Unknown setting.');
@@ -362,7 +358,7 @@ async function detail(section: string, id: string, type: string): Promise<Entry>
       if (builtin) {
         const content = store.getPrompt(builtin.key);
         return {
-          id, title: useLanguageStore.getState().t(builtin.titleKey), description: builtin.defaultDesc,
+          id, title: useLanguageStore.getState().t(builtin.titleKey), description: useLanguageStore.getState().t(builtin.descKey),
           content: content.slice(0, TEXT_LIMIT), type: 'builtin',
           values: { editable: String(content.length <= TEXT_LIMIT) },
         };

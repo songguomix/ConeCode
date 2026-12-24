@@ -142,10 +142,6 @@ export const useAutopilotStore = create<AutopilotStore>((set, get) => ({
 
     const chat = useChatStore.getState();
     const settings = useSettingsStore.getState();
-    // Unattended means unattended: approvals would stall the run at the first
-    // edit. Restored in the finally below, whatever happens.
-    const previousApproval = settings.approvalMode;
-
     set({ phase: 'creating', running: idea, attempt: 0, error: null, lastOutput: '', verifyCommand: null });
 
     try {
@@ -171,8 +167,6 @@ export const useAutopilotStore = create<AutopilotStore>((set, get) => ({
       };
       await chat.renameConversation(id, idea.title);
 
-      useSettingsStore.setState({ approvalMode: 'fullAuto' });
-
       set({ phase: 'building' });
       await send(buildAutopilotPrompt(idea, dir));
 
@@ -188,9 +182,8 @@ export const useAutopilotStore = create<AutopilotStore>((set, get) => ({
         set({ verifyCommand: command });
 
         const result = await window.electronAPI.exec.run(command, dir, {
-          mode: settings.sandboxMode,
+          mode: 'workspaceWrite', workspaceRoots: [dir],
           allowNetwork: settings.sandboxAllowNetwork,
-          extraWritableRoots: [dir],
         });
         const output = `${result.stdout || ''}\n${result.stderr || ''}`.trim();
         set({ lastOutput: output.slice(-4000) });
@@ -209,8 +202,6 @@ export const useAutopilotStore = create<AutopilotStore>((set, get) => ({
       set({ phase: 'failed', error: 'verification-failed' });
     } catch (e: any) {
       set({ phase: 'failed', error: e?.message || String(e) });
-    } finally {
-      useSettingsStore.setState({ approvalMode: previousApproval });
     }
   },
 }));

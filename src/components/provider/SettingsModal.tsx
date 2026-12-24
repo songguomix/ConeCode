@@ -1,3 +1,5 @@
+import { Personalization } from '../blocks/Personalization';
+import { FiLayout } from 'react-icons/fi';
 import { useState, useEffect, useRef, useId, type Dispatch, type SetStateAction } from 'react';
 import { FiX, FiPlus, FiEdit3, FiTrash2, FiCheck, FiServer, FiZap, FiRefreshCw, FiSliders, FiPackage, FiCpu, FiBell, FiBox, FiGlobe, FiFileText, FiDownload, FiMonitor, FiSun, FiMoon } from 'react-icons/fi';
 import { useUIStore, useProviderStore, useLanguageStore, useSettingsStore, useThemeStore, useUpdateStore, LOCALES } from '../../stores';
@@ -134,12 +136,14 @@ export default function SettingsModal() {
   const costLock = useSettingsStore((s) => s.costLock);
   const maxEpisodeCost = useSettingsStore((s) => s.maxEpisodeCost);
   const notificationMode = useSettingsStore((s) => s.notificationMode);
-  const notifyApprovals = useSettingsStore((s) => s.notifyApprovals);
   const preventSleepWhileRunning = useSettingsStore((s) => s.preventSleepWhileRunning);
+  const conversationPredictionEnabled = useSettingsStore((s) => s.conversationPredictionEnabled);
+  const settingsSaveError = useSettingsStore((s) => s.settingsSaveError);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
   const { locale, setLocale, t } = useLanguageStore();
   const { theme, setTheme } = useThemeStore();
   const appearanceLabel = useId();
+  const predictionDescriptionId = useId();
   const updateAvailable = useUpdateStore((s) => Boolean(s.result?.ok && s.result.updateAvailable));
 
   const TOOL_CALL_MODES = [
@@ -189,6 +193,7 @@ export default function SettingsModal() {
   // the old single column meant scrolling past MCP to reach a provider key.
   const SECTIONS = [
     { id: 'general', label: 'setGeneral', icon: <FiSliders size={14} /> },
+    { id: 'layout', label: 'layoutTitle', icon: <FiLayout size={14} /> },
     { id: 'providers', label: 'setProviders', icon: <FiServer size={14} /> },
     { id: 'prompts', label: 'setPrompts', icon: <FiFileText size={14} /> },
     { id: 'skills', label: 'skills', icon: <FiPackage size={14} /> },
@@ -197,7 +202,9 @@ export default function SettingsModal() {
     { id: 'mcp', label: 'mcpServers', icon: <FiZap size={14} /> },
     { id: 'updates', label: 'setUpdates', icon: <FiDownload size={14} /> },
   ] as const;
-  const [section, setSection] = useState<(typeof SECTIONS)[number]['id']>('general');
+  const pluginId = useUIStore((s) => s.settingsPluginId);
+  const [section, setSection] = useState<(typeof SECTIONS)[number]['id']>(pluginId ? 'plugins' : 'general');
+  useEffect(() => { if (pluginId) setSection('plugins'); }, [pluginId]);
   const currentSec = SECTIONS.find((s) => s.id === section) || SECTIONS[0];
 
   useEffect(() => {
@@ -271,6 +278,7 @@ export default function SettingsModal() {
             </div>
           ) : (
             <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-3.5">
+              {section === 'layout' && <Personalization />}
               {section === 'general' && (
               <>
                 <div className="divide-y divide-[var(--border)] rounded-2xl border border-[var(--border)] bg-[var(--bg-2)]">
@@ -396,6 +404,27 @@ export default function SettingsModal() {
                   </div>
                 </div>
 
+                <div className="bg-[var(--bg-2)] border border-[var(--border)] rounded-2xl shadow-2xs p-4">
+                  <label className="flex items-start gap-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={conversationPredictionEnabled}
+                      aria-describedby={predictionDescriptionId}
+                      onChange={(event) => updateSettings({ conversationPredictionEnabled: event.target.checked })}
+                      className="mt-0.5 accent-[var(--accent)] rounded"
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-semibold text-sm text-[var(--text-primary)]">{t('conversationPrediction')}</span>
+                      <span id={predictionDescriptionId} className="block mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
+                        {t('conversationPredictionHint')}
+                      </span>
+                    </span>
+                  </label>
+                </div>
+                {settingsSaveError && (
+                  <p role="alert" className="text-xs text-[var(--error)]">{t('settingsSaveFailed')}</p>
+                )}
+
                 {/* Group 3: 系统通知偏好 */}
                 <div className="bg-[var(--bg-2)] border border-[var(--border)] rounded-2xl shadow-2xs p-4">
                   <div className="flex flex-wrap items-center justify-between gap-4">
@@ -423,12 +452,6 @@ export default function SettingsModal() {
                     </div>
                   </div>
                   <div className="mt-3 pt-3 border-t border-[color-mix(in_srgb,var(--border)_60%,transparent)] flex flex-wrap gap-x-6 gap-y-2">
-                    <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
-                      <input type="checkbox" checked={notifyApprovals}
-                        onChange={(event) => updateSettings({ notifyApprovals: event.target.checked })}
-                        className="accent-[var(--accent)] rounded" />
-                      {t('notifyApprovals')}
-                    </label>
                     <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                       <input type="checkbox" checked={preventSleepWhileRunning}
                         onChange={(event) => updateSettings({ preventSleepWhileRunning: event.target.checked })}
@@ -498,7 +521,7 @@ export default function SettingsModal() {
             )}
 
             {section === 'plugins' && (
-              <SettingsPlugins t={t} />
+              <SettingsPlugins key={pluginId} t={t} initialId={pluginId} />
             )}
 
             {section === 'memory' && (

@@ -118,7 +118,7 @@ describe('autopilot: one click, no further input', () => {
 
     await useAutopilotStore.getState().run(idea, 'p1', 'm1');
 
-    expect(approvalDuringRun, 'must not stop for approvals mid-build').toBe('fullAuto');
+    expect(approvalDuringRun).toBe('suggest');
     expect(useSettingsStore.getState().approvalMode, 'must be restored afterwards').toBe('suggest');
   });
 

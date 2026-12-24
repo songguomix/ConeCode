@@ -13,15 +13,21 @@ beforeEach(() => {
   usePluginStore.setState({ disabled: [] });
 });
 describe('AI GitHub push confirmation', () => {
-  it('waits for confirmation and freezes source and chosen destination', async () => {
+  it('asks the user in the AI chat first without pushing or popups, then pushes after confirmed=true', async () => {
     const push = vi.spyOn(useMarketStore.getState(), 'pushRepo').mockResolvedValue({ ok: true, message: 'pushed' });
-    const result = runGithubPushText('fix');
-    await vi.waitFor(() => expect(useGithubPushStore.getState().pending?.root).toBe('/original'));
+    const confirmSpy = vi.fn(() => true);
+    (globalThis as any).window = { confirm: confirmSpy };
+    const first = await runGithubPushText('fix', undefined, { repo: 'new/target' });
+    expect(first).toContain('CONFIRMATION_REQUIRED');
+    expect(first).toContain('new/target');
+    expect(first).toContain('whether to upload/push');
     expect(push).not.toHaveBeenCalled();
+    expect(confirmSpy).not.toHaveBeenCalled();
+
     useWorkspaceStore.setState({ rootPath: '/other' });
-    useGithubPushStore.getState().confirm('https://github.com/new/target.git');
-    expect(await result).toBe('pushed');
+    expect(await runGithubPushText('fix', '/original', { repo: 'new/target', confirmed: true })).toBe('pushed');
     expect(push).toHaveBeenCalledWith('fix', { root: '/original', repo: 'new/target' });
+    expect(useGithubPushStore.getState().pending).toBeNull();
   });
   it('does not push on cancellation or invalid input', async () => {
     const push = vi.spyOn(useMarketStore.getState(), 'pushRepo').mockResolvedValue({ ok: true, message: 'pushed' });

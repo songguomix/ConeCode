@@ -519,11 +519,13 @@ export const useMemoryV2Store = create<MemoryV2State>((set, get) => ({
         // New activity in a session makes it eligible for a later session-end pass.
         endedSessions.delete(sessionId);
       }
-      const records = await service.beginTask(taskText, { projectId });
+      const [records, wiki] = await Promise.all([
+        service.beginTask(taskText, { projectId }),
+        get().refreshWikiContext(taskText),
+      ]);
       if (revision !== projectRevision || projectChanging) return { records: '', wiki: '' };
       set({ contextBlock: records, hits: service.getLastHits() });
-      const wiki = await get().refreshWikiContext(taskText);
-      return revision === projectRevision && !projectChanging ? { records, wiki } : { records: '', wiki: '' };
+      return { records, wiki };
     } catch { return { records: '', wiki: '' }; }
   },
 
@@ -535,8 +537,10 @@ export const useMemoryV2Store = create<MemoryV2State>((set, get) => ({
     const revision = projectRevision;
     try {
       const scope = get().projectId || 'default';
-      const result = await loadWikiContext(dreamStorage(), scope, taskText);
-      const last = await readLastDream(dreamStorage(), scope);
+      const [result, last] = await Promise.all([
+        loadWikiContext(dreamStorage(), scope, taskText),
+        readLastDream(dreamStorage(), scope),
+      ]);
       if (revision !== projectRevision || projectChanging) return '';
       set({
         wikiContext: result.block,

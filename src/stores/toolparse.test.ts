@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   extractFileActions, extractToolActionEntries, normalizeToolCalls, normalizeBareJsonActions,
-  scanBalancedJson, extractThink, shouldAutoApprove, toolCallToAction,
+  scanBalancedJson, extractThink, toolCallToAction,
 } from './chat.store';
 
 const fence = (obj: unknown) => '```json\n' + JSON.stringify(obj) + '\n```';
@@ -175,28 +175,5 @@ describe('the computer tool survives the action-name collision', () => {
   it('leaves every other tool mapping alone', () => {
     const action = unwrap(toolCallToAction({ name: 'read_file', arguments: { path: '/tmp/x' } }));
     expect(action).toEqual({ action: 'read_file', path: '/tmp/x' });
-  });
-});
-
-describe('shouldAutoApprove', () => {
-  it('suggest never auto-approves', () => {
-    expect(shouldAutoApprove('suggest', 'edit')).toBe(false);
-    expect(shouldAutoApprove('suggest', 'exec')).toBe(false);
-  });
-  it('autoEdit auto-approves file edits but still asks for exec/delete', () => {
-    expect(shouldAutoApprove('autoEdit', 'edit')).toBe(true);
-    expect(shouldAutoApprove('autoEdit', 'rename')).toBe(true);
-    expect(shouldAutoApprove('autoEdit', 'copy')).toBe(true);
-    expect(shouldAutoApprove('autoEdit', 'exec')).toBe(false);
-    expect(shouldAutoApprove('autoEdit', 'delete')).toBe(false);
-  });
-  it('fullAuto auto-approves everything', () => {
-    expect(shouldAutoApprove('fullAuto', 'exec')).toBe(true);
-    expect(shouldAutoApprove('fullAuto', 'delete')).toBe(true);
-  });
-  it('only lets computer control run unattended on fullAuto', () => {
-    expect(shouldAutoApprove('suggest', 'computer')).toBe(false);
-    expect(shouldAutoApprove('autoEdit', 'computer')).toBe(false);
-    expect(shouldAutoApprove('fullAuto', 'computer')).toBe(true);
   });
 });

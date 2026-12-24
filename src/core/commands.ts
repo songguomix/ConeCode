@@ -5,7 +5,24 @@
 // <workspace>/.conecode/commands/*.md (filename = command, body = prompt
 // template, with $ARGUMENTS substituted) — see workspace.store.ts.
 
+import type { AgentMode } from './agents/modePrompts';
+
 export type SlashCommandKind = 'client' | 'prompt';
+
+// Agent modes switchable from the `/mode` palette (same set as the old composer pill).
+export const MODE_SWITCH_OPTIONS: { mode: AgentMode; labelKey: string; hintKey: string }[] = [
+  { mode: 'standard', labelKey: 'agentModeStandard', hintKey: 'agentModeStandardHint' },
+  { mode: 'goal', labelKey: 'agentModeGoal', hintKey: 'agentModeGoalHint' },
+];
+
+// Match by mode id (standard/goal) or the localized mode label in the current locale.
+export function matchModeSwitchOptions(query: string, t: (key: string) => string) {
+  const q = query.trim().toLowerCase();
+  if (!q) return MODE_SWITCH_OPTIONS;
+  return MODE_SWITCH_OPTIONS.filter((opt) =>
+    opt.mode.startsWith(q) || t(opt.labelKey).toLowerCase().includes(q),
+  );
+}
 
 export interface SlashCommand {
   name: string;
@@ -72,6 +89,29 @@ export function findCommand(name: string, customs: SlashCommand[]): SlashCommand
 export function matchCommands(prefix: string, customs: SlashCommand[]): SlashCommand[] {
   const p = prefix.toLowerCase();
   return [...BUILTIN_COMMANDS, ...customs].filter((c) => c.name.toLowerCase().startsWith(p));
+}
+
+export type SlashPaletteState =
+  | { kind: 'commands'; matches: SlashCommand[] }
+  | { kind: 'mode'; matches: typeof MODE_SWITCH_OPTIONS };
+
+// Resolve the composer's `/` palette from the raw draft. `/mode` (with an
+// optional space/query after it) opens the mode sub-picker instead of closing
+// on whitespace like ordinary command arguments do.
+export function resolveSlashPalette(
+  input: string,
+  customCommands: SlashCommand[],
+  t: (key: string) => string,
+): SlashPaletteState | null {
+  if (!input.startsWith('/') || input.includes('\n')) return null;
+  const body = input.slice(1);
+  const spaceMatch = body.match(/\s/);
+  if (!spaceMatch || spaceMatch.index === undefined) {
+    return { kind: 'commands', matches: matchCommands(body, customCommands) };
+  }
+  const name = body.slice(0, spaceMatch.index).toLowerCase();
+  if (name !== 'mode') return null;
+  return { kind: 'mode', matches: matchModeSwitchOptions(body.slice(spaceMatch.index + 1), t) };
 }
 
 // Expand a 'prompt' command's template with the user's arguments.

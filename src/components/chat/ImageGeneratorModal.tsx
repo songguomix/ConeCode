@@ -14,8 +14,7 @@ import {
   FiEye,
   FiEyeOff,
   FiTrash2,
-  FiChevronDown,
-  FiChevronUp,
+  FiChevronRight,
 } from 'react-icons/fi';
 import SparklesIcon from '../common/SparklesIcon';
 import { useImageGenStore } from '../../stores/imageGen.store';
@@ -391,7 +390,7 @@ export default function ImageGeneratorModal() {
                     <FiSliders size={12} />
                     {t('advancedOptions')}
                   </span>
-                  {showAdvanced ? <FiChevronUp size={14} /> : <FiChevronDown size={14} />}
+                  <FiChevronRight size={14} aria-hidden="true" className={`shrink-0 transition-transform duration-200 ${showAdvanced ? 'rotate-90' : ''}`} />
                 </button>
 
                 {showAdvanced && (
@@ -662,7 +661,7 @@ export default function ImageGeneratorModal() {
                         className="text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors flex items-center gap-1 font-medium"
                       >
                         <span>{showRevised ? t('collapseRevisedPrompt') : t('expandRevisedPrompt')}</span>
-                        {showRevised ? <FiChevronUp size={12} /> : <FiChevronDown size={12} />}
+                        <FiChevronRight size={12} aria-hidden="true" className={`shrink-0 transition-transform duration-200 ${showRevised ? 'rotate-90' : ''}`} />
                       </button>
                       {showRevised && (
                         <div className="p-3 rounded-xl bg-[var(--bg-2)] border border-[var(--glass-border)] text-[var(--text-secondary)] italic leading-relaxed text-[13px] font-serif">

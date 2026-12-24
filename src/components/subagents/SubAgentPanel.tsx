@@ -3,6 +3,8 @@ import { FiArrowLeft, FiChevronRight, FiMessageSquare, FiUsers, FiX } from 'reac
 import { useChatStore, useLanguageStore, useUIStore } from '../../stores';
 import { useSubAgentHistory } from '../../stores/subAgents.store';
 import type { SubAgentRun } from '../../types/subAgent.types';
+import { useBackgroundStore, type BackgroundTask } from '../../stores/background.store';
+import { BackgroundTaskStatusIcon, backgroundTaskStatusKey } from '../background/backgroundTaskPresentation';
 import MessageContent from '../chat/MessageContent';
 
 const statusLabels: Record<SubAgentRun['status'], string> = {
@@ -67,10 +69,18 @@ const Transcript = memo(function Transcript({ run }: { run: SubAgentRun }) {
   );
 });
 
-const RunRow = memo(function RunRow({ id, task, startedAt, status, time, select }: Pick<SubAgentRun, 'id' | 'task' | 'startedAt' | 'status'> & {
+type PanelTask = Pick<SubAgentRun, 'id' | 'task' | 'startedAt' | 'conversationId'> & (
+  | { status: SubAgentRun['status']; background?: never }
+  | { status?: never; background: BackgroundTask }
+);
+
+const RunRow = memo(function RunRow({ run, time, select }: {
+  run: PanelTask;
   time: Intl.DateTimeFormat;
   select: (id: string) => void;
 }) {
+  const { t } = useLanguageStore();
+  const { id, task, startedAt } = run;
   return (
     <li className="[content-visibility:auto] [contain-intrinsic-height:auto_80px]">
       <button type="button" onClick={() => select(id)} title={task}
@@ -78,7 +88,11 @@ const RunRow = memo(function RunRow({ id, task, startedAt, status, time, select 
         <span className="min-w-0 flex-1">
           <span className="line-clamp-2 text-sm font-medium text-[var(--text-primary)] [overflow-wrap:anywhere]">{task}</span>
           <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-            <RunStatus status={status} />
+            {run.background ? (
+              <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                <BackgroundTaskStatusIcon task={run.background} size={12} />{t(backgroundTaskStatusKey(run.background))}
+              </span>
+            ) : <RunStatus status={run.status} />}
             <time className="text-[11px] text-[var(--text-muted)]">{time.format(startedAt)}</time>
           </span>
         </span>
@@ -93,25 +107,39 @@ export default function SubAgentPanel() {
   const close = useUIStore((s) => s.closeSubAgents);
   const conversations = useChatStore((s) => s.conversations);
   const { runs, loading, error, reload } = useSubAgentHistory();
+  const background = useBackgroundStore((s) => s.tasks);
+  const jump = useBackgroundStore((s) => s.jump);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => { dialog.current?.showModal(); }, []);
 
   const titles = useMemo(() => new Map(conversations.map((c) => [c.id, c.title])), [conversations]);
-  const selected = selectedId === null ? undefined : runs.find((run) => run.id === selectedId && titles.has(run.conversationId));
+  const visibleRuns = useMemo(() => runs.filter((run) => run.status === 'running' || titles.has(run.conversationId)), [runs, titles]);
+  const selected = selectedId === null ? undefined : visibleRuns.find((run) => run.id === selectedId);
   const showingList = !selected;
   const groups = useMemo(() => {
-    const byConversation = new Map<string, SubAgentRun[]>();
+    const byConversation = new Map<string, PanelTask[]>();
     if (!showingList) return byConversation;
-    for (const run of [...runs].sort((a, b) => b.startedAt - a.startedAt)) {
-      if (!titles.has(run.conversationId)) continue;
+    const tasks: PanelTask[] = [...visibleRuns];
+    for (const child of Object.values(background)) {
+      if (!child.parentConversationId) continue;
+      tasks.push({
+        id: child.conversationId, conversationId: child.parentConversationId,
+        task: child.initialPrompt || child.title, startedAt: child.startedAt, background: child,
+      });
+    }
+    for (const run of tasks.sort((a, b) => b.startedAt - a.startedAt)) {
       const existing = byConversation.get(run.conversationId);
       if (existing) existing.push(run);
       else byConversation.set(run.conversationId, [run]);
     }
     return byConversation;
-  }, [runs, titles, showingList]);
+  }, [visibleRuns, showingList, background]);
+  const openBackground = (id: string) => {
+    jump(id);
+    close();
+  };
   const time = useMemo(() => new Intl.DateTimeFormat(locale === 'zhHant' ? 'zh-Hant' : locale, {
     year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
   }), [locale]);
@@ -155,10 +183,10 @@ export default function SubAgentPanel() {
                 <section key={conversationId}>
                   <h3 className="mb-1 flex items-center gap-2 px-2 text-xs font-medium text-[var(--text-secondary)]">
                     <FiMessageSquare size={13} aria-hidden="true" className="shrink-0" />
-                    <span className="truncate" title={titles.get(conversationId)}>{titles.get(conversationId)}</span>
+                    <span className="truncate" title={titles.get(conversationId)}>{titles.get(conversationId) || t('newChat')}</span>
                   </h3>
                   <ul>{children.map((run) => (
-                    <RunRow key={run.id} id={run.id} status={run.status} task={run.task} startedAt={run.startedAt} time={time} select={setSelectedId} />
+                    <RunRow key={run.id} run={run} time={time} select={run.background ? openBackground : setSelectedId} />
                   ))}</ul>
                 </section>
               ))}

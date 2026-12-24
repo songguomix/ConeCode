@@ -4,6 +4,12 @@
 // Installing one copies it to disk as a normal SKILL.md, which the user can then
 // edit freely; nothing here is privileged over a hand-written skill.
 
+import { PLANNING_SKILLS } from './planning';
+import { DATA_SKILLS } from './data';
+import { DELIVERY_SKILLS } from './delivery';
+import { DESKTOP_SKILLS } from './desktop';
+import { AGENT_SKILLS } from './agents';
+
 export interface CatalogSkill {
   id: string;
   name: string;
@@ -268,7 +274,7 @@ Never trade clarity for speed without a measurement proving the trade was worth 
 2. **改动面**：改哪些文件、调用方在哪、沿用哪些现有约定——先读代码再写方案。
 3. **失败路径**：空输入、越界、超时、无权限时各自的行为。
 4. **验证方式**：跑什么命令、加什么用例能证明它对。
-出口条件：能一口气讲清"为什么这样改"。讲不清，或方案与需求冲突 → 先 ask_user 确认，不动代码。
+出口条件：能一口气讲清"为什么这样改"。讲不清，或方案与需求冲突 → 依据项目证据选择最小可行方案，说明必要假设。
 
 ## G2 实现
 - 只做方案内的最小改动；要偏离，先更新方案再改代码。
@@ -289,7 +295,7 @@ Never trade clarity for speed without a measurement proving the trade was worth 
   {
     id: 'perf-monitor',
     name: '性能巡检',
-    description: 'Check ConeCode itself for performance defects and report with evidence, without fixing anything. Use when asked about slowness, freezes, memory growth, suspected performance problems, or when verifying a new software version.',
+    description: 'Inspect ConeCode performance and report evidence without making changes. Use when checking slowness, freezes, memory growth, other performance issues or a new software version.',
     tags: ['diagnostics'],
     body: `# 性能巡检
 
@@ -376,6 +382,11 @@ Never trade clarity for speed without a measurement proving the trade was worth 
 - **新人三步**：先读哪三个文件能最快上手。
 看不懂的目录写"未确认"，不许编职责。`,
   },
+  ...PLANNING_SKILLS,
+  ...DATA_SKILLS,
+  ...DELIVERY_SKILLS,
+  ...DESKTOP_SKILLS,
+  ...AGENT_SKILLS,
 ];
 
 export function findBuiltin(id: string): CatalogSkill | undefined {

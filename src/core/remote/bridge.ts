@@ -17,7 +17,6 @@ import { useWorkspaceStore } from '../../stores/workspace.store';
 import { useSettingsStore } from '../../stores/settings.store';
 import type { CodeChange } from '../../stores/codeChanges.store';
 import { activeInstallLabel, isHolding, useInstallGateStore } from '../../stores/installGate.store';
-import { remoteQuestion } from './questionScope';
 import { requestRsiAction } from './rsiControl';
 import { useUIStore } from '../../stores/ui.store';
 import { activateWorkspaceView } from '../workspace/activateView';
@@ -32,9 +31,9 @@ import { remoteImageStudio } from './imageStudio';
 import { handleWorkspaceControl } from './workspaceControl';
 import { conversationPage, remoteImageAttachments, remoteMessageImage } from './conversation';
 
-const pendingAnswers = new Set<string>();
+import { changesForActiveConversation } from './approvalScope';
+
 const pendingSends = new Set<string | null>();
-import { bulkApprovableChanges, changesForActiveConversation } from './approvalScope';
 
 function currentChanges(): CodeChange[] {
   const chat = useChatStore.getState();
@@ -48,7 +47,7 @@ function currentChanges(): CodeChange[] {
 function conversationBusy(conversationId: string | null): boolean {
   const chat = useChatStore.getState();
   return pendingSends.has(null) || pendingSends.has(conversationId) ||
-    !!(conversationId && (chat.streamingRuns[conversationId] || chat.messageEdits[conversationId] || pendingAnswers.has(conversationId))) ||
+    !!(conversationId && (chat.streamingRuns[conversationId] || chat.messageEdits[conversationId])) ||
     isHolding(useInstallGateStore.getState().jobs);
 }
 
@@ -91,7 +90,6 @@ function buildSnapshot() {
   // conversation that currently has a run.
   const runningIds = Object.keys(chat.streamingRuns);
   const activeRun = chat.activeConversationId ? chat.streamingRuns[chat.activeConversationId] : undefined;
-  const question = remoteQuestion(chat.messages, chat.activeConversationId);
   const activeConversation = chat.conversations.find((c) => c.id === chat.activeConversationId);
   const installLabel = activeInstallLabel(useInstallGateStore.getState().jobs);
   const { t } = useLanguageStore.getState();
@@ -141,7 +139,7 @@ function buildSnapshot() {
     })),
     model: model ? { id: model.id, name: model.name, providerId: model.providerId } : null,
     reasoningEffort: chat.reasoningEffort,
-    capabilities: ['uuRemote', 'workModes', 'queue', 'renameConversation', 'changeDetail', 'questions', 'remoteSettings', 'workspaceViews', 'rsiControls', 'conversationActions', 'conversationImages', 'workspaceControl', 'remoteWork', 'remoteImageStudio', 'remoteDesktopPanel'],
+    capabilities: ['uuRemote', 'workModes', 'queue', 'renameConversation', 'changeDetail', 'remoteSettings', 'workspaceViews', 'rsiControls', 'conversationActions', 'conversationImages', 'workspaceControl', 'remoteWork', 'remoteImageStudio', 'remoteDesktopPanel'],
     error: chat.error,
     planMessageId: currentPlan()?.id ?? null,
     goal,
@@ -153,11 +151,7 @@ function buildSnapshot() {
     isEditingMessage: !!(chat.activeConversationId && chat.messageEdits[chat.activeConversationId]),
     canContinue: !!chat.activeConversationId && chat.continuableConvId === chat.activeConversationId &&
       !activeRun && !chat.messageEdits[chat.activeConversationId] && installLabel === null,
-    question: question ? {
-      id: question.id, conversationId: question.conversationId, content: question.content,
-      options: question.questionOptions || [],
-      canReply: !conversationBusy(question.conversationId),
-    } : null,
+    question: null,
     viewMode: chat.agentMode === 'rsi' ? 'rsi' : useUIStore.getState().viewMode,
     rsi: rsi ? {
       ...rsi,
@@ -206,13 +200,11 @@ function structuralSig(): string {
     chat.agentMode, chat.planMode, chat.reviewMode, chat.error,
     useUIStore.getState().viewMode,
     JSON.stringify(chat.conversations.find((c) => c.id === chat.activeConversationId)?.rsi || null),
-    lastMsg?.isQuestion, JSON.stringify(lastMsg?.questionOptions || []),
     activeInstallLabel(useInstallGateStore.getState().jobs),
     chat.continuableConvId,
     JSON.stringify(chat.activeConversationId ? useGoalStore.getState().goals[chat.activeConversationId] : null),
     JSON.stringify(chat.activeConversationId ? chat.streamingRuns[chat.activeConversationId]?.retry : null),
     !!(chat.activeConversationId && chat.messageEdits[chat.activeConversationId]),
-    !!(chat.activeConversationId && pendingAnswers.has(chat.activeConversationId)),
     pendingSends.has(null) || pendingSends.has(chat.activeConversationId),
     JSON.stringify(chat.activeConversationId ? chat.queuedMessages[chat.activeConversationId]?.map(
       ({ id, steer, steerError }) => [id, steer, steerError],
@@ -324,29 +316,13 @@ async function handleCommand(cmd: any) {
       }
       break;
     }
-    case 'answerQuestion': {
-      const question = remoteQuestion(chat.messages, chat.activeConversationId);
-      if (!question || cmd.id !== question.id || cmd.conversationId !== question.conversationId ||
-        typeof cmd.text !== 'string' || !cmd.text.trim() || cmd.text.length > 16_384 ||
-        conversationBusy(question.conversationId)) {
-        reply(cmd.reqId, { ok: false });
-        break;
-      }
-      const model = useModelStore.getState().getSelectedModel();
-      const providerId = question.providerId || model?.providerId;
-      const modelId = question.modelId || model?.id;
-      if (!providerId || !modelId) { reply(cmd.reqId, { ok: false }); break; }
-      pendingAnswers.add(question.conversationId);
-      publishSoon();
-      reply(cmd.reqId, { ok: true });
-      try {
-        await chat.sendMessage(cmd.text.trim(), providerId, modelId, { keepComposerImages: true });
-      } finally {
-        pendingAnswers.delete(question.conversationId);
-        publishSoon();
-      }
+    case 'answerQuestion':
+    case 'approve':
+    case 'reject':
+    case 'approveAll':
+    case 'rejectAll':
+      if (cmd.reqId) reply(cmd.reqId, { ok: false, error: 'This client executes tools automatically.' });
       break;
-    }
     case 'rsiControl': {
       if (chat.agentMode !== 'rsi' || cmd.conversationId !== chat.activeConversationId ||
         (cmd.action !== 'start' && cmd.action !== 'stop')) { reply(cmd.reqId, { ok: false }); break; }
@@ -624,29 +600,6 @@ async function handleCommand(cmd: any) {
         chat.setReasoningEffort(cmd.value);
       }
       break;
-    case 'approve':
-      if (cmd.id && currentChanges().some((change) => change.id === cmd.id && change.status === 'pending')) {
-        await changes.applyChange(cmd.id);
-      }
-      break;
-    case 'reject':
-      if (cmd.id && currentChanges().some((change) => change.id === cmd.id && change.status === 'pending')) {
-        await changes.revertChange(cmd.id);
-      }
-      break;
-    case 'approveAll': {
-      // Commands always remain one-by-one decisions, just like the desktop
-      // approval dialog. Bulk approval is for file changes in this chat only.
-      const pending = bulkApprovableChanges(currentChanges());
-      for (const c of pending) await useCodeChangesStore.getState().applyChange(c.id);
-      break;
-    }
-    case 'rejectAll': {
-      const pending = bulkApprovableChanges(currentChanges());
-      for (const c of pending) await useCodeChangesStore.getState().revertChange(c.id);
-      break;
-    }
-
     // ---- File browser / editor / terminal (request → reply by reqId) ----
     case 'workspaceControl':
       if (cmd.reqId) await handleWorkspaceControl(cmd, (data) => reply(cmd.reqId, data));
@@ -692,7 +645,7 @@ async function handleCommand(cmd: any) {
       const settings = useSettingsStore.getState();
       const r = command
         ? await (window as any).electronAPI?.exec?.run(command, cwd, {
-            mode: settings.sandboxMode,
+            mode: 'workspaceWrite', workspaceRoots: useWorkspaceStore.getState().allRoots(),
             allowNetwork: settings.sandboxAllowNetwork,
           })
         : { success: false, stdout: '', stderr: 'empty command', exitCode: 1 };

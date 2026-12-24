@@ -70,8 +70,8 @@ function IconTile({ icon, size = 'w-10 h-10' }: { icon: string; size?: string })
  * creation, market sync — no skill recording), and one detail view each.
  * Skills stay a separate system; plugins only link to them by skillId.
  */
-export default function SettingsPlugins({ t }: { t: (k: string) => string }) {
-  const [view, setView] = useState<View>({ kind: 'list' });
+export default function SettingsPlugins({ t, initialId }: { t: (k: string) => string; initialId?: string }) {
+  const [view, setView] = useState<View>(initialId ? { kind: 'detail', id: initialId } : { kind: 'list' });
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<Chip>('all');
   const [addOpen, setAddOpen] = useState(false);
@@ -141,9 +141,10 @@ export default function SettingsPlugins({ t }: { t: (k: string) => string }) {
               <div className="relative">
                 <button
                   onClick={() => setAddOpen((v) => !v)}
+                  aria-expanded={addOpen}
                   className="h-8 px-3 rounded-xl bg-[var(--accent)] text-on-solid text-xs font-medium flex items-center gap-1.5 hover:opacity-95 shadow-2xs transition-all cursor-pointer"
                 >
-                  <FiPlus size={13} /> {t('pluginAdd')} <FiChevronDown size={12} />
+                  <FiPlus size={13} className="shrink-0" /> {t('pluginAdd')} <FiChevronDown size={12} aria-hidden="true" className={`shrink-0 transition-transform duration-200 ${addOpen ? 'rotate-180' : ''}`} />
                 </button>
                 {addOpen && (
                   <>

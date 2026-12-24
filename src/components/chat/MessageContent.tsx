@@ -3,7 +3,7 @@ import { activityKind } from './workProcess';
 import { memo, useMemo, useState, type ReactNode } from 'react';
 import {
   FiBookOpen, FiFileText, FiFolder, FiEdit3, FiFilePlus, FiFolderPlus, FiTrash2,
-  FiMove, FiCopy, FiTerminal, FiExternalLink, FiInfo, FiHelpCircle, FiCheck,
+  FiMove, FiCopy, FiTerminal, FiExternalLink, FiInfo, FiCheck,
   FiSearch, FiList, FiCheckSquare, FiGitBranch, FiGlobe, FiUsers, FiZap, FiDownload, FiPackage, FiImage, FiUploadCloud, FiCamera,
 } from 'react-icons/fi';
 import { useLanguageStore } from '../../stores';
@@ -107,7 +107,6 @@ function actionMeta(a: AnyAction): { icon: ReactNode; verbKey: string; detail: s
     case 'open_app': return { icon: <FiExternalLink size={13} />, verbKey: 'openApp', detail: a.name || '' };
     case 'open_path': return { icon: <FiExternalLink size={13} />, verbKey: 'open', detail: base(a.path) };
     case 'system_info': return { icon: <FiInfo size={13} />, verbKey: 'systemInfo', detail: '' };
-    case 'ask_user': return { icon: <FiHelpCircle size={13} />, verbKey: 'question', detail: '' };
     case 'update_todos': return { icon: <FiCheckSquare size={13} />, verbKey: 'todos', detail: Array.isArray(a.todos) ? `${a.todos.filter((x: any) => x?.status === 'completed').length}/${a.todos.length}` : '' };
     case 'git_status': return { icon: <FiGitBranch size={13} />, verbKey: 'gitStatus', detail: '' };
     case 'git_diff': return { icon: <FiGitBranch size={13} />, verbKey: 'gitDiff', detail: base(a.path) };
@@ -115,11 +114,15 @@ function actionMeta(a: AnyAction): { icon: ReactNode; verbKey: string; detail: s
     case 'web_search': return { icon: <FiSearch size={13} />, verbKey: 'searchWeb', detail: a.query || '', mono: true };
     case 'download': return { icon: <FiDownload size={13} />, verbKey: 'downloadFile', detail: a.url || '', mono: true };
     case 'mcp_call': return { icon: <FiZap size={13} />, verbKey: 'mcpTool', detail: [a.server, a.tool].filter(Boolean).join(':'), mono: true };
+    case 'plugin_list': return { icon: <FiPackage size={13} />, verbKey: 'plugins', detail: a.id || '' };
+    case 'plugin_call': return { icon: <FiZap size={13} />, verbKey: 'plugins', detail: [a.id, a.operation].filter(Boolean).join(' · '), mono: true };
     case 'use_skill': return { icon: <FiPackage size={13} />, verbKey: 'useSkill', detail: a.id || '', mono: true };
     case 'spawn_agent': return { icon: <FiUsers size={13} />, verbKey: 'subAgent', detail: (a.task || '').slice(0, 60) };
     case 'generate_image': return { icon: <FiImage size={13} />, verbKey: 'generateImage', detail: a.prompt || '', tone: 'text-[var(--accent)]' };
     case 'auto_screenshot': return { icon: <FiCamera size={13} />, verbKey: 'autoScreenshotAction', detail: a.label || a.target || '', tone: 'text-[var(--accent)]' };
+    case 'github_push': return { icon: <FiUploadCloud size={13} />, verbKey: 'replyTabPush', detail: [a.repo, a.sourceBranch].filter(Boolean).join(' · ') };
     case 'github_release': return { icon: <FiUploadCloud size={13} />, verbKey: 'githubRelease', detail: [a.tag, a.repo].filter(Boolean).join(' · ') };
+    case 'github_pr_reply': return { icon: <FiZap size={13} />, verbKey: 'replyTabReply', detail: [a.repo, a.number ? `#${a.number}` : 'auto'].filter(Boolean).join(' · ') };
     default: return { icon: <FiInfo size={13} />, verbKey: a.action, detail: '' };
   }
 }
@@ -369,6 +372,7 @@ function MessageContent({
   return (
     <div className="text-[16px] leading-[1.68] font-[450] text-[var(--text-primary)]">
       {segments.map((seg, i) => {
+        if (seg.type === 'action' && seg.action.action === 'ask_user') return null;
         if (streaming) {
           // A prompt-mode model streams JSON arguments as text. Fold the command
           // as soon as its action name arrives, before the closing fence exists.
@@ -386,7 +390,7 @@ function MessageContent({
         if (seg.type === 'code') return <CodeBlock key={i} lang={seg.lang} code={seg.code} />;
         return <MarkdownText key={i} text={seg.text} />;
       })}
-      {toolCalls?.map((call) => <ActionCard key={call.id} action={toCardAction(call)} />)}
+      {toolCalls?.filter(call => call.name !== 'ask_user').map((call) => <ActionCard key={call.id} action={toCardAction(call)} />)}
       {streaming && <span className="anim-caret">▌</span>}
     </div>
   );

@@ -110,3 +110,41 @@ describe('ranked retrieval', () => {
     expect(needsHistory('修复网络模块超时')).toBe(true);
   });
 });
+
+it('retrieves history for Chinese requests starting with a greeting or continuation', () => {
+  expect(needsHistory('你好，查一下网络模块')).toBe(true);
+  expect(needsHistory('继续修复记忆检索')).toBe(true);
+  expect(needsHistory('好的！')).toBe(false);
+});
+
+it('fits shorter memories after an oversized result and omits repeated titles', () => {
+  const records = [record('long', '网络'.repeat(500)), record('short', '网络重试')];
+  const hits = searchRecords(records, { text: '', projectId: 'proj-a' });
+  const block = formatRetrievalBlock(hits, 400);
+  expect(block.match(/网络重试/g)).toHaveLength(1);
+  expect(block.length).toBeLessThanOrEqual(400);
+  expect(formatRetrievalBlock(hits.slice(1), block.length - 1).length).toBeLessThan(block.length);
+});
+
+it('updates postings and graph lookups across edits, reordering, removal and project moves', async () => {
+  const { LocalStorageProvider } = await import('./storage/local');
+  const { emptyState } = await import('./storage/interface');
+  const local = new LocalStorageProvider(null);
+  const state = emptyState();
+  const a = record('a', 'first', { tags: ['oldtag'] });
+  const b = record('b', 'second');
+  state.records = [a, b];
+  const search = (text: string) => local.search({ text, projectId: 'proj-a', includeRelated: true });
+  await local.save(state);
+  expect(await search('oldtag')).toHaveLength(1);
+  a.tags[0] = 'newtag';
+  a.relatedMemoryIds = ['b'];
+  await local.save(state);
+  expect(await search('oldtag')).toEqual([]);
+  expect((await search('newtag')).map(h => h.record.id)).toEqual(['a', 'b']);
+  await local.save({ ...state, records: [{ ...b, projectId: 'proj-b' }, { ...a, why: 'decision' }] });
+  expect((await search('decision')).map(h => h.record.id)).toEqual(['a']);
+  await local.save({ ...state, records: [b] });
+  expect(await search('decision')).toEqual([]);
+  expect((await search('second'))[0].record.id).toBe('b');
+});

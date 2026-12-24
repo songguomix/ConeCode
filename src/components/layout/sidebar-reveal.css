@@ -36,6 +36,12 @@
 .sidebar-reveal-slot[data-overlay='true'] .sidebar-reveal-panel {
   box-shadow: 18px 0 50px -24px rgb(0 0 0 / .3);
 }
+/* The native modal paints in the top layer. Keep its floating sidebar mounted for focus restoration. */
+.sidebar-reveal-scrim:has(+ .sidebar-reveal-slot .project-dialog:modal),
+.sidebar-reveal-slot[data-overlay='true']:has(.project-dialog:modal) .sidebar-reveal-panel {
+  visibility: hidden;
+}
+.sidebar-reveal-slot .project-dialog:modal { visibility: visible; }
 /* Focused programmatically as a fallback when no control is focusable. */
 .sidebar-reveal-panel:focus {
   outline: none;

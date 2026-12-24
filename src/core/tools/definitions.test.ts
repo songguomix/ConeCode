@@ -96,7 +96,10 @@ describe('buildToolset', () => {
     expect(names).not.toContain('glob');
     expect(names).not.toContain('edit_file');
     expect(names).not.toContain('exec');
-    expect(names).toContain('ask_user');
+    expect(names).not.toContain('ask_user');
+    for (const opts of [{}, { planMode: true }, { delegatedWorker: true }]) {
+      expect(buildToolset(opts).map(tool => tool.name)).not.toContain('ask_user');
+    }
     expect(names).toContain('web_search');
   });
 

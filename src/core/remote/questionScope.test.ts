@@ -1,19 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { remoteQuestion } from './questionScope';
+import { remoteMessage } from './conversation';
 
-const question = { id: 'q1', conversationId: 'chat', role: 'assistant' as const, isQuestion: true };
-
-describe('remote question scope', () => {
-  it('restores the pending question and ignores subsequent tool evidence', () => {
-    expect(remoteQuestion([question, { id: 'tool', conversationId: 'chat', role: 'user', isToolResult: true }], 'chat')).toEqual(question);
-  });
-  it('never revives a question after a later user answer', () => {
-    expect(remoteQuestion([question, { id: 'answer', conversationId: 'chat', role: 'user' }, { id: 'later', conversationId: 'chat', role: 'assistant' }], 'chat')).toBeNull();
-  });
-  it('isolates concurrent chats and selects only the latest question', () => {
-    const latest = { ...question, id: 'q2' };
-    expect(remoteQuestion([question, latest, { id: 'other', conversationId: 'other', role: 'user' }], 'chat')).toEqual(latest);
-    expect(remoteQuestion([question], 'other')).toBeNull();
-    expect(remoteQuestion([question], null)).toBeNull();
+describe('legacy remote questions', () => {
+  it('preserves the transcript without restoring interactive questions', () => {
+    const message = remoteMessage({
+      id: 'q', conversationId: 'chat', role: 'assistant', createdAt: 1, content: 'Choose a title',
+      isQuestion: true, questionOptions: ['Option 1'],
+      toolCalls: [{ id: 'a', name: 'ask_user', arguments: {} }, { id: 'b', name: 'list_dir', arguments: {} }],
+    });
+    expect(message.content).toBe('Choose a title');
+    expect(message.toolCalls).toEqual([{ id: 'b', name: 'list_dir' }]);
+    expect(message).not.toHaveProperty('isQuestion');
+    expect(message).not.toHaveProperty('questionOptions');
   });
 });

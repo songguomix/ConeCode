@@ -83,9 +83,11 @@ function loadViewMode(): ViewMode {
 interface UIStore {
   viewMode: ViewMode;
   sidebarOpen: boolean;
-  /** Projects added to the Work sidebar for this app session. */
+  projectNames: Record<string, string>;
+  saveProjects: (updates: Record<string, string>) => void;
   workProjectPaths: string[];
   settingsOpen: boolean;
+  settingsPluginId?: string;
   modelSelectorOpen: boolean;
   terminalOpen: boolean;
   changedFilesOpen: boolean;
@@ -140,10 +142,30 @@ interface UIStore {
   setViewMode: (mode: ViewMode) => void;
 }
 
+const PROJECTS_KEY = 'conecode.workProjects';
+function loadProjects(): Record<string, string> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PROJECTS_KEY) || '{}');
+    return Object.fromEntries(Object.entries(saved).filter((entry): entry is [string, string] =>
+      typeof entry[1] === 'string' && !!entry[1].trim() && /^(?:[A-Za-z]:[\\/]|[\\/])/.test(entry[0])));
+  } catch { return {}; }
+}
+const projects = loadProjects();
+
 export const useUIStore = create<UIStore>((set) => ({
   viewMode: loadViewMode(),
   sidebarOpen: false,
-  workProjectPaths: [],
+  workProjectPaths: Object.keys(projects),
+  projectNames: projects,
+  saveProjects: updates => set(state => {
+    const projectNames = { ...state.projectNames };
+    for (const [path, name] of Object.entries(updates)) {
+      if (name) projectNames[path] = name;
+      else delete projectNames[path];
+    }
+    try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(projectNames)); } catch {}
+    return { projectNames, workProjectPaths: Object.keys(projectNames) };
+  }),
   settingsOpen: false,
   modelSelectorOpen: false,
   terminalOpen: false,
@@ -169,7 +191,7 @@ export const useUIStore = create<UIStore>((set) => ({
     try { localStorage.setItem(FILE_TREE_OPEN_KEY, next ? '1' : '0'); } catch {}
     return { fileTreeOpen: next };
   }),
-  toggleSettings: () => set((s) => ({ settingsOpen: !s.settingsOpen })),
+  toggleSettings: () => set((s) => ({ settingsOpen: !s.settingsOpen, settingsPluginId: undefined })),
   toggleModelSelector: () => set((s) => ({ modelSelectorOpen: !s.modelSelectorOpen })),
   closeModelSelector: () => set({ modelSelectorOpen: false }),
   toggleTerminal: () => set((s) => ({ terminalOpen: !s.terminalOpen })),

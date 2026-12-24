@@ -1,33 +1,12 @@
 import { MessageImages } from './ChatImage';
 import { memo, useState, useRef, useEffect } from 'react';
 import type { Message } from '../../types';
-import { FiCopy, FiCheck, FiEdit2, FiRotateCcw, FiChevronDown, FiChevronRight, FiHelpCircle, FiClock, FiZap } from 'react-icons/fi';
+import { FiCopy, FiCheck, FiEdit2, FiRotateCcw, FiChevronDown, FiChevronRight, FiClock, FiZap } from 'react-icons/fi';
 import { useChatStore, useModelStore, useLanguageStore, useSettingsStore } from '../../stores';
 import { formatCount, formatUSD, messageCost } from '../../core/pricing/cost';
 import CheckpointRollbackDialog from './CheckpointRollbackDialog';
 import MessageContent from './MessageContent';
 import AppIcon from '../common/AppIcon';
-import { isHolding, useInstallGateStore } from '../../stores/installGate.store';
-
-const answeredQuestions = new WeakMap<Message[], Set<string>>();
-
-function hasQuestionReply(messages: Message[], id: string): boolean {
-  let answers = answeredQuestions.get(messages);
-  if (!answers) {
-    // Every question bubble observes the same history. Index it once per
-    // transcript revision so streaming updates can test each answer in O(1).
-    answers = new Set();
-    let hasReply = false;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const message = messages[i];
-      if (hasReply && message.isQuestion) answers.add(message.id);
-      if (message.role === 'user' && !message.isToolResult) hasReply = true;
-    }
-    answeredQuestions.set(messages, answers);
-  }
-  return answers.has(id);
-}
-
 /**
  * Memoized: historical rows must not re-parse markdown every time a stream
  * token lands. Props that change (editing, continuation) stay explicit.
@@ -39,9 +18,12 @@ function MessageBubble({
   editing = false,
   onEdit,
   onCancelEdit,
+  nested = false,
 }: {
   message: Message;
   isContinuation?: boolean;
+  /** Rendered inside a process disclosure body rather than the main timeline. */
+  nested?: boolean;
   // Folded into a summary: still readable, visibly out of the model's context.
   dimmed?: boolean;
   editing?: boolean;
@@ -50,18 +32,13 @@ function MessageBubble({
 }) {
   const isToolResult = message.isToolResult;
   const isUser = message.role === 'user' && !isToolResult;
-  const isQuestion = message.isQuestion;
   const [confirmingRollback, setConfirmingRollback] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [expandedMounted, setExpandedMounted] = useState(false);
+  useEffect(() => {
+    if (expanded) setExpandedMounted(true);
+  }, [expanded]);
   const [showCopied, setShowCopied] = useState(false);
-  const [answered, setAnswered] = useState(false);
-  const [answerPending, setAnswerPending] = useState(false);
-  const answerPendingRef = useRef(false);
-  const hasUserAnswer = useChatStore((s) => !!isQuestion && hasQuestionReply(s.messages, message.id));
-  const answerBlocked = useChatStore((s) => !!isQuestion &&
-    (s.activeConversationId !== message.conversationId || !!s.streamingRuns[message.conversationId] || !!s.messageEdits[message.conversationId]));
-  const installHolding = useInstallGateStore((s) => !!isQuestion && isHolding(s.jobs));
-  const questionAnswered = answered || hasUserAnswer;
   const saving = useChatStore((s) => isUser && !!s.messageEdits[message.conversationId]);
   const selectedModel = useModelStore((s) => editing ? s.getSelectedModel() : undefined);
   const sendWithEnter = useSettingsStore((s) => editing && s.sendWithEnter);
@@ -79,7 +56,17 @@ function MessageBubble({
   const cacheHitPercent = message.cacheHitTokens != null && message.promptTokens
     ? Math.round((100 * message.cacheHitTokens) / message.promptTokens)
     : null;
-  const [thinkingOpen, setThinkingOpen] = useState(true);
+  const tps = message.completionTokens != null && message.generationTime != null && message.generationTime > 0
+    ? message.completionTokens / (message.generationTime / 1000)
+    : null;
+  // Historical thinking starts collapsed (live reasoning stays expanded in
+  // StreamingReply) and mounts its text only once opened, keeping long
+  // reasoning transcripts from blocking conversation switches.
+  const [thinkingOpen, setThinkingOpen] = useState(false);
+  const [thinkingMounted, setThinkingMounted] = useState(false);
+  useEffect(() => {
+    if (thinkingOpen) setThinkingMounted(true);
+  }, [thinkingOpen]);
   const reasoningText = message.reasoning_content ||
     (message.thinkingBlocks && message.thinkingBlocks.length > 0
       ? message.thinkingBlocks.map((b) => b.thinking).filter(Boolean).join('\n\n')
@@ -112,7 +99,7 @@ function MessageBubble({
   };
 
   const topMargin =
-    (isContinuation ? 'mt-1.5' : 'mt-6') +
+    (isContinuation || nested ? 'mt-1.5' : 'mt-6') +
     (dimmed ? ' opacity-45' : '') +
     ' anim-message';
 
@@ -125,15 +112,21 @@ function MessageBubble({
             onClick={() => setExpanded((v) => !v)}
             className="flex max-w-full items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
           >
-            {expanded ? <FiChevronDown size={12} /> : <FiChevronRight size={12} />}
+            {expanded ? <FiChevronDown size={12} className="shrink-0" aria-hidden="true" /> : <FiChevronRight size={12} className="shrink-0" aria-hidden="true" />}
             <span className="font-medium">ConeCode</span>
             <span className="font-mono truncate">{expanded ? t('toolResult') : preview}</span>
           </button>
           <MessageImages images={message.images} />
-          {expanded && (
-            <pre className="mt-1.5 text-xs font-mono whitespace-pre-wrap bg-[var(--glass-card)] border border-[var(--glass-border)] rounded-xl p-3.5 overflow-x-auto text-[var(--text-secondary)] max-h-80 overflow-y-auto backdrop-blur-md shadow-2xs">
-              {message.content}
-            </pre>
+          {expandedMounted && (
+          <div className="chat-collapse" data-open={expanded} aria-hidden={!expanded}>
+            <div className="min-h-0 overflow-hidden">
+              <div className="pt-1.5">
+                <pre className="text-xs font-mono whitespace-pre-wrap bg-[var(--glass-card)] border border-[var(--glass-border)] rounded-xl p-3.5 overflow-x-auto text-[var(--text-secondary)] max-h-80 overflow-y-auto">
+                  {message.content}
+                </pre>
+              </div>
+            </div>
+          </div>
           )}
         </div>
       </div>
@@ -154,26 +147,6 @@ function MessageBubble({
   const handleSubmitEdit = () => {
     if (!selectedModel || !draft.trim() || saving) return;
     void useChatStore.getState().editMessage(message.id, draft, selectedModel.providerId, selectedModel.id);
-  };
-
-  const handleAnswer = async (answer: string) => {
-    if (questionAnswered || answerPendingRef.current || answerBlocked || installHolding) return;
-    const model = useModelStore.getState().getSelectedModel();
-    const providerId = message.providerId || model?.providerId || '';
-    const modelId = message.modelId || model?.id || '';
-    if (!providerId || !modelId) return;
-    answerPendingRef.current = true;
-    setAnswerPending(true);
-    try {
-      await useChatStore.getState().sendMessage(answer, providerId, modelId);
-      setAnswered(true);
-    } catch {
-      // sendMessage exposes the error in the transcript. Keep the options so
-      // an unsuccessful send can be retried.
-    } finally {
-      answerPendingRef.current = false;
-      setAnswerPending(false);
-    }
   };
 
   return (
@@ -276,57 +249,40 @@ function MessageBubble({
                     : t('thinkingProcess')}
                 </span>
                 {reasoningText && (
-                  <FiChevronDown
+                  <FiChevronRight
                     size={12}
-                    className={`transition-transform duration-200 text-[var(--text-muted)] group-hover/think:text-[var(--text-primary)] ${
-                      thinkingOpen ? 'rotate-180' : ''
+                    aria-hidden="true"
+                    className={`shrink-0 transition-transform duration-200 text-[var(--text-muted)] group-hover/think:text-[var(--text-primary)] ${
+                      thinkingOpen ? 'rotate-90' : ''
                     }`}
                   />
                 )}
               </button>
-              {thinkingOpen && reasoningText && (
-                <div className="mt-2 pl-3.5 pr-3 py-2.5 border-l-2 border-[color-mix(in_srgb,var(--accent)_45%,transparent)] text-[14px] leading-relaxed text-[var(--text-secondary)] bg-[color-mix(in_srgb,var(--glass-card)_40%,transparent)] rounded-r-2xl whitespace-pre-wrap font-serif italic shadow-2xs max-h-96 overflow-y-auto">
-                  {reasoningText}
+              {reasoningText && thinkingMounted && (
+                <div className="chat-collapse" data-open={thinkingOpen} aria-hidden={!thinkingOpen}>
+                  <div className="min-h-0 overflow-hidden">
+                    <div className="pt-2">
+                      <div className="px-3.5 py-2.5 rounded-xl border border-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[14px] leading-relaxed text-[var(--text-secondary)] bg-[color-mix(in_srgb,var(--bg-1)_60%,transparent)] whitespace-pre-wrap font-serif italic max-h-96 overflow-y-auto">
+                        {reasoningText}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
           )}
 
           <div className="flex flex-col gap-1 min-w-0">
-            {isQuestion ? (
-              <div className="max-w-full py-1 sm:max-w-[85%]">
-                <div className="text-[var(--accent)] text-xs font-semibold mb-2 flex items-center gap-1.5">
-                  <FiHelpCircle size={13} /> {t('aiAsking')}
-                </div>
-                <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[var(--text-primary)] font-serif font-bold text-[16px] leading-relaxed">{message.content}</div>
-                {message.questionOptions && !questionAnswered && (
-                  <div className="mt-3.5 flex flex-wrap gap-2">
-                    {message.questionOptions.map((option, index) => (
-                      <button key={index} onClick={() => handleAnswer(option)}
-                        disabled={answerPending || answerBlocked || installHolding}
-                        className="max-w-full break-words [overflow-wrap:anywhere] text-left px-3.5 py-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-card)] backdrop-blur-md text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-all text-sm font-medium shadow-2xs active:scale-98 cursor-pointer disabled:opacity-50">
-                        {option}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {!message.questionOptions && !questionAnswered && (
-                  <div className="mt-3 text-xs text-[var(--text-muted)]">{t('typeAnswerHint')}</div>
-                )}
-                {questionAnswered && <div className="mt-2 text-xs font-medium text-[var(--success)] flex items-center gap-1"><FiCheck size={12} /> {t('answered')}</div>}
-              </div>
-            ) : (
-              <div className="min-w-0 w-full">
-                <MessageContent content={message.content} toolCalls={message.toolCalls} />
-                <MessageImages images={message.images} />
-              </div>
-            )}
+            <div className="min-w-0 w-full">
+              <MessageContent content={message.content} toolCalls={message.toolCalls} />
+              <MessageImages images={message.images} />
+            </div>
 
             <div className="flex items-center justify-between mt-1">
               <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                 <button onClick={handleCopy} title={t('copy')}
                   className="p-1 rounded-lg hover:bg-[var(--bg-3)] text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer">
-                  {showCopied ? <FiCheck size={12} className="text-[var(--success)]" /> : <FiCopy size={12} />}
+                  {showCopied ? <FiCheck size={12} className="text-[var(--success)] anim-pop" /> : <FiCopy size={12} />}
                 </button>
               </div>
               {(message.thinkingTime != null || message.tokensUsed != null || cacheHitPercent != null) && (
@@ -344,7 +300,7 @@ function MessageBubble({
                   )}
                   {cost != null && (
                     <span className="flex items-center gap-1" title={`${message.promptTokens} ${t('costTokensIn')} · ${message.completionTokens} ${t('costTokensOut')}`}>
-                      <FiZap size={11} />{formatCount(message.promptTokens!)} {t('costTokensIn')} · {formatCount(message.completionTokens!)} {t('costTokensOut')} · {formatUSD(cost)}
+                      <FiZap size={11} />{formatCount(message.promptTokens!)} {t('costTokensIn')} · {formatCount(message.completionTokens!)} {t('costTokensOut')}{tps != null && <> · {tps >= 100 ? Math.round(tps) : tps.toFixed(1)} TPS</>} · {formatUSD(cost)}
                     </span>
                   )}
                 </div>

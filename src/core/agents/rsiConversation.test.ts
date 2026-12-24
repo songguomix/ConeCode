@@ -97,7 +97,7 @@ describe('RSI direction execution contract', () => {
     const prompt = rsiDirectionPrompt('conv-1', '/proj', { ...defaultRsiState().directionConfig, objective: '  Fix broken navigation  ' });
     expect(prompt).toContain('Objective: Fix broken navigation');
     expect(prompt).toContain('Missing optional fields do not require a questionnaire');
-    expect(prompt).toContain('before replacing the frozen goal');
+    expect(prompt).toContain('retain the frozen goal and defer proposed changes');
     expect(prompt).toContain('primary improvement check with real headroom');
   });
 });

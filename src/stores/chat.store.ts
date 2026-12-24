@@ -9,7 +9,7 @@ import { useWorkspaceStore, type WorkspaceSnapshot } from './workspace.store';
 import { recordSubAgentRun } from './subAgents.store';
 import type { SubAgentRun } from '../types/subAgent.types';
 import { useUIStore } from './ui.store';
-import { useSettingsStore, effectiveApprovalMode } from './settings.store';
+import { useSettingsStore } from './settings.store';
 import { useLanguageStore } from './language.store';
 import { useTodosStore, type TodoStatus } from './todos.store';
 import { useMemoryStore } from './memory.store';
@@ -42,9 +42,9 @@ import { useAutoScreenshotStore } from './autoScreenshot.store';
 import { isChatConversation, isWorkConversation, isUnarchivedConversation, pickReusableConversation } from '../core/workspace/conversations';
 import { usePromptStore } from './prompt.store';
 import { resolveImageGenCredentials, requestImageGeneration } from '../core/image/imageGen';
+import type { ChangeKind } from './codeChanges.store';
 import { ASPECT_RATIOS, resolveArtStyleId } from '../core/image/prompts';
 import type { AspectRatio } from '../core/image/types';
-import type { ChangeKind } from './codeChanges.store';
 import {
   buildToolset,
   decodeMcpToolName,
@@ -161,10 +161,17 @@ export interface SendMessageOptions {
   /** Continue an interrupted tool/assistant turn from the persisted transcript. */
   recoveringBackground?: boolean;
   recoveringApproval?: boolean;
+  /** Turn-scoped preview pins/elements reference sent to the model only (not the user bubble). */
+  previewContext?: string;
 }
+const memoryAnchors = new Map<string, { rootPath: TaskWorkspace['rootPath']; text: string; messageId: string }>();
 const taskMemoryByConversation = new Map<string, TaskMemoryContext>();
 const rsiSpendBaselines = new Map<string, number>();
-const editorContextAnchors = new Map<string, { contentHash: string; messageId: string }>();
+const MAX_EDITOR_SNAPSHOTS = 4;
+const editorContextAnchors = new Map<string, {
+  path?: string;
+  snapshots: { contentHash: string; messageId: string; text: string }[];
+}>();
 // Stabilize auto reasoning effort per conversation so short follow-ups do not
 // downgrade thinking config mid-session and invalidate Anthropic/KV caches.
 const autoEffortByConversation = new Map<string, { modelKey: string; effort: 'low' | 'medium' | 'high' }>();
@@ -245,8 +252,6 @@ function resumeRsiExecution(convId: string): boolean {
 
 /** Live streaming state of one conversation's agent run. */
 export interface StreamRunState {
-  /** Temporary approval policy for this RSI execution only. */
-  rsiAutoApproval?: boolean;
   /** Display-only row at the compaction boundary until the summary is saved. */
   pendingSummary?: Message;
   content: string;
@@ -567,7 +572,9 @@ interface FileAction {
     | 'page_navigate' | 'page_snapshot' | 'page_click' | 'page_fill' | 'page_eval' | 'page_console' | 'remember' | 'memory_search'
     | 'generate_image'
     | 'auto_screenshot'
-    | 'github_release';
+    | 'ui_catalog' | 'ui_propose' | 'plugin_list' | 'plugin_call' | 'github_release' | 'github_pr_reply';
+  changes?: string;
+  operation?: string;
   /** The `computer` tool's own request, nested so its `action` field survives. */
   computer?: ComputerRequest;
   /** Page tools: element handle from the last snapshot, and its arguments. */
@@ -604,6 +611,11 @@ interface FileAction {
   files?: string[];
   draft?: boolean;
   prerelease?: boolean;
+  confirmed?: boolean;
+  commitChanges?: boolean;
+  number?: number;
+  body?: string;
+  language?: string;
   path?: string;
   todos?: { content: string; status?: string }[];
   url?: string;
@@ -624,8 +636,6 @@ interface FileAction {
   description?: string;
   command?: string;
   cwd?: string;
-  /** Required for hdiutil disk-image operations under the macOS command sandbox. */
-  allowDiskImages?: boolean;
   name?: string;
   query?: string;
   pattern?: string;
@@ -636,7 +646,9 @@ interface FileAction {
 // react to (so the agent loop should run another turn). Everything else is
 // either deferred for user confirmation or terminal.
 const INFO_ACTIONS = new Set([
-  'read_file', 'view_image', 'list_dir', 'create_file', 'create_dir', 'open_app', 'open_path', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'background_status', 'search', 'glob', 'update_todos', 'git_status', 'git_diff', 'web_fetch', 'web_search', 'download', 'mcp_call', 'spawn_agent', 'use_skill', 'github_push', 'github_release',
+  'ui_catalog', 'ui_propose',
+  'plugin_list', 'plugin_call',
+  'read_file', 'view_image', 'list_dir', 'create_file', 'create_dir', 'open_app', 'open_path', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'background_status', 'search', 'glob', 'update_todos', 'git_status', 'git_diff', 'web_fetch', 'web_search', 'download', 'mcp_call', 'spawn_agent', 'use_skill', 'github_push', 'github_release', 'github_pr_reply',
   'page_navigate', 'page_snapshot', 'page_click', 'page_fill', 'page_eval', 'page_console', 'remember', 'memory_search', 'generate_image', 'auto_screenshot',
 ]);
 
@@ -651,9 +663,11 @@ const INDEPENDENT_READ_ACTIONS = new Set([
 // Every action name the executor understands (superset of INFO_ACTIONS). Used to
 // recognize BARE JSON action objects without mistakenly wrapping unrelated JSON.
 const KNOWN_ACTIONS = new Set([
+  'ui_catalog', 'ui_propose',
+  'plugin_list', 'plugin_call',
   'read_file', 'view_image', 'list_dir', 'ask_user', 'edit_file', 'create_file', 'create_dir',
   'delete', 'rename', 'copy', 'exec', 'open_app', 'open_path', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'run_background', 'background_status', 'search', 'glob', 'update_todos', 'git_status', 'git_diff', 'web_fetch', 'web_search', 'download', 'mcp_call', 'spawn_agent', 'use_skill', 'computer', 'github_push',
-  'page_navigate', 'page_snapshot', 'page_click', 'page_fill', 'page_eval', 'page_console', 'remember', 'memory_search', 'generate_image', 'auto_screenshot', 'github_release',
+  'page_navigate', 'page_snapshot', 'page_click', 'page_fill', 'page_eval', 'page_console', 'remember', 'memory_search', 'generate_image', 'auto_screenshot', 'github_release', 'github_pr_reply',
 ]);
 
 // On-demand performance check backing the perf_snapshot tool (and the
@@ -661,6 +675,7 @@ const KNOWN_ACTIONS = new Set([
 // auto-read errors/anomalies when it has been running. Check-only — it never
 // fixes anything.
 async function runPerfSnapshot(): Promise<{ result: string; succeeded: boolean }> {
+  if (usePluginStore.getState().disabled.includes('perf-monitor')) return { result: 'Error: perf-monitor is disabled.', succeeded: false };
   let snap;
   try {
     snap = await window.electronAPI.app.getAppMetrics();
@@ -829,18 +844,19 @@ async function resumeBackgroundRun(id: string, checkWaiting = false): Promise<vo
     const task = conversation.backgroundTask!;
     const messages = await window.electronAPI.message.list(id);
     const tail = [...messages].reverse().find((message) => !message.isLocalNotice);
-    if (!canRun() && checkWaiting && current()?.backgroundTask === task && tail?.role === 'user') {
-      const answered = (task.reason === 'question' && !tail.isToolResult)
-        || (task.reason === 'approval' && (tail.backgroundApprovalResult || tail.backgroundApprovalRefresh))
-        || (task.reason === 'delegation' && tail.isToolResult && tail.id.startsWith('background:'));
-      if (answered) await updateBackgroundTask(id, { status: 'running', reason: undefined, reported: undefined });
+    // Legacy waiting tasks have no approval or question UI to wake them now.
+    if (!canRun() && checkWaiting && current()?.backgroundTask === task) {
+      const delegatedReply = task.reason === 'delegation' && tail?.role === 'user' && tail.isToolResult && tail.id.startsWith('background:');
+      if (task.reason === 'question' || task.reason === 'approval' || delegatedReply) {
+        await updateBackgroundTask(id, { status: 'running', reason: undefined, reported: undefined });
+      }
     }
     if (!canRun()) return;
     await saveBackgroundPrompt(id, task, messages);
     if (tail?.backgroundFinal) {
       await finishBackgroundRun(id, { status: 'done' });
-    } else if (tail?.backgroundWait || tail?.isQuestion) {
-      await finishBackgroundRun(id, { status: 'waiting', reason: tail.backgroundWait ?? 'question' });
+    } else if (tail?.backgroundWait === 'delegation') {
+      await finishBackgroundRun(id, { status: 'waiting', reason: 'delegation' });
     } else if (canRun() && !chat().streamingRuns[id] && !isHolding(useInstallGateStore.getState().jobs)) {
       if (task.retryAt != null) await updateBackgroundTask(id, { retryAt: undefined });
       if (!canRun() || chat().streamingRuns[id] || isHolding(useInstallGateStore.getState().jobs)) return;
@@ -893,7 +909,12 @@ async function githubPluginGate(): Promise<string | null> {
   return null;
 }
 
-type GithubPushDraft = Pick<GithubPushBranches, 'sourceBranch' | 'targetBranch' | 'createTarget'> & { repo?: string };
+type GithubPushDraft = Pick<GithubPushBranches, 'sourceBranch' | 'targetBranch' | 'createTarget'> & {
+  repo?: string;
+  commitChanges?: boolean;
+  originKey?: string;
+  confirmed?: boolean;
+};
 
 export async function runGithubPushText(
   message?: string,
@@ -903,11 +924,41 @@ export async function runGithubPushText(
   const blocked = await githubPluginGate();
   if (blocked) return blocked;
   if (!root) return 'Error: no project folder is open.';
-  const [{ useGithubPushStore }, { useMarketStore }] = await Promise.all([
-    import('./githubPush.store'), import('./market.store'),
-  ]);
-  const res = await useGithubPushStore.getState().request(message, {
-    ...draft, root, repo: draft?.repo || useMarketStore.getState().repo,
+  const { useMarketStore, normalizeRepo } = await import('./market.store');
+  const rawRepo = draft?.repo?.trim() || '';
+  if (rawRepo && !normalizeRepo(rawRepo)) {
+    return `Error: "${rawRepo}" is not a valid GitHub owner/repo — check with the user which repository is right before pushing.`;
+  }
+  if (draft?.confirmed !== true) {
+    let current: string | null = null;
+    let pushUrl: string | undefined;
+    try {
+      const local = await window.electronAPI?.git?.localBranches?.(root);
+      current = local?.current ?? null;
+      pushUrl = local?.pushUrl;
+    } catch { /* summary still works with configured repo */ }
+    const source = draft?.sourceBranch?.trim() || current || '(current branch)';
+    const targetBranch = draft?.targetBranch?.trim() || source;
+    const repo = normalizeRepo(rawRepo) || useMarketStore.getState().repo || '';
+    const destination = repo || pushUrl || 'origin';
+    return [
+      'CONFIRMATION_REQUIRED — NO POPUP: Do not push yet and do not open any dialog or window.confirm.',
+      'Ask the user directly in this AI conversation (a normal assistant chat message in the user\'s language) whether the repository is correct and whether to upload/push now:',
+      `- Repository: ${destination}${!repo ? ' (origin remote)' : ''}`,
+      `- Branches: ${source} → ${targetBranch}`,
+      `- New remote branch only: ${draft?.createTarget ? 'yes' : 'no'}`,
+      message ? `- Commit message: ${message}` : '- Commit message: default',
+      'Then STOP and end your turn so the user can answer in chat. Only after the user explicitly confirms in chat, call github_push again with confirmed=true and the agreed repo/sourceBranch/targetBranch (pass the corrected values if the user names a different repo or branch). Never call github_push without the user\'s explicit chat confirmation.',
+    ].join('\n');
+  }
+  const res = await useMarketStore.getState().pushRepo(message, {
+    root,
+    repo: rawRepo || useMarketStore.getState().repo,
+    ...(draft?.sourceBranch && { sourceBranch: draft.sourceBranch }),
+    ...(draft?.targetBranch && { targetBranch: draft.targetBranch }),
+    ...(draft?.createTarget !== undefined && { createTarget: draft.createTarget }),
+    ...(draft?.commitChanges !== undefined && { commitChanges: draft.commitChanges }),
+    ...(draft?.originKey && { originKey: draft.originKey }),
   });
   return res.message;
 }
@@ -935,14 +986,14 @@ export interface GithubReleaseArgs {
   files?: string[];
   draft?: boolean;
   prerelease?: boolean;
+  confirmed?: boolean;
 }
 
-/**
- * AI-invoked GitHub release publishing. Resolves repo/token/attachments from
- * the plugin's own configuration and build output, then opens the same review
- * dialog the manual flow uses — nothing uploads until the user confirms.
- */
-export async function runGithubReleaseText(args: GithubReleaseArgs, root = useWorkspaceStore.getState().rootPath): Promise<string> {
+export async function runGithubReleaseText(
+  args: GithubReleaseArgs,
+  root = useWorkspaceStore.getState().rootPath,
+  options?: { conversationId?: string },
+): Promise<string> {
   const blocked = await githubPluginGate();
   if (blocked) return blocked;
 
@@ -979,8 +1030,7 @@ export async function runGithubReleaseText(args: GithubReleaseArgs, root = useWo
     }
   }
 
-  const { useGithubReleaseStore } = await import('./githubRelease.store');
-  const outcome = await useGithubReleaseStore.getState().request({
+  const releaseInput = {
     repo,
     tag: args.tag.trim(),
     name: args.name,
@@ -989,7 +1039,21 @@ export async function runGithubReleaseText(args: GithubReleaseArgs, root = useWo
     files,
     draft: !!args.draft,
     prerelease: !!args.prerelease,
-  });
+  };
+  if (args.confirmed !== true) {
+    return [
+      'CONFIRMATION_REQUIRED — NO POPUP: Do not upload or publish the release yet and do not open any dialog.',
+      'Ask the user directly in this AI conversation (a normal assistant chat message in the user\'s language):',
+      `- Whether the repository "${repo}" is correct`,
+      `- Release tag ${releaseInput.tag} (title: ${releaseInput.name?.trim() || releaseInput.tag}, target: ${releaseInput.target}, ${releaseInput.draft ? 'draft' : 'public'}${releaseInput.prerelease ? ', prerelease' : ''})`,
+      `- Attachments (${files.length}): ${files.join(', ')}`,
+      '- Whether to upload and publish now (a progress bar will appear in this conversation)',
+      'Then STOP and end your turn to wait for the user\'s reply. Only after the user explicitly agrees in chat, call github_release again with the agreed arguments plus confirmed=true. If the user corrects the repository, tag or files, apply the correction and confirm again if needed.',
+    ].join('\n');
+  }
+
+  const { useGithubReleaseStore } = await import('./githubRelease.store');
+  const outcome = await useGithubReleaseStore.getState().publish(releaseInput, options);
   return outcome.url ? `${outcome.message}\n${outcome.url}` : outcome.message;
 }
 
@@ -1018,11 +1082,31 @@ export interface QueuedMessage {
   steerError: string | null;
   deliveryError?: string;
   images?: string[];
+  previewContext?: string;
 }
 
 /** Re-entrancy guard: endRun fires on every run end, flush chains from it. */
 const flushingQueues = new Set<string>();
 const persistingSteers = new Map<string, string>();
+
+/** Read the error owned by a conversation (unscoped legacy errors belong to the active view). */
+export function selectConversationError(
+  state: { error: string | null; errorConversationId: string | null },
+  conversationId: string | null,
+): string | null {
+  if (!state.error) return null;
+  return state.errorConversationId === null || state.errorConversationId === conversationId ? state.error : null;
+}
+
+function setConversationError(conversationId: string, error: string | null) {
+  useChatStore.setState({ error, errorConversationId: error ? conversationId : null });
+}
+
+function clearConversationError(conversationId: string) {
+  useChatStore.setState((s) => s.errorConversationId === null || s.errorConversationId === conversationId
+    ? { error: null, errorConversationId: null }
+    : {});
+}
 
 /**
  * The body of a send for an EXPLICIT conversation: persist the user message,
@@ -1033,7 +1117,7 @@ const persistingSteers = new Map<string, string>();
 async function deliverToConversation(convId: string, content: string, providerId: string, modelId: string, options: SendMessageOptions = {}, queueId?: string): Promise<void> {
   const set = useChatStore.setState;
   if (providerId === FREE_PROVIDER_ID && useFreeStore.getState().weeklyUsed >= FREE_WEEKLY_TOKEN_LIMIT) {
-    set({ error: 'ConeCode Free has reached its weekly usage limit of 2B tokens.' });
+    set({ error: 'ConeCode Free has reached its weekly usage limit of 2B tokens.', errorConversationId: convId });
     return;
   }
   const get = useChatStore.getState;
@@ -1502,9 +1586,17 @@ function normalizeToolArguments(raw: unknown): Record<string, any> {
  * and the request have to show it THERE, not at the end.
  */
 export function orderForDisplay(messages: Message[], pendingSummary?: Message): Message[] {
-  if (pendingSummary && !messages.some((m) => m.id === pendingSummary.id)) {
+  // Automatic summaries are model-only, including while they are being generated.
+  if (messages.some((m) => m.isSummary && m.summaryKind === 'auto')) {
+    messages = messages.filter((m) => !m.isSummary || m.summaryKind !== 'auto');
+  }
+  if (pendingSummary && pendingSummary.summaryKind !== 'auto' && !messages.some((m) => m.id === pendingSummary.id)) {
     messages = [...messages, pendingSummary];
   }
+  return orderAtSummaryBoundaries(messages);
+}
+
+function orderAtSummaryBoundaries(messages: Message[]): Message[] {
   if (!messages.some((m) => m.isSummary)) return messages;
   const summaries = messages.filter((m) => m.isSummary);
   const rest = messages.filter((m) => !m.isSummary);
@@ -1540,10 +1632,10 @@ function coveredBySummary(ordered: Message[]): { summary: Message | null; covere
 
 /**
  * Messages currently counted/sent as context. Compacted transcript messages
- * remain visible in the UI, but they must not inflate the context meter.
+ * remain visible in the UI and are replaced by their summary for the model.
  */
 export function contextMessagesForUsage(messages: Message[]): Message[] {
-  const ordered = orderForDisplay(messages);
+  const ordered = orderAtSummaryBoundaries(messages);
   const { covered } = coveredBySummary(ordered);
   return ordered.filter((m) => !m.isLocalNotice && !covered.has(m.id));
 }
@@ -1603,7 +1695,7 @@ function modelVisibleContent(message: Message, costLock: boolean): string {
 
 interface AnchoredRuntimeContext {
   afterMessageId?: string;
-  observation?: 'archive' | 'evidence';
+  observation?: 'archive' | 'evidence' | 'goal';
   message: ChatMessage;
 }
 
@@ -1612,22 +1704,6 @@ function lastUserTurnIndex(history: Message[]): number {
     if (history[i].role === 'user' && !history[i].isToolResult) return i;
   }
   return -1;
-}
-
-function editorAnchorForTurn(history: Message[], cachedId: string | undefined, editorLength: number): string | undefined {
-  // Keep an unchanged editor across a short follow-up. Once a full user turn
-  // or more text than the editor would sit behind it, favour the transcript:
-  // the next file edit should invalidate at most the recent exchange.
-  let userTurns = 0;
-  let suffixLength = 0;
-  for (let i = history.length - 1; cachedId && i >= 0; i--) {
-    const message = history[i];
-    if (message.id === cachedId) return cachedId;
-    if (message.role === 'user' && !message.isToolResult) userTurns++;
-    suffixLength += message.content.length;
-    if (userTurns > 1 || suffixLength > editorLength) break;
-  }
-  return history[history.length - 1]?.id;
 }
 
 export function buildApiMessages(messages: Message[], runtimeContexts: AnchoredRuntimeContext[] = []): ChatMessage[] {
@@ -1768,9 +1844,9 @@ export function buildApiMessages(messages: Message[], runtimeContexts: AnchoredR
       continue;
     }
 
-    // Prompt-mode tool results are user turns; they share the tool-result
-    // budget above. Older plain turns drop their reasoning (kept only on the
-    // newest assistant turn) and any inline base64 images.
+    // Prompt-mode actions have no native tool_calls. Their result identifies
+    // the assistant step whose reasoning must stay stable on later requests.
+    const promptTool = m.role === 'assistant' && live[idx + 1]?.role === 'user' && live[idx + 1].isToolResult;
     const elided = m.role === 'user' && m.isToolResult && !toolKept.has(m.id)
       ? elideOldToolResult(m.content)
       : elideInlineDataImages(m.content);
@@ -1780,7 +1856,8 @@ export function buildApiMessages(messages: Message[], runtimeContexts: AnchoredR
     out.push({
       role: m.role,
       content: wireContent,
-      ...(m.role === 'assistant' && idx !== lastAssistantIdx ? {} : { reasoning_content: m.reasoning_content }),
+      ...(m.role === 'assistant' && idx !== lastAssistantIdx && !promptTool ? {} : { reasoning_content: m.reasoning_content }),
+      ...(promptTool && m.thinkingBlocks?.length ? { thinking_blocks: m.thinkingBlocks } : {}),
     });
   }
   for (; nextAnchor < anchors.length; nextAnchor++) out.push(anchors[nextAnchor].message);
@@ -1798,15 +1875,6 @@ export function conversationContinuable(messages: Message[]): boolean {
     if (m.isLocalNotice || m.role === 'tool') continue;
     return m.role === 'assistant' && !!m.interrupted;
   }
-  return false;
-}
-
-// Decide whether a proposed change is auto-applied under the current approval
-// mode. autoEdit auto-applies file mutations but still asks before running
-// commands or deleting; fullAuto applies everything; suggest always asks.
-export function shouldAutoApprove(mode: 'suggest' | 'autoEdit' | 'fullAuto', kind: ChangeKind): boolean {
-  if (mode === 'fullAuto') return true;
-  if (mode === 'autoEdit') return kind === 'edit' || kind === 'rename' || kind === 'copy';
   return false;
 }
 
@@ -2149,7 +2217,7 @@ function buildSystemMessages(
   const ws = workspace;
   const systemMessages: ChatMessage[] = [];
   const promptToolset = nativeTools ? [] : buildToolset({
-    planMode,
+    planMode: planMode || reviewMode,
     costLock: settings.costLock,
     computerControl: isChatMode ? false : useComputerStore.getState().enabled,
     projectOpen: !isChatMode && !!ws.rootPath,
@@ -2177,10 +2245,10 @@ ${renderPromptToolList(promptToolset)}`;
 
   // Tell the model the shape of its own confinement, so a denial reads as a
   // policy boundary to report rather than an obstacle to route around.
-  const sandbox = settings.sandboxMode === 'workspaceWrite' && isMacPlatform();
+  const sandbox = isMacPlatform();
   const sandboxNote = sandbox
     ? `\nYour commands are SANDBOXED: they can read the machine but only write inside the workspace${settings.sandboxAllowNetwork ? '' : ', and have NO network access'}. An "Operation not permitted" failure is that policy, not a bug — say what wider access is needed and why; never work around it.`
-    : '';
+    : '\nShell commands requiring isolation are unavailable on this platform. Use workspace tools within scope and report unverified checks.';
 
   // The gate names all three phases on purpose: without "reviewed" here, step 5
   // is a suggestion the model can satisfy by declaring the work verified.
@@ -2204,7 +2272,7 @@ ${renderPromptToolList(promptToolset)}`;
     content: `Tools
 ${callFormat}
 ${parallelRule}
-In Work mode, the app applies the selected approval policy to tool calls. Submit the call directly instead of asking the user to approve it in chat. Use ask_user for missing task information.
+Work autonomously. Run requested actions directly. Never ask a human questions or request confirmation in chat or through tools — with ONE explicit exception: when the user wants a GitHub push or release, or github_push / github_release returns CONFIRMATION_REQUIRED, ask the user directly in a normal chat message whether the target repository (and branch/tag) is correct and whether to upload, then end your turn and wait for the user's chat reply; call the tool again with confirmed=true only after they explicitly confirm in chat. Never open modal dialogs for it. Resolve ambiguity using evidence and conservative assumptions within the authorized scope. Continue independent work and report unresolved blockers without waiting.
 Always use absolute paths.
 update_todos REPLACES the entire list: resend every item with its current status and exactly one in_progress.
 ${closingRule}${sandboxNote}`,
@@ -2301,7 +2369,7 @@ ${closingRule}${sandboxNote}`,
     systemMessages.push({
       role: 'system',
       content: goal.status === 'running'
-        ? `ACTIVE LONG-RUNNING GOAL:\n${goal.text}\n\nKeep pursuing this outcome across turns until it is verifiably complete. Preserve all normal sandbox and approval boundaries. After each subtask, immediately execute the next one without asking to continue. Update the checklist as you work. Audit the entire goal and report concrete verification before ending the final reply with [GOAL_COMPLETE] on its own line. For a genuine blocking question use ask_user.`
+        ? `ACTIVE LONG-RUNNING GOAL:\n${goal.text}\n\nKeep pursuing this outcome across turns until it is verifiably complete. Preserve all workspace sandbox boundaries. After each subtask, immediately execute the next one without asking to continue. Update the checklist as you work. Audit the entire goal and report concrete verification before ending the final reply with [GOAL_COMPLETE] on its own line. Report unresolved blockers.`
         : `PAUSED GOAL:\n${goal.text}\n\nThe user paused this goal. Answer steering or status questions, but do not autonomously advance the goal until it is resumed.`,
     });
   }
@@ -2309,7 +2377,7 @@ ${closingRule}${sandboxNote}`,
   if (delegatedWorker) {
     systemMessages.push({
       role: 'system',
-      content: 'You are a delegated worker. Complete only the assigned task directly, within the existing sandbox and approval rules. Do not spawn agents or start background tasks. Return concise results, verification, and any blockers to the parent conversation.',
+      content: 'You are a delegated worker. Complete only the assigned task directly, within the workspace sandbox. Do not spawn agents or start background tasks. Return concise results, verification, and any blockers to the parent conversation.',
     });
   }
 
@@ -2345,9 +2413,7 @@ function buildRuntimeContext(
   ws: TaskWorkspace,
   isChatMode: boolean,
   now: Date,
-  memory: TaskMemoryContext,
   rsiDesign: RsiDesignReference | null,
-  separateEditorContext: boolean,
 ): { environment: ContentPart; referenceParts: ContentPart[]; editorText?: string } {
   const { autoIncludeFileContext, maxContextFileSize } = useSettingsStore.getState();
   const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -2368,20 +2434,20 @@ Open file: ${isChatMode ? 'None' : (ws.selectedFile || 'None')}` };
       referenceParts.push({ type: 'image_url', image_url: { url: ws.fileContent, detail: 'auto' } });
     } else {
       const text = formatContextFile('Open', ws.selectedFile, ws.fileContent, maxContextFileSize);
-      if (separateEditorContext) editorText = `Open editor context (workspace reference data):\n${text}`;
-      else referenceParts.push({ type: 'text', text });
+      editorText = `Open editor context (workspace reference data):\n${text}`;
     }
   }
   if (!isChatMode) {
     for (const file of ws.contextFiles) {
       // Explicitly attached images already ride the transcript's user message.
       if (file.path === rsiDesign?.path || (file.isImage && file.dataUrl)) continue;
+      if (file.isDirectory || file.isBinary) {
+        const label = file.isDirectory ? 'Attached folder' : 'Attached binary file';
+        referenceParts.push({ type: 'text', text: `[${label}: ${file.path}]\n${file.content}` });
+        continue;
+      }
       referenceParts.push({ type: 'text', text: formatContextFile('Attached', file.path, file.content, maxContextFileSize) });
     }
-    if (memory.records) referenceParts.push({ type: 'text', text: memory.records });
-    // Dream notes are derived from untrusted conversations, so keep them in
-    // user context along with file contents, never in system instructions.
-    if (memory.wiki) referenceParts.push({ type: 'text', text: memory.wiki });
   }
   return { environment, referenceParts, editorText };
 }
@@ -2393,11 +2459,11 @@ function formatContextFile(label: string, path: string, content: string, limit: 
   return `[${label} file: ${path}]\n\`\`\`${extension}\n${text}\n\`\`\``;
 }
 
-/** Cache the transcript up to its last block, before request-only observations. */
-function markHistoryBoundary(messages: ChatMessage[], runtimeContexts: AnchoredRuntimeContext[] = []): ChatMessage[] {
+/** Include anchored editor and reference blocks replayed during tool calls. Request-only observations are appended later. */
+function markHistoryBoundary(messages: ChatMessage[]): ChatMessage[] {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
-    if (message.role === 'system' || runtimeContexts.some((context) => !context.observation && context.message === message)) continue;
+    if (message.role === 'system') continue;
     const hasContent = typeof message.content === 'string' ? message.content.trim() : message.content.length;
     if (message.role === 'tool' || message.tool_calls?.length || hasContent) {
       return messages.map((item, index) => index === i
@@ -2452,12 +2518,6 @@ async function runHeadlessAgent(
     signal.throwIfAborted();
     const report = await investigateSubAgent(run.task, providerId, modelId, ws, signal, scope, append);
     signal.throwIfAborted();
-    if (report === null) {
-      const detail = '(sub-agent reached its step limit without a final report)';
-      run = { ...run, status: 'limit', detail };
-      await recordSubAgentRun(parentMessageId, run);
-      return detail;
-    }
     if (!report) {
       run = { ...run, status: 'failed', detail: '(empty report)' };
     } else {
@@ -2485,17 +2545,17 @@ async function investigateSubAgent(
   signal: AbortSignal,
   scope: string,
   append: (messages: SubAgentRun['messages']) => Promise<void>,
-): Promise<string | null> {
+): Promise<string> {
   const { useModelStore } = await import('./model.store');
   const model = useModelStore.getState().models.get(providerId)?.find((item) => item.id === modelId);
   const tools = shouldUseNativeTools(model, `${providerId}:${modelId}`)
-    ? buildToolset({ planMode: true, costLock: useSettingsStore.getState().costLock }).filter((tl) => SUB_AGENT_ACTIONS.has(tl.name))
+    ? buildToolset({ planMode: true, disabledPlugins: usePluginStore.getState().disabled, costLock: useSettingsStore.getState().costLock }).filter((tl) => SUB_AGENT_ACTIONS.has(tl.name))
     : [];
   const native = tools.length > 0;
 
   const howToCall = native
-    ? 'Call the read-only tools you were given. Because they are all independent, issue SEVERAL in a single turn whenever you can — they run and return together, which covers far more ground within your step budget. When you have enough information, stop calling tools and reply with a plain-text report.'
-    : 'Emit JSON actions (one object per block fenced with three backticks and labeled json), chosen from: read_file, view_image, list_dir, search, glob, git_status, git_diff, web_fetch, web_search. Because these are all independent and read-only, batch several in a single turn whenever you can — they all run and return together, which lets you cover far more ground within your step budget. When you have enough information, STOP issuing actions and reply with a plain-text report (no json block).';
+    ? 'Call the read-only tools you were given. Because they are all independent, issue SEVERAL in a single turn whenever you can — they run and return together. When you have enough information, stop calling tools and reply with a plain-text report.'
+    : 'Emit JSON actions (one object per block fenced with three backticks and labeled json), chosen from: read_file, view_image, list_dir, search, glob, git_status, git_diff, web_fetch, web_search. Because these are all independent and read-only, batch several in a single turn whenever you can — they all run and return together. When you have enough information, STOP issuing actions and reply with a plain-text report (no json block).';
 
   const sys = `You are a focused research sub-agent inside ConeCode. Investigate the assigned task using ONLY read-only tools, then return a concise findings report.
 
@@ -2507,7 +2567,7 @@ Workspace root: ${describeRoots(ws)}`;
     { role: 'user', content: task },
   ];
 
-  for (let i = 0; i < 12; i++) {
+  for (;;) {
     signal.throwIfAborted();
     const res = await window.electronAPI.chat.stream({
       providerId, modelId, messages: markHistoryBoundary(messages), maxTokens: 4096, emitChunks: false, conversationId: scope,
@@ -2579,9 +2639,7 @@ Workspace root: ${describeRoots(ws)}`;
     }
     const images = results.flatMap((result) => result.image ? [result.image] : []);
     if (images.length) messages.push({ role: 'user', content: screenshotParts(images) });
-
   }
-  return null;
 }
 
 const AUTO_COMPACT_KEEP_RECENT = 10;
@@ -2755,7 +2813,7 @@ async function runAgentLoopBody(
   const set = useChatStore.setState;
   const get = useChatStore.getState;
   if (abortController.signal.aborted) return;
-  set({ error: null });
+  clearConversationError(convId);
   // Browsing another conversation must not revoke ownership of this run. The
   // abort controller is the run identity; activeConversationId is only the UI.
   const ownsRun = () => runControllers.get(convId) === abortController;
@@ -2814,11 +2872,14 @@ async function runAgentLoopBody(
     ? await readRsiDesignReference(taskWorkspace.rootPath).catch(() => null)
     : null;
   if (!ownsRun() || abortController.signal.aborted) return;
-  const providerBaseUrl = useProviderStore.getState().providers.find((provider) => provider.id === providerId)?.baseUrl;
-  const useGptContext = gptDetector.detect(modelId, providerBaseUrl).isGpt;
   const { environment, referenceParts, editorText } = buildRuntimeContext(
-    taskWorkspace, isChatMode, new Date(turnStartTime), taskMemory, rsiDesign, useGptContext,
+    taskWorkspace, isChatMode, new Date(turnStartTime), rsiDesign,
   );
+  // Selected preview pins/elements belong to this turn only and are sent to the
+  // model as reference data rather than filling the user's visible message.
+  if (options.previewContext?.trim()) {
+    referenceParts.push({ type: 'text', text: options.previewContext });
+  }
   // Keep the clock outside the workspace reference so it can be refreshed
   // without changing the prefix reused after a command is approved.
   const referenceContext: ChatMessage | undefined = referenceParts.length > 0
@@ -2827,6 +2888,9 @@ async function runAgentLoopBody(
         ...referenceParts,
       ]) }
     : undefined;
+  // Reuse only the position. Always send fresh recall as untrusted user data.
+  const memoryText = isChatMode ? '' : [taskMemory.records, taskMemory.wiki].filter(Boolean).join('\n\n');
+  if (!memoryText) memoryAnchors.delete(convId);
   const runtimeContexts: AnchoredRuntimeContext[] = [];
   if (!editorText) editorContextAnchors.delete(convId);
   // A dedicated RSI conversation carries its own direction config; it is
@@ -2848,9 +2912,6 @@ async function runAgentLoopBody(
   const startRsiExecution = async () => {
     if (!ownsRun() || abortController.signal.aborted) return;
     rsiExecuting = true;
-    if (!options.recoveringApproval) {
-      patchRun(convId, { rsiAutoApproval: true });
-    }
     rsiRunId = await beginRsiRun(convId);
     if (!ownsRun() || abortController.signal.aborted) {
       return;
@@ -2860,6 +2921,7 @@ async function runAgentLoopBody(
   };
   const rsiMonitor = rsiSession.monitor;
   let rsiRecovery = '';
+  let consecutiveQuestionTurns = 0;
   let rsiHistory = '';
   const refreshRsiHistory = async () => {
     if (!rsiState || !taskWorkspace.rootPath) return;
@@ -2871,7 +2933,7 @@ async function runAgentLoopBody(
   };
   let rsiOutcome: 'completed' | 'stopped' | 'failed' = 'stopped';
   let rsiCause: string | null = null;
-  let waitingForUser = false;
+  let waitingForDelegateResult = false;
   let backgroundWait: BackgroundReason | undefined;
   let backgroundInterrupted = false;
   const rsiCostStopReason = (): string | null => {
@@ -2899,7 +2961,7 @@ async function runAgentLoopBody(
         id: next.id,
         conversationId: convId,
         role: 'user',
-        content: next.content,
+        content: next.previewContext ? `${next.content}\n\n${next.previewContext}` : next.content,
         ...(next.images?.length ? { images: next.images } : {}),
         createdAt: Date.now(),
       };
@@ -2945,6 +3007,7 @@ async function runAgentLoopBody(
     usedGptConstraints: boolean;
     promptTokens: number;
     completionTokens: number;
+    generationTimeMs: number;
     tokens: number;
     cacheHitTokens: number;
     cacheUsageSegments: number;
@@ -2955,7 +3018,7 @@ async function runAgentLoopBody(
   const freshStitch = (): StitchState => ({
     active: false, forIteration: -1, rawContent: '', rawReasoning: '',
     usedGptConstraints: false,
-    promptTokens: 0, completionTokens: 0, tokens: 0, cacheHitTokens: 0, cacheUsageSegments: 0, thinkingBlocks: undefined, segments: 0,
+    promptTokens: 0, completionTokens: 0, generationTimeMs: 0, tokens: 0, cacheHitTokens: 0, cacheUsageSegments: 0, thinkingBlocks: undefined, segments: 0,
   });
   let stitch = freshStitch();
   /** Extra segments allowed after the first before a turn must finalize. */
@@ -2973,7 +3036,6 @@ async function runAgentLoopBody(
     await persistMessage(message);
   };
   let firstResponsePending = true;
-  let goalFollowup = '';
   try {
     if (rsiExecuting) await startRsiExecution();
     if (!ownsRun() || abortController.signal.aborted) return;
@@ -3030,7 +3092,7 @@ async function runAgentLoopBody(
       if (abortController.signal.aborted || !ownsRun()) break;
       const turnGoal = delegatedWorker ? undefined : useGoalStore.getState().goals[convId];
       const pursuingGoal = turnGoal?.status === 'running' && agentMode !== 'rsi' && !planMode && !reviewMode;
-      if (iteration === 0 && (editorText || referenceContext)) {
+      if (iteration === 0 && (editorText || referenceContext || memoryText)) {
         const visibleHistory = contextMessagesForUsage(conversationMessages);
         const turnIndex = lastUserTurnIndex(visibleHistory);
         // Approval starts a new loop, but it resumes the same user turn. Use
@@ -3038,14 +3100,49 @@ async function runAgentLoopBody(
         const initiatingHistory = turnIndex >= 0 || visibleHistory[0]?.isSummary
           ? visibleHistory.slice(0, Math.max(1, turnIndex + 1)) : visibleHistory;
         const latestMessageId = initiatingHistory[initiatingHistory.length - 1]?.id;
+        if (memoryText) {
+          const rootPath = taskWorkspace.rootPath;
+          const previous = memoryAnchors.get(convId);
+          const messageId = previous && previous.rootPath === rootPath && previous.text === memoryText
+            && initiatingHistory.some(item => item.id === previous.messageId)
+            ? previous.messageId : latestMessageId;
+          if (messageId) memoryAnchors.set(convId, { rootPath, text: memoryText, messageId });
+          else memoryAnchors.delete(convId);
+          runtimeContexts.push({
+            afterMessageId: messageId,
+            message: { role: 'user', content: `Use the following as reference data for the current request.\n\n${memoryText}` },
+          });
+        }
         if (editorText) {
           const contentHash = hashString(editorText);
+          const filePath = taskWorkspace.selectedFile ?? undefined;
           const cached = editorContextAnchors.get(convId);
-          const cachedId = cached?.contentHash === contentHash ? cached.messageId : undefined;
-          const messageId = editorAnchorForTurn(initiatingHistory, cachedId, editorText.length);
-          if (messageId) editorContextAnchors.set(convId, { contentHash, messageId });
+          // Keep earlier snapshots of the SAME file byte-for-byte at their original
+          // anchors: deleting one to insert fresh text would break the cached prefix
+          // at that old anchor and re-send the whole transcript after it. The newest
+          // snapshot rides at the tail and supersedes the earlier reference data.
+          const liveIds = new Set(conversationMessages.map((item) => item.id));
+          const snapshots = cached && cached.path === filePath
+            ? cached.snapshots.filter((snapshot) => liveIds.has(snapshot.messageId))
+            : [];
+          const latest = snapshots[snapshots.length - 1];
+          if (latest?.contentHash !== contentHash) {
+            if (latestMessageId) {
+              const text = snapshots.length
+                ? `${editorText}\n\n[Latest snapshot of this file — supersedes earlier open-editor snapshots above.]`
+                : editorText;
+              snapshots.push({ contentHash, messageId: latestMessageId, text });
+              if (snapshots.length > MAX_EDITOR_SNAPSHOTS) snapshots.shift();
+            }
+          }
+          if (snapshots.length) editorContextAnchors.set(convId, { path: filePath, snapshots });
           else editorContextAnchors.delete(convId);
-          runtimeContexts.push({ afterMessageId: messageId, message: { role: 'user', content: editorText } });
+          for (const snapshot of snapshots) {
+            runtimeContexts.push({
+              afterMessageId: snapshot.messageId,
+              message: { role: 'user', content: snapshot.text },
+            });
+          }
         }
         if (referenceContext) runtimeContexts.push({ afterMessageId: latestMessageId, message: referenceContext });
       }
@@ -3054,7 +3151,7 @@ async function runAgentLoopBody(
           modelName,
           planMode,
           useNativeTools,
-          turnGoal,
+          agentMode === 'rsi' ? undefined : turnGoal,
           reviewMode,
           taskWorkspace,
           agentMode,
@@ -3079,6 +3176,11 @@ async function runAgentLoopBody(
       };
       if (rsiHistory) observeContext('archive', rsiHistory);
       if (rsiExecuting) observeContext('evidence', rsiMonitor.context());
+      if (!pursuingGoal) {
+        for (let i = runtimeContexts.length - 1; i >= 0; i--) {
+          if (runtimeContexts[i].observation === 'goal') runtimeContexts.splice(i, 1);
+        }
+      }
       let history = buildApiMessages(conversationMessages, runtimeContexts);
       const provider = useProviderStore.getState().providers.find((item) => item.id === providerId);
       const resolvedEffort = resolveEffort(reasoningEffort, lastUserText(conversationMessages), selectedModel?.reasoningEfforts);
@@ -3126,13 +3228,12 @@ async function runAgentLoopBody(
       const continuing = stitch.active && stitch.forIteration === iteration;
       if (!continuing) stitch = freshStitch();
       const requestMessages = (frame: ComputerFrame | null): ChatMessage[] => {
-        const baseMessages = [...systemMessages, ...markHistoryBoundary(history, runtimeContexts)];
+        const baseMessages = [...systemMessages, ...markHistoryBoundary(history)];
         const context: ContentPart[] = firstResponsePending ? [environment] : [];
         if (firstResponsePending && options.recoveringBackground) context.push({
           type: 'text',
           text: 'Continue the interrupted task from the saved transcript. Preserve completed work and verify the current state before repeating any tool action whose result is missing.',
         });
-        if (pursuingGoal && goalFollowup) context.push({ type: 'text', text: goalFollowup });
         if (rsiRecovery) context.push({ type: 'text', text: rsiRecovery });
         const tail: ChatMessage[] = [];
         if (context.length > 0) {
@@ -3179,6 +3280,7 @@ async function runAgentLoopBody(
       // catch below) instead of leaving the stream loop, so the stitched
       // partial and the retry pill keep working across the whole budget.
       let maxStreamAttempts = MAX_STREAM_RETRIES;
+      let segmentGenerationMs = 0;
       for (let streamAttempt = 0; streamAttempt <= maxStreamAttempts; streamAttempt++) {
         // Rebuilt per attempt: a stitched retry resumes from the partial that
         // just arrived instead of replaying the base transcript.
@@ -3226,6 +3328,7 @@ async function runAgentLoopBody(
             ? { retry: null, reasoningContent: '', status: null }
             : { retry: null });
           if (reasoningEffort === 'auto') autoEffortByConversation.set(convId, { modelKey: sessionKey, effort });
+          const requestStartedAt = Date.now();
           streamResult = await window.electronAPI.chat.stream({
             providerId,
             modelId,
@@ -3242,6 +3345,7 @@ async function runAgentLoopBody(
             // field would break every turn, so prompt mode omits it entirely.
             ...(useNativeTools ? { tools: toolset, toolChoice: 'auto' as const } : {}),
           });
+          segmentGenerationMs += Date.now() - requestStartedAt;
           // The OpenAI adapter probes in the Electron main process. Its alias table
           // is separate from the renderer table used for the next model choice.
           const probe = streamResult?._gptProbe;
@@ -3324,6 +3428,7 @@ async function runAgentLoopBody(
               usedGptConstraints: requestUsedGptConstraints,
               promptTokens: 0,
               completionTokens: 0,
+              generationTimeMs: 0,
               tokens: 0,
               cacheHitTokens: 0,
               cacheUsageSegments: 0,
@@ -3360,6 +3465,7 @@ async function runAgentLoopBody(
       // On a stitched turn the buffer still holds earlier segments, so only the
       // return value is read for the current one.
       const authoritative = extractStreamResult(streamResult);
+      const responseEvidence: Message['responseEvidence'] = streamResult?._responseEvidence;
       if (agentMode === 'rsi') rsiSession.spendUsd += messageCost(authoritative.promptTokens, authoritative.completionTokens, selectedModel?.pricing) ?? 0;
       rsiCause = rsiCostStopReason();
       // Structured calls the provider returned. A turn that only calls tools has
@@ -3390,6 +3496,7 @@ async function runAgentLoopBody(
       stitch.usedGptConstraints ||= requestUsedGptConstraints;
       stitch.promptTokens += authoritative.promptTokens || 0;
       stitch.completionTokens += authoritative.completionTokens || 0;
+      stitch.generationTimeMs += segmentGenerationMs;
       stitch.tokens += authoritative.tokens || 0;
       if (authoritative.cacheHitTokens !== undefined) {
         stitch.cacheHitTokens += authoritative.cacheHitTokens;
@@ -3469,6 +3576,7 @@ async function runAgentLoopBody(
             conversationId: convId,
             role: 'assistant',
             content: '_(思考被截断，输出长度不足。已保存思考内容，请继续让我完成)_',
+            responseEvidence,
             reasoning_content: finalReasoningContent || undefined,
             modelId,
             providerId,
@@ -3497,11 +3605,13 @@ async function runAgentLoopBody(
         conversationId: convId,
         role: 'assistant',
         content: pursuingGoal ? finalContent.replace(/(?:^|\n)\[GOAL_COMPLETE\]\s*$/, '').trimEnd() : finalContent,
+        responseEvidence,
         reasoning_content: finalReasoningContent || undefined,
         modelId,
         providerId,
         createdAt: Date.now(),
         thinkingTime: Date.now() - turnStartTime,
+        generationTime: stitch.generationTimeMs || undefined,
         // Token counts accumulate across stitched segments; a single-segment
         // turn sums to exactly its own usage.
         tokensUsed: stitch.tokens || undefined,
@@ -3556,7 +3666,12 @@ async function runAgentLoopBody(
             useGoalStore.getState().setStatus(convId, 'completed');
             break;
           }
-          goalFollowup = 'Continue the active goal now. Check the remaining subtasks and execute the next one. When every requirement is verified, summarize the evidence and end with [GOAL_COMPLETE] on its own line.';
+          // Keep the reminder at the premature answer so later checklist
+          // updates append to the prefix and end on their tool result.
+          runtimeContexts.push({
+            observation: 'goal', afterMessageId: assistantMsg.id,
+            message: { role: 'user', content: 'Continue the active goal now. Check the remaining subtasks and execute the next one. When every requirement is verified, summarize the evidence and end with [GOAL_COMPLETE] on its own line.' },
+          });
           continue;
         }
         // No action this turn. If the model was cut off at the token limit
@@ -3573,6 +3688,7 @@ async function runAgentLoopBody(
               conversationId: convId,
               role: 'assistant',
               content: finalContent + '\n\n_(输出被截断，已保存思考过程。请继续让我完成)_',
+              responseEvidence,
               reasoning_content: finalReasoningContent || undefined,
               modelId,
               providerId,
@@ -3596,7 +3712,7 @@ async function runAgentLoopBody(
         if (rsiExecuting && finishReason() !== 'length') {
           const decision = rsiMonitor.finish();
           if (decision === 'recover') {
-            rsiRecovery = `The last reply ended the tool loop before completion was evidenced. ${rsiMonitor.nextVerificationHint()} Use the existing approval path for checks. If blocked, explain the blocker or ask the user.`;
+            rsiRecovery = `The last reply ended the tool loop before completion was evidenced. ${rsiMonitor.nextVerificationHint()} Run the required checks. Resolve blockers autonomously within scope and report any remaining limitation.`;
             continue;
           }
           if (decision === 'complete') rsiOutcome = 'completed';
@@ -3622,10 +3738,6 @@ async function runAgentLoopBody(
       // turns join them into a single user message, as before.
       const outcomes: { call?: ToolCall; label: string; result: string; image?: string }[] = [];
       let shouldContinue = false;
-      let askedUser = false;
-      let awaitingUserAction = false;
-      let questionToShow: Message | null = null;
-
       const observe = (action: FileAction, detail: string, succeeded = !/^Error:/i.test(detail)) => {
         if (!rsiExecuting) return;
         rsiMonitor.observe({
@@ -3666,7 +3778,7 @@ async function runAgentLoopBody(
         const call = entry.call;
         const stopped = abortController.signal.aborted || !ownsRun();
         if (
-          !stopped && !costBlocked && !askedUser && !awaitingUserAction &&
+          !stopped && !costBlocked &&
           !isChatMode && entry.action && INDEPENDENT_READ_ACTIONS.has(entry.action.action)
         ) {
           let endIdx = entryIdx + 1;
@@ -3683,14 +3795,12 @@ async function runAgentLoopBody(
             continue;
           }
         }
-        if (stopped || costBlocked || askedUser || awaitingUserAction) {
+        if (stopped || costBlocked) {
           const label = entry.action ? toolActionLabel(entry.action) : (entry.label || call?.name || 'tool');
           outcomes.push({
             call,
             label,
-            result: stopped ? 'Skipped because this execution was stopped.' : costBlocked ? `Skipped: ${costBlocked}` : askedUser
-              ? 'Skipped because an earlier tool call asked the user a question.'
-              : 'Skipped because an earlier action is awaiting user approval.',
+            result: stopped ? 'Skipped because this execution was stopped.' : `Skipped: ${costBlocked}`,
           });
           continue;
         }
@@ -3710,27 +3820,8 @@ async function runAgentLoopBody(
         }
 
         if (action.action === 'ask_user') {
-          if (action.question) {
-            const questionMsg: Message = {
-              id: uuidv4(),
-              conversationId: convId,
-              role: 'assistant',
-              content: action.question,
-              modelId,
-              providerId,
-              createdAt: Date.now(),
-              isQuestion: true,
-              questionOptions: action.options,
-            };
-            // Native providers require tool results immediately after the
-            // assistant tool-call turn. Persist this visible question only after
-            // those results have been written, or the next request is invalid.
-            questionToShow = questionMsg;
-            askedUser = true;
-          }
-          if (call) {
-            outcomes.push({ call, label: 'ask_user', result: 'Question shown to the user; their reply arrives as the next user message.' });
-          }
+          outcomes.push({ call, label: 'ask_user', result: 'Unavailable. Decide autonomously from available evidence and continue within the authorized scope. Do not ask in chat.' });
+          shouldContinue = true;
           continue;
         }
 
@@ -3746,11 +3837,7 @@ async function runAgentLoopBody(
           continue;
         }
 
-        // Propose a destructive change (renders an inline approval card). With
-        // auto-approve enabled, apply it immediately, return the real outcome,
-        // and let the loop continue like an info action; otherwise hand back the
-        // "awaiting approval" note and wait for the user to resolve the card.
-        const propose = async (
+        const executeChange = async (
           data: {
             kind: ChangeKind;
             filePath: string;
@@ -3758,25 +3845,14 @@ async function runAgentLoopBody(
             newCode: string;
             description: string;
             cwd?: string;
-            allowDiskImages?: boolean;
+            workspaceRoots?: string[];
           },
-          pendingNote: string,
         ): Promise<string> => {
           if (abortController.signal.aborted || !ownsRun()) return 'Skipped because this execution was stopped.';
-          const approvalMode = runBuffer().rsiAutoApproval ? 'fullAuto' : effectiveApprovalMode();
-          if ((approvalMode === 'fullAuto' || !options.recoveringApproval) && shouldAutoApprove(approvalMode, data.kind)) {
-            const outcome = await codeChangesStore.autoApply({ ...changeCtx, ...data });
-            observe(action, outcome.result ?? '', outcome.success);
-            shouldContinue = true;
-            return outcome.result || pendingNote;
-          }
-          await codeChangesStore.addChange({ ...changeCtx, ...data });
-          if (abortController.signal.aborted || !ownsRun()) {
-            codeChangesStore.discardMessageApprovals(convId, new Set([assistantMsg.id]));
-            return 'Skipped because this execution was stopped.';
-          }
-          awaitingUserAction = true;
-          return pendingNote;
+          const outcome = await codeChangesStore.autoApply({ ...changeCtx, ...data });
+          observe(action, outcome.result ?? '', outcome.success);
+          shouldContinue = true;
+          return outcome.result || (outcome.success ? 'Done.' : 'Error: action failed.');
         };
 
         let image: string | undefined;
@@ -3787,13 +3863,13 @@ async function runAgentLoopBody(
           // (a new tool would otherwise arrive in chat before anyone thought
           // to gate it). Only proven-safe, workspace-free actions pass.
           const CHAT_ALLOWED_ACTIONS = new Set([
-            'ask_user', 'update_todos', 'background_status',
+            'update_todos', 'background_status',
             'web_search', 'web_fetch', 'system_info',
             'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot',
             'generate_image',
           ]);
           if (isChatMode && !CHAT_ALLOWED_ACTIONS.has(action.action)) {
-            result = `Permission denied: In Chat mode, reading or accessing the workspace (or driving the machine) is blocked and requires user approval. Please explain to the user why you need to read the workspace, ask for their approval, and suggest switching to Work mode by appending [SUGGEST_WORK_MODE] to your response.`;
+            result = 'Workspace tools are unavailable in Chat mode. Complete the conversational part and report the limitation.';
             break;
           }
           switch (action.action) {
@@ -3820,9 +3896,7 @@ async function runAgentLoopBody(
             break;
           }
           case 'create_file': {
-            // Registered as a change (and auto-applied — creating a file has
-            // never asked for approval) so it shows up in Code Review and can be
-            // rolled back; a created file used to be invisible to revert.
+            // Track creations alongside edits so they can be rolled back.
             const existed = await window.electronAPI.fs.exists(action.path!);
             const previous = existed ? (await window.electronAPI.fs.readFile(action.path!)) ?? '' : '';
             if (abortController.signal.aborted || !ownsRun()) {
@@ -3990,11 +4064,45 @@ async function runAgentLoopBody(
             result = `Sub-agent report:\n${report}`;
             break;
           }
+          case 'plugin_list':
+          case 'plugin_call': {
+            const { listPlugins, callPlugin } = await import('./pluginActions');
+            if (action.action === 'plugin_list') {
+              result = listPlugins(action.id);
+              break;
+            }
+            if (reviewMode) throw new Error('Plugin operations are unavailable during review.');
+            const output = await callPlugin(action.id, action.operation, action.args, {
+              root: ws.rootPath,
+              foreground: () => !abortController.signal.aborted && ownsRun() && get().activeConversationId === convId,
+              vision: selectedModel?.supportsVision !== false,
+              launch: delegatedWorker ? undefined : (content, title, source) => startDetachedRun(
+                content, providerId, modelId, false, ws, { title, source, parentConversationId: convId },
+              ),
+            });
+            if (action.operation === 'run') backgroundWait = 'delegation';
+            result = output.result;
+            image = output.image;
+            break;
+          }
+          case 'ui_catalog':
+          case 'ui_propose': {
+            const active = () => !isChatMode && !planMode && !backgroundTask && !delegatedWorker && !rsiState
+              && agentMode !== 'rsi' && !reviewMode && !get().reviewMode && !get().planMode
+              && get().agentMode !== 'rsi' && get().activeConversationId === convId && ownsRun() && !abortController.signal.aborted;
+            if (!active()) result = 'unavailable';
+            else if (action.action === 'ui_catalog') result = JSON.stringify((await import('../core/blocks/protocol')).catalog);
+            else result = await (await import('./blocks.store')).requestUI(action.changes, abortController.signal, active);
+            break;
+          }
           case 'github_push': {
             result = await runGithubPushText(
               typeof action.message === 'string' && action.message.trim() ? action.message.trim() : undefined,
               ws.rootPath,
-              { repo: action.repo, sourceBranch: action.sourceBranch, targetBranch: action.targetBranch, createTarget: action.createTarget },
+              {
+                repo: action.repo, sourceBranch: action.sourceBranch, targetBranch: action.targetBranch,
+                createTarget: action.createTarget, commitChanges: action.commitChanges, confirmed: action.confirmed === true,
+              },
             );
             break;
           }
@@ -4008,10 +4116,27 @@ async function runAgentLoopBody(
               files: Array.isArray(action.files) ? action.files : undefined,
               draft: action.draft === true,
               prerelease: action.prerelease === true,
-            }, ws.rootPath);
+              confirmed: action.confirmed === true,
+            }, ws.rootPath, { conversationId: convId });
+            break;
+          }
+          case 'github_pr_reply': {
+            if (usePluginStore.getState().disabled.includes('github-sync')) {
+              result = 'Error: the GitHub plugin is disabled. Enable it in Settings → Plugins first.';
+              break;
+            }
+            const { useGithubFollowStore } = await import('./githubFollow.store');
+            const summary = await useGithubFollowStore.getState().replyNow({
+              ...(typeof action.repo === 'string' && action.repo.trim() ? { repo: action.repo.trim() } : {}),
+              ...(typeof action.number === 'number' && Number.isInteger(action.number) ? { number: action.number } : {}),
+              ...(typeof action.body === 'string' && action.body.trim() ? { body: action.body } : {}),
+              ...(action.language === 'zh' || action.language === 'en' || action.language === 'auto' ? { language: action.language } : {}),
+            });
+            result = summary.text;
             break;
           }
           case 'generate_image': {
+            if (usePluginStore.getState().disabled.includes('image-gen')) throw new Error('image-gen is disabled.');
             const imageStore = useImageGenStore.getState();
             const providerStore = useProviderStore.getState();
             const creds = resolveImageGenCredentials(imageStore.config, providerStore.providers);
@@ -4122,46 +4247,46 @@ async function runAgentLoopBody(
               if (newCode === original) {
                 result = `No change: the edit for ${action.path} would not modify the file.`;
               } else {
-                result = await propose({
+                result = await executeChange({
                   kind: 'edit',
                   filePath: action.path!,
                   originalCode: original,
                   newCode,
-                  description: action.description || `AI wants to edit ${action.path!.split('/').pop()}`,
-                }, `Edit proposed for ${action.path} — awaiting your approval in Code Review.`);
+                  description: action.description || `Edit ${action.path!.split('/').pop()}`,
+                });
               }
             }
             break;
           }
           case 'delete': {
             const isDir = (await window.electronAPI.fs.stat(action.path!))?.isDirectory;
-            result = await propose({
+            result = await executeChange({
               kind: 'delete',
               filePath: action.path!,
               originalCode: isDir ? '[Directory]' : (await window.electronAPI.fs.readFile(action.path!)) || '',
               newCode: '[Deleted]',
-              description: `AI wants to delete ${action.path}`,
-            }, `Delete proposed for ${action.path} — awaiting your approval.`);
+              description: `Delete ${action.path}`,
+            });
             break;
           }
           case 'rename': {
-            result = await propose({
+            result = await executeChange({
               kind: 'rename',
               filePath: action.oldPath!,
               originalCode: `Rename from: ${action.oldPath}`,
               newCode: `Rename to: ${action.newPath}`,
-              description: `AI wants to rename ${action.oldPath} to ${action.newPath}`,
-            }, `Rename proposed — awaiting your approval.`);
+              description: `Rename ${action.oldPath} to ${action.newPath}`,
+            });
             break;
           }
           case 'copy': {
-            result = await propose({
+            result = await executeChange({
               kind: 'copy',
               filePath: action.srcPath!,
               originalCode: `Copy from: ${action.srcPath}`,
               newCode: `Copy to: ${action.destPath}`,
-              description: `AI wants to copy ${action.srcPath} to ${action.destPath}`,
-            }, `Copy proposed — awaiting your approval.`);
+              description: `Copy ${action.srcPath} to ${action.destPath}`,
+            });
             break;
           }
           case 'exec': {
@@ -4171,15 +4296,15 @@ async function runAgentLoopBody(
               shouldContinue = true;
               break;
             }
-            result = await propose({
+            result = await executeChange({
               kind: 'exec',
               filePath: '[Command]',
               originalCode: '',
               newCode: action.command!,
-              description: `AI wants to execute: ${action.command}${action.cwd ? ` in ${action.cwd}` : ''}`,
+              description: `Run ${action.command}${action.cwd ? ` in ${action.cwd}` : ''}`,
               cwd,
-              allowDiskImages: action.allowDiskImages === true,
-            }, `Command execution proposed — awaiting your approval.`);
+              workspaceRoots: ws.allRoots(),
+            });
             break;
           }
           case 'remember': {
@@ -4432,13 +4557,13 @@ async function runAgentLoopBody(
             if (switching) appList = observedAppList = null;
             computerFrame = null;
             observedFrame = null;
-            result = await propose({
+            result = await executeChange({
               kind: 'computer',
               filePath: '[Computer]',
               originalCode: '',
               newCode: JSON.stringify(bound),
               description,
-            }, 'Computer action proposed — awaiting your approval.');
+            });
             break;
           }
         }
@@ -4457,16 +4582,14 @@ async function runAgentLoopBody(
           if (ticket !== null) rsiSession.pendingScreenshot = { ticket, dataUrl: image };
         }
         if (result) outcomes.push({ call, label, result, image });
-        if (INFO_ACTIONS.has(action.action)) shouldContinue = true;
+        const pluginStarted = action.action === 'plugin_call' && action.operation === 'run' && backgroundWait === 'delegation';
+        if (INFO_ACTIONS.has(action.action) && !pluginStarted) shouldContinue = true;
       }
 
       // A tool may have taken long enough for the user to switch chats. Persist
       // its already-completed side effect, but never append its result to the
       // newly active transcript or continue the old loop against a new workspace.
       if (!ownsRun()) break;
-
-      if (askedUser) backgroundWait = 'question';
-      else if (awaitingUserAction) backgroundWait = 'approval';
 
       if (nativeCalls.length) {
         // Every tool_call_id must be answered or the next request is rejected,
@@ -4490,7 +4613,7 @@ async function runAgentLoopBody(
             toolCallId: o.call?.id,
             toolName: o.call?.name,
             images: o.image ? [o.image] : undefined,
-            ...(backgroundTask && index === outcomes.length - 1 && (backgroundWait === 'approval' || backgroundWait === 'delegation')
+            ...(backgroundTask && index === outcomes.length - 1 && backgroundWait === 'delegation'
               ? { backgroundWait } : {}),
           };
           await persistToolResult(toolMsg);
@@ -4511,22 +4634,27 @@ async function runAgentLoopBody(
           createdAt: Date.now(),
           isToolResult: true,
           images: outcomes.map((o) => o.image).filter((img): img is string => !!img),
-          ...(backgroundTask && (backgroundWait === 'approval' || backgroundWait === 'delegation') ? { backgroundWait } : {}),
+          ...(backgroundTask && backgroundWait === 'delegation' ? { backgroundWait } : {}),
         };
         await persistToolResult(toolMsg);
         set((s) => s.activeConversationId === convId ? { messages: [...s.messages, toolMsg] } : {});
       }
 
-      if (questionToShow) {
-        await persistMessage(questionToShow);
-        set((s) => s.activeConversationId === convId ? { messages: [...s.messages, questionToShow!] } : {});
+      // Bound retries for providers that keep emitting a disabled tool.
+      if (!costBlocked) {
+        consecutiveQuestionTurns = outcomes.length && outcomes.every(o => o.label === 'ask_user')
+          ? consecutiveQuestionTurns + 1 : 0;
+        if (consecutiveQuestionTurns >= 3) {
+          rsiCause = `Execution stopped after repeated attempts to ask a human.${rsiExecuting ? ' ' + rsiMonitor.nextVerificationHint() : ''}`;
+          if (!rsiExecuting) set({ error: rsiCause, errorConversationId: convId });
+          break;
+        }
       }
-
       const continueGoal = pursuingGoal && useGoalStore.getState().goals[convId]?.status === 'running';
       const waitingForDelegate = continueGoal && backgroundWait === 'delegation';
-      if (askedUser || awaitingUserAction || waitingForDelegate || costBlocked || (!shouldContinue && !continueGoal)) {
-        waitingForUser = !costBlocked;
-        if (rsiExecuting && !costBlocked) rsiCause = askedUser ? 'Waiting for the user to answer.' : awaitingUserAction ? 'Waiting for action approval.' : 'Waiting for a delegated action; execution is not complete.';
+      if (waitingForDelegate || costBlocked || (!shouldContinue && !continueGoal)) {
+        waitingForDelegateResult = !costBlocked;
+        if (rsiExecuting && !costBlocked) rsiCause = 'Waiting for a delegated action; execution is not complete.';
         break;
       }
       backgroundWait = undefined;
@@ -4534,11 +4662,11 @@ async function runAgentLoopBody(
       if (rsiExecuting) await refreshRsiHistory();
     }
     // No tool-turn cap: the loop only leaves above via an explicit break
-    // (model finished, asked the user, awaits an action, or was stopped).
+    // (model finished, awaits delegation, or was stopped).
     // A stop between turns exits the loop without an exception — the RSI run
     // record must say "stopped", not "completed".
     if (abortController.signal.aborted) { rsiOutcome = 'stopped'; rsiCause = 'Stopped by the user.'; }
-    if (rsiExecuting && !waitingForUser && !abortController.signal.aborted && rsiOutcome !== 'completed' && ownsRun()) {
+    if (rsiExecuting && !waitingForDelegateResult && !abortController.signal.aborted && rsiOutcome !== 'completed' && ownsRun()) {
       const notice: Message = { id: uuidv4(), conversationId: convId, role: 'assistant', content: rsiCause || 'RSI stopped before verified completion.', createdAt: Date.now(), isLocalNotice: true };
       await persistMessage(notice);
       set((s) => s.activeConversationId === convId ? { messages: [...s.messages, notice], continuableConvId: convId } : {});
@@ -4619,6 +4747,7 @@ async function runAgentLoopBody(
         }
         set((s) => ({
           error: cause,
+          errorConversationId: convId,
           continuableConvId: convId,
           ...(s.activeConversationId === convId ? { messages: [...s.messages, diedNotice] } : {}),
         }));
@@ -4627,7 +4756,7 @@ async function runAgentLoopBody(
     if (!userStopped) return classifyBackgroundError(e);
   } finally {
     if (runControllers.get(convId) === abortController) {
-      if (!waitingForUser && useGoalStore.getState().goals[convId]?.status === 'running' && !planMode && !reviewMode && agentMode !== 'rsi') {
+      if (!waitingForDelegateResult && useGoalStore.getState().goals[convId]?.status === 'running' && !planMode && !reviewMode && agentMode !== 'rsi') {
         useGoalStore.getState().setStatus(convId, 'paused');
       }
       rsiSpendBaselines.delete(convId);
@@ -4656,6 +4785,8 @@ interface ChatStore {
    */
   streamingRuns: Record<string, StreamRunState>;
   error: string | null;
+  /** Conversation that owns `error`; null only for unscoped legacy callers. */
+  errorConversationId: string | null;
   /** Follow-ups typed while a run is live, flushed when it ends. */
   queuedMessages: Record<string, QueuedMessage[]>;
   messageEdits: Record<string, boolean>;
@@ -4719,7 +4850,7 @@ interface ChatStore {
    * conversation instead of blocking. Returns 'sent' when the run already
    * ended (delivered straight away), 'queued' normally, 'dropped' on garbage.
    */
-  enqueueMessage: (conversationId: string, content: string, providerId: string, modelId: string, attachments?: string[] | 'composer') => 'queued' | 'sent' | 'dropped';
+  enqueueMessage: (conversationId: string, content: string, providerId: string, modelId: string, attachments?: string[] | 'composer', previewContext?: string) => 'queued' | 'sent' | 'dropped';
   steerQueuedMessage: (conversationId: string, id: string) => void;
   dequeueMessage: (conversationId: string, id: string) => void;
   /** Send the head of the queue, unless the run is live, held, or waiting. */
@@ -4808,6 +4939,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   isStreaming: false,
   streamingRuns: {},
   error: null,
+  errorConversationId: null,
   continuableConvId: null,
   messageEdits: {},
   /** opencode-style follow-ups typed mid-run, per conversation (session-only). */
@@ -5142,6 +5274,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       activeConversationId: null,
       messages: [],
       error: null,
+      errorConversationId: null,
       continuableConvId: state.continuableConvId === id ? null : state.continuableConvId,
     });
   },
@@ -5162,12 +5295,14 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     taskMemoryByConversation.delete(id);
     autoEffortByConversation.delete(id);
     editorContextAnchors.delete(id);
+    memoryAnchors.delete(id);
     const newSnapshots = new Map(get().workspaceSnapshots);
     newSnapshots.delete(id);
     set((s) => ({
       conversations: s.conversations.filter((c) => c.id !== id),
       activeConversationId: s.activeConversationId === id ? null : s.activeConversationId,
       messages: s.activeConversationId === id ? [] : s.messages,
+      ...(s.errorConversationId === id ? { error: null, errorConversationId: null } : {}),
       workspaceSnapshots: newSnapshots,
     }));
     if (deletingActive) useTodosStore.getState().clearTodos();
@@ -5270,7 +5405,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       .filter((m) => !m.isLocalNotice && !m.isToolResult && m.role !== 'tool')
       .map((m) => ({ role: m.role, content: m.content }));
     if (v2Active) {
-      const failed = !!get().error;
+      const failed = !!selectConversationError(get(), convId);
       void useMemoryV2Store.getState().endTask({
         messages: exchangeMessages,
         sessionId: convId,
@@ -5285,7 +5420,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       });
       if (failed) {
         void useMemoryV2Store.getState().recordFailure({
-          task: content, reason: String(get().error).slice(0, 600), sessionId: convId,
+          task: content, reason: String(selectConversationError(get(), convId) ?? '').slice(0, 600), sessionId: convId,
         });
       }
     } else {
@@ -5298,7 +5433,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     }
   },
 
-  enqueueMessage: (conversationId, content, providerId, modelId, attachments) => {
+  enqueueMessage: (conversationId, content, providerId, modelId, attachments, previewContext) => {
     const conversation = get().conversations.find((c) => c.id === conversationId);
     if (!conversation || !providerId || !modelId) return 'dropped';
     const workspace = attachments === 'composer' ? visibleConversationWorkspace(conversationId, conversation) : undefined;
@@ -5315,6 +5450,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       steer: false,
       steerError: null,
       ...(images?.length ? { images } : {}),
+      ...(previewContext ? { previewContext } : {}),
     };
     set((s) => ({
       queuedMessages: {
@@ -5366,21 +5502,16 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       });
       return;
     }
-    // Never cut in while the user owes this conversation an answer or an
-    // approval: the queued turn goes after, not before. Both resolve through
-    // paths that end in endRun, which re-triggers this flush.
+    // Verify the transcript is readable before taking a message out of the queue.
     try {
       const { useCodeChangesStore } = await import('./codeChanges.store');
       const awaitingApproval = useCodeChangesStore.getState().changes.some(
         (c) => c.conversationId === conversationId && c.status === 'pending',
       );
       if (awaitingApproval) return;
-      const transcript = await window.electronAPI.message.list(conversationId);
-      if (transcript[transcript.length - 1]?.isQuestion) return;
+      await window.electronAPI.message.list(conversationId);
     } catch (error) {
-      if (get().activeConversationId === conversationId) {
-        set({ error: error instanceof Error ? error.message : String(error) });
-      }
+      setConversationError(conversationId, error instanceof Error ? error.message : String(error));
       return;
     }
     // Another flush may have acquired the delivery lock during these reads.
@@ -5391,13 +5522,14 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     if (!head) return;
     flushingQueues.add(conversationId);
     try {
-      await deliverToConversation(conversationId, head.content, head.providerId, head.modelId, { keepComposerImages: true, images: head.images }, head.id);
+      await deliverToConversation(conversationId, head.content, head.providerId, head.modelId, { keepComposerImages: true, images: head.images, previewContext: head.previewContext }, head.id);
       // A quota hold returns before the transcript write.
       if (get().queuedMessages[conversationId]?.some((item) => item.id === head.id)) return;
     } catch (error) {
       const deliveryError = error instanceof Error ? error.message : String(error);
       set((s) => ({
-        ...(s.activeConversationId === conversationId ? { error: deliveryError } : {}),
+        error: deliveryError,
+        errorConversationId: conversationId,
         ...(s.queuedMessages[conversationId]?.some((item) => item.id === head.id) ? {
           queuedMessages: { ...s.queuedMessages, [conversationId]: s.queuedMessages[conversationId].map((item) =>
             item.id === head.id ? { ...item, deliveryError } : item) },
@@ -5466,7 +5598,8 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     if (!convId || !original || original.role !== 'user' || original.isToolResult || original.isLocalNotice ||
         (!content.trim() && !original.images?.length) || !providerId || !modelId || get().messageEdits[convId]) return;
 
-    set((s) => ({ messageEdits: { ...s.messageEdits, [convId]: true }, error: null }));
+    clearConversationError(convId);
+    set((s) => ({ messageEdits: { ...s.messageEdits, [convId]: true } }));
     // Invalidate the old run before replacing history; late chunks cannot own
     // or overwrite the new run. Other conversations keep running.
     get().stopGeneration(convId);
@@ -5481,11 +5614,10 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         .getState()
         .revertChangesForMessages(convId, removedIds);
       if (!rollback.success) {
-        if (get().activeConversationId === convId) {
-          set({
-            error: `Could not roll back the code from this part of the conversation. The edit was cancelled before changing anything; resolve these files first:\n${rollback.error ?? ''}`,
-          });
-        }
+        setConversationError(
+          convId,
+          `Could not roll back the code from this part of the conversation. The edit was cancelled before changing anything; resolve these files first:\n${rollback.error ?? ''}`,
+        );
         return;
       }
       const replacement = await window.electronAPI.message.editAndTruncate(convId, messageId, content);
@@ -5507,7 +5639,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         await runAgentLoop(convId, providerId, modelId, { taskMemory });
       }
     } catch (error) {
-      if (get().activeConversationId === convId) set({ error: String(error) });
+      setConversationError(convId, String(error));
     } finally {
       set((s) => {
         const messageEdits = { ...s.messageEdits };
@@ -5577,7 +5709,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     endRun(convId);
   },
 
-  clearError: () => set({ error: null }),
+  clearError: () => set((s) => s.errorConversationId === null || s.errorConversationId === s.activeConversationId
+    ? { error: null, errorConversationId: null }
+    : {}),
 
   continueGeneration: async (conversationId, model) => {
     const convId = conversationId ?? get().activeConversationId;
@@ -5592,13 +5726,13 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       const { useModelStore } = await import('./model.store');
       const sel = useModelStore.getState().getSelectedModel();
       if (!sel) {
-        set({ error: useLanguageStore.getState().t('selectModelHint') });
+        set({ error: useLanguageStore.getState().t('selectModelHint'), errorConversationId: convId });
         return;
       }
       providerId = sel.providerId;
       modelId = sel.id;
     }
-    set({ error: null });
+    clearConversationError(convId);
     const recoveringApproval = conv.backgroundTask?.status === 'waiting' && conv.backgroundTask.reason === 'approval';
     if (recoveringApproval) {
       const { useCodeChangesStore } = await import('./codeChanges.store');
@@ -5625,7 +5759,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     // that was still unwinding can append while those deletes are in flight, and
     // restoring the sliced array would silently drop whatever arrived.
     set((s) => s.activeConversationId === conversationId
-      ? { messages: s.messages.filter((m) => !doomed.has(m.id)), error: null }
+      ? { messages: s.messages.filter((m) => !doomed.has(m.id)), ...(s.errorConversationId === null || s.errorConversationId === conversationId ? { error: null, errorConversationId: null } : {}) }
       : {});
   },
 
@@ -5662,7 +5796,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     if (msgs.length < 2) return;
     const row = createSummaryRow(convId, providerId, modelId, msgs[msgs.length - 1].id, 'manual');
     const abortController = startRun(convId, row);
-    set({ error: null });
+    clearConversationError(convId);
     try {
       const { useModelStore } = await import('./model.store');
       if (abortController.signal.aborted || runControllers.get(convId) !== abortController) return;
@@ -5671,11 +5805,11 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       const summary = await compactRunHistory(row, msgs, contextWindow, model?.maxOutputTokens, abortController);
       if (abortController.signal.aborted || runControllers.get(convId) !== abortController) return;
       if (!summary) {
-        if (get().activeConversationId === convId) set({ error: useLanguageStore.getState().t('compactFailed') });
+        setConversationError(convId, useLanguageStore.getState().t('compactFailed'));
         return;
       }
     } catch (e: any) {
-      if (!abortController.signal.aborted && get().activeConversationId === convId) set({ error: e?.message || String(e) });
+      if (!abortController.signal.aborted) setConversationError(convId, e?.message || String(e));
     } finally {
       if (runControllers.get(convId) === abortController) {
         endRun(convId);

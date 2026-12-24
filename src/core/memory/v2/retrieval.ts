@@ -13,53 +13,74 @@ import { expandRelated } from './relations';
 const K1 = 1.5;
 const B = 0.75;
 
-interface IndexedDoc {
-  record: MemoryRecord;
-  terms: string[];
-  length: number;
-}
+type SearchFields = Pick<MemoryRecord, 'title' | 'content' | 'tags' | 'why'>;
+
 export interface FtIndex {
-  docs: IndexedDoc[];
-  df: Map<string, number>;
+  fields: SearchFields[];
+  records: MemoryRecord[];
+  byId: Map<string, MemoryRecord>;
+  postings: Map<string, Map<number, number>>;
+  lengths: number[];
   avgLength: number;
-  size: number;
 }
 
-/** Build a small in-memory inverted-ish index. Cheap enough to rebuild on writes. */
+function frequencies(record: SearchFields): Map<string, number> {
+  const counts = new Map<string, number>();
+  function add(text: string, weight: number) {
+    for (const term of tokenize(text)) counts.set(term, (counts.get(term) ?? 0) + weight);
+  }
+  add(record.title, 2);
+  add(record.tags.join(' '), 2);
+  add(record.content, 1);
+  add(record.why ?? '', 1);
+  return counts;
+}
+
 export function buildIndex(records: MemoryRecord[]): FtIndex {
-  const docs = records.map((record) => {
-    // Field repetition is the boost: title/tags count more than body text.
-    const terms = [
-      ...tokenize(record.title), ...tokenize(record.title),
-      ...tokenize(record.tags.join(' ')), ...tokenize(record.tags.join(' ')),
-      ...tokenize(record.content),
-      ...tokenize(record.why ?? ''),
-    ];
-    return { record, terms, length: terms.length };
-  });
-  const df = new Map<string, number>();
-  for (const doc of docs) {
-    for (const term of new Set(doc.terms)) df.set(term, (df.get(term) ?? 0) + 1);
-  }
-  const total = docs.reduce((n, d) => n + d.length, 0);
-  return { docs, df, avgLength: docs.length ? total / docs.length : 0, size: docs.length };
+  const index: FtIndex = { fields: [], records: [], byId: new Map(), postings: new Map(), lengths: [], avgLength: 0 };
+  refreshIndex(index, records);
+  return index;
 }
 
-function bm25(index: FtIndex, doc: IndexedDoc, queryTerms: string[]): { score: number; matched: string[] } {
-  if (!queryTerms.length || !doc.length) return { score: 0, matched: [] };
-  const tf = new Map<string, number>();
-  for (const t of doc.terms) tf.set(t, (tf.get(t) ?? 0) + 1);
-  let score = 0;
-  const matched: string[] = [];
-  for (const term of new Set(queryTerms)) {
-    const freq = tf.get(term);
-    if (!freq) continue;
-    matched.push(term);
-    const n = index.df.get(term) ?? 0;
-    const idf = Math.log(1 + (index.size - n + 0.5) / (n + 0.5));
-    score += idf * (freq * (K1 + 1)) / (freq + K1 * (1 - B + B * doc.length / (index.avgLength || 1)));
+// Commits clone the entire snapshot. Compare searchable fields rather than
+// object identity so a working-memory write only retokenizes changed rows.
+export function refreshIndex(index: FtIndex, records: MemoryRecord[]): void {
+  const { postings, lengths, byId, fields } = index;
+  byId.clear();
+  let total = 0;
+  const count = Math.max(records.length, fields.length);
+  for (let i = 0; i < count; i++) {
+    const prev = fields[i];
+    const next = records[i];
+    if (next) byId.set(next.id, next);
+    if (prev && next && prev.title === next.title && prev.content === next.content && prev.why === next.why
+      && prev.tags.length === next.tags.length && prev.tags.every((tag, j) => tag === next.tags[j])) {
+      total += lengths[i];
+      continue;
+    }
+    if (prev) {
+      for (const term of frequencies(prev).keys()) {
+        const rows = postings.get(term)!;
+        rows.delete(i);
+        if (!rows.size) postings.delete(term);
+      }
+    }
+    if (!next) continue;
+    fields[i] = { title: next.title, content: next.content, why: next.why, tags: [...next.tags] };
+    let length = 0;
+    for (const [term, count] of frequencies(next)) {
+      let rows = postings.get(term);
+      if (!rows) postings.set(term, rows = new Map());
+      rows.set(i, count);
+      length += count;
+    }
+    lengths[i] = length;
+    total += length;
   }
-  return { score, matched };
+  fields.length = records.length;
+  lengths.length = records.length;
+  index.records = records;
+  index.avgLength = total / (records.length || 1);
 }
 
 /** Recency in [0,1] with a ~90-day half-life. Older isn't worthless, just softer. */
@@ -111,41 +132,64 @@ export function searchRecords(
 ): SearchHit[] {
   const now = opts.now ?? Date.now();
   const source = opts.source ?? 'local';
-  const pool = records.filter((r) => inScope(r, query) && passesFilters(r, query));
+  const limit = query.limit ?? 30;
+  if (limit <= 0) return [];
   const browsing = !query.text.trim();
-  const queryTerms = tokenize(query.text);
-  const index = opts.index ?? buildIndex(pool);
-  // If a shared index was supplied it may contain excluded docs; filter by id.
-  const allowed = new Set(pool.map((r) => r.id));
-
-  let hits: SearchHit[] = index.docs
-    .filter((d) => allowed.has(d.record.id))
-    .map((doc) => {
-      const { score, matched } = bm25(index, doc, queryTerms);
-      const reasons: string[] = [];
-      if (matched.length) reasons.push(`full-text: ${matched.slice(0, 4).join(', ')}`);
-      if (doc.record.status === 'confirmed') reasons.push('user-confirmed');
-      if (doc.record.importance >= 0.8) reasons.push('high importance');
-      return { record: doc.record, score, source, matchedTerms: matched, reasons };
-    })
-    .filter((h) => browsing || h.score > 0);
-
-  // No query text: browse mode, still ranked by importance/confidence/recency.
-  // A non-empty query that tokenizes to nothing (pure punctuation) must NOT
-  // become a browse request — that would dump unrelated memory into the prompt.
-  if (browsing) {
-    hits = pool.map((record) => ({
-      record, score: 0, source, matchedTerms: [], reasons: ['browse'],
-    }));
+  const terms = [...new Set(tokenize(query.text))];
+  if (!browsing && !terms.length) return [];
+  const allowed = (r: MemoryRecord) => inScope(r, query) && passesFilters(r, query);
+  // A supplied index is valid only for its own snapshot. In particular, a
+  // subset of records must never expose hits from the larger snapshot.
+  const shared = opts.index?.records === records ? opts.index : undefined;
+  const index = browsing ? undefined : shared ?? buildIndex(records.filter(allowed));
+  const pool = index?.records ?? records;
+  const scores = new Map<number, number>();
+  if (index) {
+    for (const term of terms) {
+      const rows = index.postings.get(term);
+      if (!rows) continue;
+      const idf = Math.log(1 + (pool.length - rows.size + 0.5) / (rows.size + 0.5));
+      for (const [i, freq] of rows) {
+        const norm = K1 * (1 - B + B * index.lengths[i] / index.avgLength);
+        scores.set(i, (scores.get(i) ?? 0) + idf * (freq * (K1 + 1)) / (freq + norm));
+      }
+    }
   }
 
-  hits.sort((a, b) => rankScore(b, now) - rankScore(a, now));
+  // Keep only the requested prefix, breaking ties by original snapshot order.
+  const best: { i: number; score: number; rank: number }[] = [];
+  for (const i of browsing ? pool.keys() : scores.keys()) {
+    const record = pool[i];
+    if (!allowed(record)) continue;
+    const score = scores.get(i) ?? 0;
+    const rank = rankScore({ record, score }, now);
+    const last = best[best.length - 1];
+    if (best.length === limit && (last.rank > rank || (last.rank === rank && last.i < i))) continue;
+    let lo = 0, hi = best.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const entry = best[mid];
+      if (entry.rank > rank || (entry.rank === rank && entry.i < i)) lo = mid + 1;
+      else hi = mid;
+    }
+    best.splice(lo, 0, { i, score, rank });
+    if (best.length > limit) best.pop();
+  }
+  const hits: SearchHit[] = best.map(({ i, score }) => {
+    const record = pool[i];
+    const matchedTerms = terms.filter(term => index?.postings.get(term)?.has(i));
+    const reasons = browsing ? ['browse'] : [`full-text: ${matchedTerms.slice(0, 4).join(', ')}`];
+    if (!browsing && record.status === 'confirmed') reasons.push('user-confirmed');
+    if (!browsing && record.importance >= 0.8) reasons.push('high importance');
+    return { record, score, source, matchedTerms, reasons };
+  });
 
-  if (query.includeRelated && hits.length) {
+  if (query.includeRelated && hits.length && hits.length < limit) {
     const seeds = hits.slice(0, 5).map((h) => h.record);
     const related = expandRelated(records, seeds, {
       depth: query.relatedDepth ?? 1,
       max: 12,
+      byId: shared?.byId,
       projectId: query.projectId ?? null,
     });
     const present = new Set(hits.map((h) => h.record.id));
@@ -178,7 +222,7 @@ export function mergeHybrid(
   const now = opts.now ?? Date.now();
   const byId = new Map<string, SearchHit>();
   for (const hit of [...local, ...cloud]) {
-    if (!inScope(hit.record, query)) continue;
+    if (!inScope(hit.record, query) || !passesFilters(hit.record, query)) continue;
     const existing = byId.get(hit.record.id);
     if (!existing) { byId.set(hit.record.id, hit); continue; }
     const newer = hit.record.version > existing.record.version;
@@ -205,7 +249,7 @@ export function mergeHybrid(
  * weigh an inference against a confirmed fact.
  */
 export function formatRetrievalBlock(hits: SearchHit[], maxChars = 6000): string {
-  const usable = hits.filter((h) => h.record.deletedAt === null && h.record.status !== 'archived');
+  const usable = hits.filter((h) => h.record.deletedAt === null && h.record.status !== 'archived' && h.record.status !== 'superseded');
   if (!usable.length) return '';
   const lines: string[] = [
     'RELEVANT LONG-TERM MEMORY (retrieved for this task, not a chat summary).',
@@ -217,8 +261,9 @@ export function formatRetrievalBlock(hits: SearchHit[], maxChars = 6000): string
     const meta = `[${r.layer}/${r.type} | ${r.status} | v${r.version} | ${hit.source} | importance ${r.importance.toFixed(2)}]`;
     const source = r.sourceSessionId ? ` | session ${r.sourceSessionId.slice(0, 8)}` : '';
     const why = r.why ? `\n  reason: ${r.why.slice(0, 300)}` : '';
-    const line = `- ${meta}${source}\n  ${r.title}: ${r.content.slice(0, 900)}${why}`;
-    if (used + line.length > maxChars) break;
+    const title = r.content.startsWith(r.title) ? '' : `${r.title}: `;
+    const line = `- ${meta}${source}\n  ${title}${r.content.slice(0, 900)}${why}`;
+    if (used + 1 + line.length > maxChars) continue;
     lines.push(line);
     used += line.length + 1;
   }
@@ -229,5 +274,5 @@ export function formatRetrievalBlock(hits: SearchHit[], maxChars = 6000): string
 export function needsHistory(taskText: string): boolean {
   if (!taskText.trim()) return false;
   // Pure acknowledgements and greetings do not warrant a retrieval round.
-  return !/^(ok|okay|thanks|thank you|好的|谢谢|收到|嗯|继续|hi|hello|你好|您好|嗨|在吗|早上好|晚上好)[\s\W!！.。~]*$/i.test(taskText.trim());
+  return !/^(ok|okay|thanks|thank you|好的|谢谢|收到|嗯|继续|hi|hello|你好|您好|嗨|在吗|早上好|晚上好)[\s\p{P}\p{S}]*$/iu.test(taskText.trim());
 }

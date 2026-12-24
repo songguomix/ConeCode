@@ -53,84 +53,29 @@ afterEach(() => {
   gptDetector.clearAliasCache();
 });
 
-describe('GPT constraint consent on model selection', () => {
-  it('asks on an explicit GPT pick after a silent restore, once for that selection', async () => {
+describe('automatic GPT constraints', () => {
+  it('enables constraints for a picked GPT model without prompting and clears them on switch', () => {
     select(GPT, 'first', false);
-    expect(confirm).not.toHaveBeenCalled();
     expect(getGptConstraintStatus('first', GPT)).toBe('UNASKED');
-
     select(GPT, 'first');
-    select(GPT, 'first');
-    expect(confirm.mock.calls).toEqual([[GPT]]);
-    await Promise.resolve();
     expect(getGptConstraintStatus('first', GPT)).toBe('ENABLED');
-    select(GPT, 'first');
-    expect(confirm).toHaveBeenCalledTimes(1);
-  });
-
-  it('clears the decision when switching to a non-GPT model, then asks on a return pick', async () => {
-    confirm.mockResolvedValueOnce('decline');
-    select(GPT, 'first');
-    await Promise.resolve();
-    expect(getGptConstraintStatus('first', GPT)).toBe('DECLINED');
     select(OTHER, 'first');
     expect(getGptConstraintStatus('first', GPT)).toBe('UNASKED');
-    expect(confirm).toHaveBeenCalledTimes(1);
-
-    select(GPT, 'first');
-    await Promise.resolve();
-    expect(confirm.mock.calls).toEqual([[GPT], [GPT]]);
-    expect(getGptConstraintStatus('first', GPT)).toBe('ENABLED');
-  });
-
-  it('discards an old dialog answer after switching providers and back to the same model ID', async () => {
-    let answerFirst!: (choice: Answer) => void;
-    confirm.mockImplementationOnce(() => new Promise<Answer>((resolve) => { answerFirst = resolve; }));
-    select(GPT, 'first');
     select(GPT, 'second');
-    await Promise.resolve();
     expect(getGptConstraintStatus('second', GPT)).toBe('ENABLED');
     expect(getGptConstraintStatus('first', GPT)).toBe('UNASKED');
-
-    confirm.mockResolvedValueOnce('decline');
-    select(GPT, 'first');
-    await Promise.resolve();
-    answerFirst('enable');
-    await Promise.resolve();
-    expect(confirm).toHaveBeenCalledTimes(3);
-    expect(getGptConstraintStatus('first', GPT)).toBe('DECLINED');
-    expect(getGptConstraintStatus('second', GPT)).toBe('UNASKED');
-  });
-
-  it('waits for alias identification and deduplicates repeated probes, even after cancellation', async () => {
-    confirm.mockResolvedValueOnce('cancel');
-    select(ALIAS, 'first');
     expect(confirm).not.toHaveBeenCalled();
-    learnGptConstraintAlias('first', ALIAS, probe);
-    learnGptConstraintAlias('first', ALIAS, probe);
-    await Promise.resolve();
-    learnGptConstraintAlias('first', ALIAS, probe);
-    expect(confirm.mock.calls).toEqual([[ALIAS]]);
-    expect(getGptConstraintStatus('first', ALIAS)).toBe('UNASKED');
-
-    select(ALIAS, 'first');
-    await Promise.resolve();
-    expect(confirm.mock.calls).toEqual([[ALIAS], [ALIAS]]);
-    expect(getGptConstraintStatus('first', ALIAS)).toBe('ENABLED');
   });
-
-  it('keeps a late alias probe scoped to its provider and a restored alias silent', async () => {
+  it('scopes late alias identification to the selected provider', () => {
     select(ALIAS, 'first');
     select(ALIAS, 'second');
     learnGptConstraintAlias('first', ALIAS, probe);
-    select(ALIAS, 'second');
+    expect(getGptConstraintStatus('second', ALIAS)).toBe('UNASKED');
     select(ALIAS, 'first', false);
     learnGptConstraintAlias('first', ALIAS, probe);
-    expect(confirm).not.toHaveBeenCalled();
-
+    expect(getGptConstraintStatus('first', ALIAS)).toBe('UNASKED');
     select(ALIAS, 'first');
-    await Promise.resolve();
-    expect(confirm.mock.calls).toEqual([[ALIAS]]);
     expect(getGptConstraintStatus('first', ALIAS)).toBe('ENABLED');
+    expect(confirm).not.toHaveBeenCalled();
   });
 });

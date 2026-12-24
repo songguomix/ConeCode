@@ -8,6 +8,7 @@ import {
   loadBundlePatches,
   readPackageManifest,
   resolvePackageEntry,
+  resolveRowModule,
   type RawPackageManifest,
 } from './manifest';
 import { DSH_BASELINE, DSH_COMPAT_LAYER_VERSION } from '../../src/core/dsh-market/types';
@@ -162,6 +163,38 @@ describe('bundle patch loading', () => {
 });
 
 describe('entry resolution', () => {
+  it('selects import-only dependency rows from the nearest scoped package', () => {
+    const root = tempDir();
+    const dep = path.join(root, 'node_modules', '@demo', 'tools');
+    fs.mkdirSync(dep, { recursive: true });
+    writePackage(dep, { name: '@demo/tools', version: '1.0.0', exports: {
+      './host': { import: './host.mjs' },
+    } }, { 'host.mjs': '' });
+    expect(resolveRowModule(root, 'demo', '@demo/tools/host')).toBe(fs.realpathSync(path.join(dep, 'host.mjs')));
+  });
+
+  it('resolves nested export patterns by specificity and honors blocked paths', () => {
+    const root = tempDir();
+    writePackage(root, { name: 'demo', version: '1.0.0', exports: {
+      './*': './fallback.js', './plugins/*': { import: './dist/*.js' },
+      './plugins/private/*': null, './plugins/exact': './exact.js',
+    } }, { 'fallback.js': '', 'dist/team/tool.js': '', 'exact.js': '', 'index.js': '' });
+    expect(resolvePackageEntry(root, './plugins/team/tool')).toBe(fs.realpathSync(path.join(root, 'dist/team/tool.js')));
+    expect(resolvePackageEntry(root, './plugins/exact')).toBe(fs.realpathSync(path.join(root, 'exact.js')));
+    expect(() => resolvePackageEntry(root, './plugins/private/tool')).toThrow();
+    expect(() => resolvePackageEntry(root, './plugins/../exact')).toThrow();
+    expect(() => resolvePackageEntry(root)).toThrow('no export');
+  });
+
+  it('uses declaration order for active Node conditions and supports CJS-only bundles', () => {
+    const root = tempDir();
+    writePackage(root, { name: 'demo', version: '1.0.0', exports: {
+      '.': { require: './c.cjs', node: './node.js', import: './import.js' }, './legacy': { require: './c.cjs' },
+    } }, { 'c.cjs': '', 'node.js': '', 'import.js': '' });
+    expect(resolvePackageEntry(root)).toBe(fs.realpathSync(path.join(root, 'node.js')));
+    expect(resolvePackageEntry(root, './legacy')).toBe(fs.realpathSync(path.join(root, 'c.cjs')));
+  });
+
   it('uses exports[.] import/default before main', () => {
     const root = tempDir();
     writePackage(root, {

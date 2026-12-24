@@ -269,38 +269,52 @@ export function loadBundlePatches(packageDir: string, manifest: RawPackageManife
   return { files, rows: normalized, patches, warnings };
 }
 
-function conditionTarget(value: unknown): string | undefined {
-  if (typeof value === 'string') return value;
+// null explicitly blocks a target. Only undefined permits another condition.
+function conditionTarget(value: unknown, mode: 'import' | 'require'): string | null | undefined {
+  if (value === null || typeof value === 'string') return value;
   if (Array.isArray(value)) {
     for (const item of value) {
-      const found = conditionTarget(item);
+      const found = conditionTarget(item, mode);
       if (found) return found;
     }
-    return undefined;
+    return value.length ? undefined : null;
   }
-  if (value && typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    for (const key of ['import', 'node', 'default', 'require']) {
-      if (key in record) {
-        const found = conditionTarget(record[key]);
-        if (found) return found;
+  if (typeof value === 'object') {
+    for (const [key, target] of Object.entries(value)) {
+      if (key === mode || key === 'node' || key === 'default' || key === 'node-addons' || key === 'module-sync') {
+        const found = conditionTarget(target, mode);
+        if (found !== undefined) return found;
       }
     }
   }
   return undefined;
 }
 
+function exportTarget(value: unknown): string | undefined {
+  const target = conditionTarget(value, 'import');
+  // Older DSH bundles sometimes expose only a require branch.
+  return (target === undefined ? conditionTarget(value, 'require') : target) ?? undefined;
+}
+
 function subpathExport(exportsField: unknown, subpath: string): string | undefined {
   if (!exportsField) return undefined;
-  if (typeof exportsField === 'string' || Array.isArray(exportsField)) {
-    return subpath === '.' ? conditionTarget(exportsField) : undefined;
+  if (typeof exportsField !== 'object' || Array.isArray(exportsField)) {
+    return subpath === '.' ? exportTarget(exportsField) : undefined;
   }
-  if (typeof exportsField !== 'object') return undefined;
   const record = exportsField as Record<string, unknown>;
-  if (!Object.keys(record).some((key) => key.startsWith('.'))) {
-    return subpath === '.' ? conditionTarget(record) : undefined;
+  const keys = Object.keys(record);
+  if (!keys.some((key) => key.startsWith('.'))) return subpath === '.' ? exportTarget(record) : undefined;
+  if (Object.prototype.hasOwnProperty.call(record, subpath)) return exportTarget(record[subpath]);
+  // Node prioritizes the longest prefix, then the longest matching suffix.
+  const patterns = keys.filter((key) => key.includes('*') && key.indexOf('*') === key.lastIndexOf('*'))
+    .sort((a, b) => b.indexOf('*') - a.indexOf('*') || b.length - a.length);
+  for (const pattern of patterns) {
+    const [prefix, suffix] = pattern.split('*');
+    if (subpath.length < pattern.length || !subpath.startsWith(prefix) || !subpath.endsWith(suffix)) continue;
+    const match = subpath.slice(prefix.length, subpath.length - suffix.length);
+    return exportTarget(record[pattern])?.split('*').join(match);
   }
-  return conditionTarget(record[subpath]);
+  return undefined;
 }
 
 function moduleFile(base: string): string | undefined {
@@ -319,13 +333,17 @@ function moduleFile(base: string): string | undefined {
 export function resolvePackageEntry(packageDir: string, subpath = '.'): string {
   const manifest = readPackageManifest(packageDir);
   const root = fs.realpathSync(packageDir);
+  if (subpath !== '.' && (!subpath.startsWith('./') || subpath.includes('\\') ||
+    subpath.slice(2).split('/').some((part) => /^(?:\.{1,2}|node_modules)$/i.test(part)))) {
+    throw new Error(`${manifest.name}: invalid export path ${subpath}`);
+  }
   const target = subpathExport(manifest.exports, subpath);
   if (target) {
     const resolved = moduleFile(path.resolve(root, target));
     if (!resolved) throw new Error(`${manifest.name}: export ${subpath} points to a missing file`);
     return ensurePackagePath(root, resolved, `${manifest.name}: export ${subpath}`);
   }
-  if (subpath !== '.') throw new Error(`${manifest.name}: no export named ${subpath}`);
+  if (subpath !== '.' || manifest.exports != null) throw new Error(`${manifest.name}: no export named ${subpath}`);
   const main = manifest.module || manifest.main || 'index.js';
   const resolved = moduleFile(path.resolve(root, main));
   if (!resolved) throw new Error(`${manifest.name}: entry ${JSON.stringify(main)} does not exist`);
@@ -341,6 +359,18 @@ export function resolveRowModule(packageDir: string, packageName: string, rowNam
   // the bundle's own directory so dependencies remain authoritative.
   try {
     const require = createRequire(path.join(packageDir, '__conecode_resolve__.cjs'));
+    // require.resolve alone selects the wrong branch for dynamic imports.
+    const request = /^((?:@[\w.-]+\/)?[\w-][\w.-]*)(\/.*)?$/.exec(rowName);
+    if (request) {
+      for (const base of require.resolve.paths(rowName) ?? []) {
+        const dir = path.join(base, request[1]);
+        if (!fs.existsSync(path.join(dir, 'package.json'))) continue;
+        if (readPackageManifest(dir).exports != null) {
+          return resolvePackageEntry(dir, `.${request[2] ?? ''}`);
+        }
+        break;
+      }
+    }
     return require.resolve(rowName);
   } catch (error) {
     throw new Error(`cannot resolve row module ${JSON.stringify(rowName)} from ${packageDir}: ${error instanceof Error ? error.message : String(error)}`);

@@ -17,7 +17,6 @@ vi.mock('../../stores/installGate.store', async (importOriginal) => {
 
 import ChatInput, { findMentionFiles, mentionTokenAt } from './ChatInput';
 import MessageBubble from './MessageBubble';
-import QuestionPromptCard from './QuestionPromptCard';
 import StreamingReply from './StreamingReply';
 import { useChatStore, useLanguageStore, useWorkspaceStore } from '../../stores';
 import { useInstallGateStore } from '../../stores/installGate.store';
@@ -30,34 +29,32 @@ beforeEach(() => {
   useInstallGateStore.getState().reset();
 });
 
-describe('question replies', () => {
+it('renders legacy questions as inert transcript text with no answer controls', () => {
   const question: Message = { id: 'question', conversationId: 'test', role: 'assistant', content: 'Continue?', createdAt: 0, isQuestion: true, questionOptions: ['Proceed'] };
-
-  it('keeps historical questions answered after a later user reply', () => {
-    useChatStore.setState({ messages: [question, { id: 'reply', conversationId: 'test', role: 'user', content: 'Proceed', createdAt: 1 }] });
-    const markup = renderToStaticMarkup(<MessageBubble message={question} />);
-    expect(markup).toContain('Answered');
-    expect(markup).not.toMatch(/<button\b[^>]*>Proceed<\/button>/);
-  });
-
-  it('disables both question reply surfaces while a send would be held', () => {
-    useChatStore.setState({ messages: [question] });
-    useInstallGateStore.getState().begin('install', 'Dependencies');
+  for (const held of [false, true]) {
+    if (held) useInstallGateStore.getState().begin('install', 'Dependencies');
     const bubble = renderToStaticMarkup(<MessageBubble message={question} />);
-    const card = renderToStaticMarkup(<QuestionPromptCard message={question} />);
-    expect(bubble).toMatch(/<button\b[^>]*disabled=""[^>]*>Proceed<\/button>/);
-    expect(card).toMatch(/<button\b[^>]*disabled=""[^>]*><span>Proceed<\/span><\/button>/);
-  });
+    expect(bubble).toContain('Continue?');
+    expect(bubble).not.toContain('Proceed');
+    expect(bubble).not.toContain('Answered');
+  }
+});
 
-  it('keeps a question open after a tool result and closes it after an actual reply', () => {
-    const toolResult: Message = { id: 'tool', conversationId: 'test', role: 'user', isToolResult: true, content: 'Tool output', createdAt: 1 };
-    useChatStore.setState({ messages: [question, toolResult] });
-    expect(renderToStaticMarkup(<MessageBubble message={question} />)).toContain('Proceed');
-
-    const reply: Message = { id: 'reply', conversationId: 'test', role: 'user', content: 'Proceed', createdAt: 2 };
-    useChatStore.setState({ messages: [question, toolResult, reply] });
-    expect(renderToStaticMarkup(<MessageBubble message={question} />)).toContain('Answered');
-  });
+it('renders the editor and send control without the project bar', () => {
+  const html = renderToStaticMarkup(<ChatInput />);
+  expect(html).not.toContain('composer-project');
+  expect(html).toMatch(/chat-composer[\s\S]+<textarea[\s\S]+composer-actions[\s\S]+composer-send/);
+  expect(html).not.toMatch(/Approval|Security Policy|Microphone|Voice/);
+  // Mode switching lives in the `/` slash palette, not a composer-choice pill.
+  expect(html).not.toContain('composer-choice');
+  expect(html).not.toContain('aria-label="Modes &amp; extras"');
+  // Attachment cards mount inside the composer above the textarea when present.
+  expect(html).not.toContain('composer-attachments');
+  useWorkspaceStore.setState({ contextFiles: [{ path: '/tmp/readme.md', content: 'hello' }] });
+  const withDoc = renderToStaticMarkup(<ChatInput />);
+  expect(withDoc.indexOf('composer-attachments')).toBeGreaterThan(withDoc.indexOf('chat-composer'));
+  expect(withDoc.indexOf('composer-attachments')).toBeLessThan(withDoc.indexOf('<textarea'));
+  useWorkspaceStore.setState({ contextFiles: [] });
 });
 
 it('shows only the selected streaming reply and hides interrupted reasoning during retry', () => {

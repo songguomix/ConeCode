@@ -168,10 +168,10 @@ export class OpenAIAdapter extends BaseAdapter {
         const parsed = JSON.parse(data);
         if (parsed.usage) usage = parsed.usage; // final usage chunk (include_usage)
         if (typeof parsed.system_fingerprint === 'string' && !systemFingerprint) {
-          systemFingerprint = parsed.system_fingerprint;
+          systemFingerprint = parsed.system_fingerprint.trim();
         }
         if (typeof parsed.model === 'string' && !responseModel) {
-          responseModel = parsed.model;
+          responseModel = parsed.model.trim();
         }
         const choice = parsed.choices?.[0];
         if (choice?.finish_reason) finishReason = choice.finish_reason;
@@ -226,7 +226,7 @@ export class OpenAIAdapter extends BaseAdapter {
     }
 
     const toolCalls = this.finalizeToolCalls(toolAcc);
-    const probe = gptDetector.probeResponse({
+    const probeInput = {
       baseUrl: this.config.baseUrl,
       modelAlias: params.model,
       headers: response.headers,
@@ -234,7 +234,9 @@ export class OpenAIAdapter extends BaseAdapter {
         ...(systemFingerprint ? { system_fingerprint: systemFingerprint } : {}),
         ...(responseModel ? { model: responseModel } : {}),
       },
-    });
+    };
+    const probe = gptDetector.probeResponse(probeInput);
+    const evidence = gptDetector.responseEvidence(probeInput);
 
     onChunk({ type: 'done', content: '', finishReason: finishReason || undefined });
 
@@ -249,6 +251,7 @@ export class OpenAIAdapter extends BaseAdapter {
         finish_reason: finishReason || undefined,
       }],
       usage: usage || undefined,
+      ...(evidence ? { _responseEvidence: evidence } : {}),
       ...(probe.isGpt ? { _gptProbe: probe } : {}),
     };
   }

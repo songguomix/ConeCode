@@ -345,3 +345,19 @@ describe('MemoryService', () => {
     expect(hits).toHaveLength(0);
   });
 });
+
+it('returns local memory on the configured deadline when tool search stalls in the cloud', async () => {
+  const { service, composite } = await makeService();
+  await service.saveMemory({ content: 'network proxy', type: 'project_fact', layer: 'project', projectId: 'proj-a' });
+  const cloud = new InMemoryStorageProvider({ kind: 'cloud' });
+  cloud.search = () => new Promise(() => {});
+  composite.setCloud(cloud);
+  vi.useFakeTimers();
+  try {
+    let count = -1;
+    void service.searchMemory({ text: 'network' }).then(hits => { count = hits.length; });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(count).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});

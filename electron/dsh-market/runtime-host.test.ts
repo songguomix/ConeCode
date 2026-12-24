@@ -31,6 +31,33 @@ afterEach(() => {
 });
 
 describe('Cordis runtime host', () => {
+  it('honors named injections on default plugins and passes DSH invocation metadata', async () => {
+    const dir = tempDir();
+    const entryPath = path.join(dir, 'mixed.mjs');
+    fs.writeFileSync(entryPath, `
+      export const inject = ['tools', 'commands']
+      export default function setup(ctx) {
+        ctx.tools.register({ name: 'inspect', execute(args, exec) {
+          return [ctx.tools.get(exec.name)?.name, ctx.tools.getAll().length, exec.arguments === args,
+            exec.callId === exec.rootCallId, exec.signal.aborted]
+        } })
+        ctx.commands.register({ name: 'echo', handler(input) {
+          return [input.rawInput, input.attachments.length, input.signal.aborted, !!input.commandId]
+        } })
+      }
+    `);
+    const host = new RuntimeHost();
+    try {
+      const state = await host.load({ id: 'mixed', name: 'mixed', title: 'Mixed', format: 'dsh', packageDir: dir,
+        rows: [{ id: 'row', name: 'mixed', entryPath, config: {}, disabled: false }], enabled: true });
+      expect(state).toMatchObject({ status: 'loaded', requiredServices: ['tools', 'commands'] });
+      expect(await host.invokeTool('mixed', null, 'inspect', {})).toMatchObject({ ok: true, value: ['inspect', 1, true, true, false] });
+      expect(await host.invokeCommand('mixed', null, 'echo', ' raw ')).toMatchObject({ ok: true, value: [' raw ', 0, false, true] });
+    } finally {
+      await host.dispose();
+    }
+  });
+
   it('loads the bundled native plugin, invokes its tool/command/skill and unwinds everything on unload', async () => {
     const host = new RuntimeHost();
     await host.start();

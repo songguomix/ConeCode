@@ -1,5 +1,5 @@
-import GithubPushDialog from '../plugins/GithubPushDialog';
-import GithubReleaseDialog from '../plugins/GithubReleaseDialog';
+import { BlockHost } from '../blocks/Personalization';
+import { useSplit } from '../blocks/useSplitSizes';
 import { memo, useRef, useState, useEffect } from 'react';
 import { useUIStore, useWorkspaceStore, useLanguageStore, useChatStore } from '../../stores';
 import { useScreenshotStore } from '../../stores/screenshot.store';
@@ -44,14 +44,10 @@ function AppShell() {
   const previewOpen = useUIStore((s) => s.previewOpen);
   const closePreview = useUIStore((s) => s.closePreview);
   const setWorkbenchTab = useUIStore((s) => s.setWorkbenchTab);
-  const editorWidthPct = useUIStore((s) => s.editorWidthPct);
-  const setEditorWidthPct = useUIStore((s) => s.setEditorWidthPct);
-  const sidebarWidthPx = useUIStore((s) => s.sidebarWidthPx);
-  const setSidebarWidthPx = useUIStore((s) => s.setSidebarWidthPx);
-  const previewWidthPx = useUIStore((s) => s.previewWidthPx);
-  const setPreviewWidthPx = useUIStore((s) => s.setPreviewWidthPx);
-  const terminalHeightPx = useUIStore((s) => s.terminalHeightPx);
-  const setTerminalHeightPx = useUIStore((s) => s.setTerminalHeightPx);
+  const [editorWidthPct, setEditorWidthPct, editorFixed] = useSplit('editor', 'editorWidthPct', 'setEditorWidthPct');
+  const [sidebarWidthPx, setSidebarWidthPx, sidebarFixed] = useSplit('sidebar', 'sidebarWidthPx', 'setSidebarWidthPx');
+  const [previewWidthPx, setPreviewWidthPx, previewFixed] = useSplit('preview', 'previewWidthPx', 'setPreviewWidthPx');
+  const [terminalHeightPx, setTerminalHeightPx, terminalFixed] = useSplit('terminal', 'terminalHeightPx', 'setTerminalHeightPx');
   // RSI owns the center column while its mode is armed: no transcript, no
   // composer — a dedicated console instead of the chat.
   const agentMode = useChatStore((s) => s.agentMode);
@@ -121,8 +117,8 @@ function AppShell() {
       <SidebarReveal open={sidebarOpen} width={layout.sidebar} overlay={viewport.width < SIDEBAR_OVERLAY_WIDTH}
         label={t('toggleSidebar')} onToggle={toggleSidebar}>
         <Sidebar />
-        <ResizeHandle label={t('dragResizeWidth')} value={layout.sidebar} min={200} max={Math.min(480, Math.max(200, viewport.width - 48))} reset={260} onChange={setSidebarWidthPx}
-          className="absolute inset-y-0 -right-[3px] w-[7px] cursor-col-resize z-30 flex justify-center" />
+        {!sidebarFixed && <ResizeHandle label={t('dragResizeWidth')} value={layout.sidebar} min={200} max={Math.min(480, Math.max(200, viewport.width - 48))} reset={260} onChange={setSidebarWidthPx}
+          className="absolute inset-y-0 -right-[3px] w-[7px] cursor-col-resize z-30 flex justify-center" />}
       </SidebarReveal>
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
         <div className="flex-1 flex flex-col min-h-0">
@@ -139,10 +135,10 @@ function AppShell() {
                     )}
                   </div>
                 </div>
-                <ResizeHandle label={layout.stackedEditor ? t('dragResizeHeight') : t('dragResizeWidth')}
+                {!editorFixed && <ResizeHandle label={layout.stackedEditor ? t('dragResizeHeight') : t('dragResizeWidth')}
                   value={editorSize} min={20} max={editorMax} reset={50} onChange={setEditorWidthPct}
                   horizontal={layout.stackedEditor} unitsPerPixel={editorUnits}
-                  className={layout.stackedEditor ? 'relative h-[7px] -my-[3px] shrink-0 cursor-row-resize z-30 flex items-center' : 'relative w-[7px] -mx-[3px] shrink-0 cursor-col-resize z-30 flex justify-center'} />
+                  className={layout.stackedEditor ? 'relative h-[7px] -my-[3px] shrink-0 cursor-row-resize z-30 flex items-center' : 'relative w-[7px] -mx-[3px] shrink-0 cursor-col-resize z-30 flex justify-center'} />}
               </>
             )}
             <div className="flex-1 flex flex-col min-w-0 min-h-0">
@@ -157,8 +153,8 @@ function AppShell() {
               <>
                 {layout.previewOverlay && <button aria-label={t('close')} onClick={closePreview} className="absolute inset-0 z-30 bg-black/25 backdrop-blur-sm" />}
                 <div className={`${layout.previewOverlay ? 'absolute right-0 inset-y-0 z-40 shadow-2xl' : 'relative'} shrink-0 flex flex-col min-w-0 min-h-0 anim-message bg-[var(--bg-0)]`} style={{ width: layout.preview }}>
-                  <ResizeHandle label={t('dragResizeWidth')} value={layout.preview} min={Math.min(280, layout.previewMax)} max={layout.previewMax} reset={480} onChange={setPreviewWidthPx} sign={-1}
-                    className="absolute inset-y-0 -left-[3px] w-[7px] cursor-col-resize z-30 flex justify-center" />
+                  {!previewFixed && <ResizeHandle label={t('dragResizeWidth')} value={layout.preview} min={Math.min(280, layout.previewMax)} max={layout.previewMax} reset={480} onChange={setPreviewWidthPx} sign={-1}
+                    className="absolute inset-y-0 -left-[3px] w-[7px] cursor-col-resize z-30 flex justify-center" />}
                   <PreviewPanel />
                 </div>
               </>
@@ -166,7 +162,7 @@ function AppShell() {
           </div>
           {terminalMounted && (
             <div className="relative shrink-0" style={{ height: terminalOpen ? layout.terminal : 0 }}>
-              {terminalOpen && (
+              {terminalOpen && !terminalFixed && (
                 <ResizeHandle label={t('dragResizeHeight')} value={layout.terminal} min={120} max={layout.terminalMax} reset={280} onChange={setTerminalHeightPx} horizontal sign={-1}
                   className="absolute -top-[3px] inset-x-0 h-[7px] cursor-row-resize z-30 flex items-center" />
               )}
@@ -177,8 +173,7 @@ function AppShell() {
           )}
         </div>
       </div>
-      <GithubPushDialog />
-      <GithubReleaseDialog />
+      <BlockHost />
       {settingsOpen && <SettingsModal />}
       {shotOpen && <ScreenshotOverlay />}
       {backgroundOpen && <BackgroundPanel />}

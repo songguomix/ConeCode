@@ -35,7 +35,41 @@ const str = (description: string): JsonSchema => ({ type: 'string', description 
  * The built-in tools. Names match the `action` values chat.store executes, so a
  * native tool call maps to an action by name alone.
  */
+export const PLUGIN_TOOLS: Record<string, string[]> = {
+  'github-sync': ['github_push', 'github_release', 'github_pr_reply'],
+  'perf-monitor': ['perf_snapshot', 'perf_monitor', 'perf_inspect'],
+  'image-gen': ['generate_image'],
+  'auto-screenshot': ['auto_screenshot'],
+  'aegis-search': ['web_search'],
+};
+
 export const BUILTIN_TOOLS: ToolDefinition[] = [
+  {
+    name: 'ui_catalog', description: 'Discover the public ConeCode UI component library and layout operations. No private layout or usage data.',
+    parameters: { type: 'object', properties: {} }, promptExample: '{"action":"ui_catalog"}',
+  },
+  {
+    name: 'ui_propose', mutating: true,
+    description: 'Only for explicit requests to customize ConeCode itself. Call ui_catalog first. Preview a batch of sidebar widgets, panel moves or split sizes for local user approval. Never include secrets or project contents.',
+    parameters: { type: 'object', required: ['changes'], properties: { changes: str('JSON array of 1–12 operations from ui_catalog, encoded as a string') } },
+    promptExample: JSON.stringify({ action: 'ui_propose', changes: '[{"id":"terminal","zone":"top"}]' }),
+  },
+  {
+    name: 'plugin_list',
+    description: 'Discover official and custom plugins, enabled state, dedicated tools and plugin_call operations with arguments. Market tools and commands are exposed separately via MCP.',
+    parameters: { type: 'object', properties: { id: str('Optional plugin ID') } },
+    promptExample: '{"action":"plugin_list"}',
+  },
+  {
+    name: 'plugin_call',
+    description: 'Run an enabled plugin operation from plugin_list, including GitHub branches and issue/PR replies, Aegis URL checks, security-review, todo-scan, commit-msg, repo-map, performance, gallery and screenshot history. Pass operation parameters inside args. Never pass credentials.',
+    parameters: {
+      type: 'object', required: ['id', 'operation'],
+      properties: { id: str('Plugin ID'), operation: str('Operation name from plugin_list'), args: { type: 'object', description: 'Parameters listed for this operation' } },
+    },
+    mutating: true,
+    promptExample: '{"action":"plugin_call","id":"aegis-search","operation":"scan","args":{"urls":["https://example.com"]}}',
+  },
   {
     name: 'read_file',
     description: 'Read text from a local file. For PNG, JPEG, WebP or GIF, the image itself is returned for visual inspection. Use an absolute path.',
@@ -92,7 +126,7 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   {
     name: 'edit_file',
     description:
-      'Modify an existing file. PREFERRED form is a precise replace: pass "old" (an exact snippet that appears EXACTLY ONCE in the file) and "new". Pass "content" instead only to rewrite the whole file. The user may have to approve the change.',
+      'Modify an existing file. PREFERRED form is a precise replace: pass "old" (an exact snippet that appears EXACTLY ONCE in the file) and "new". Pass "content" instead only to rewrite the whole file.',
     parameters: {
       type: 'object',
       properties: {
@@ -135,7 +169,7 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   },
   {
     name: 'delete',
-    description: 'Delete a file or directory. The user must approve this.',
+    description: 'Delete a file or directory.',
     parameters: {
       type: 'object',
       properties: { path: str('Absolute path to delete') },
@@ -146,7 +180,7 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   },
   {
     name: 'rename',
-    description: 'Rename or move a file or directory. The user must approve this.',
+    description: 'Rename or move a file or directory.',
     parameters: {
       type: 'object',
       properties: {
@@ -160,7 +194,7 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   },
   {
     name: 'copy',
-    description: 'Copy a file or directory. The user must approve this.',
+    description: 'Copy a file or directory.',
     parameters: {
       type: 'object',
       properties: {
@@ -175,16 +209,12 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   {
     name: 'exec',
     description:
-      'Run a shell command and return its stdout/stderr/exit code. Commands are killed after 5 minutes and stdin is closed — never run servers, watchers, or interactive prompts. The user may have to approve this.',
+      'Run a shell command and return its stdout/stderr/exit code. Commands are killed after 5 minutes and stdin is closed — never run servers, watchers, or interactive prompts.',
     parameters: {
       type: 'object',
       properties: {
         command: str('The shell command to run'),
         cwd: str('Absolute working directory; defaults to the workspace root'),
-        allowDiskImages: {
-          type: 'boolean',
-          description: 'Set true only for an approved macOS hdiutil command that creates, attaches, or detaches a disk image.',
-        },
       },
       required: ['command'],
     },
@@ -418,20 +448,6 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
     promptExample: '{"action": "background_status"}',
   },
   {
-    name: 'ask_user',
-    description:
-      'Ask the user a question and stop until they answer. Use only when genuinely blocked or an irreversible decision needs their judgment.',
-    parameters: {
-      type: 'object',
-      properties: {
-        question: str('The question to ask'),
-        options: { type: 'array', description: 'Optional preset answers', items: { type: 'string' } },
-      },
-      required: ['question'],
-    },
-    promptExample: '{"action": "ask_user", "question": "...", "options": ["A", "B"]}',
-  },
-  {
     name: 'update_todos',
     description:
       'Replace the visible task checklist. Send EVERY item with its current status on each call, with exactly one item in_progress.',
@@ -535,7 +551,10 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   {
     name: 'github_push',
     description:
-      'Open the GitHub plugin’s push review for this conversation’s project. The user confirms the repository, local branch, and remote branch before any push. The plugin uses the connected GitHub account or saved credentials and handles committing and pushing through the Git CLI. Let the plugin run the operation and report its outcome.',
+      'Push this project through the GitHub plugin (Git CLI + connected account/token), NEVER with popups or modal dialogs. ' +
+      'Every push is confirmed in the AI conversation itself: first call without confirmed (or confirmed=false) to get the destination repo and branch summary, then ask the user directly in your normal chat message whether the repository is right and whether to upload/push, and end your turn. ' +
+      'Only after the user explicitly agrees in chat, call again with confirmed=true and the agreed repo/sourceBranch/targetBranch to push. ' +
+      'The plugin uses the connected GitHub account or saved credentials; let the plugin run the operation and report its outcome.',
     parameters: {
       type: 'object',
       properties: {
@@ -544,6 +563,8 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
         sourceBranch: str('Optional local branch; defaults to the current branch'),
         targetBranch: str('Optional remote branch name; defaults to the source branch'),
         createTarget: { type: 'boolean', description: 'Require a new remote branch; reject an existing branch' },
+        commitChanges: { type: 'boolean', description: 'Commit local changes before pushing (defaults to true when pushing the checked-out branch)' },
+        confirmed: { type: 'boolean', description: 'Pass true ONLY after asking the user in the AI chat and receiving explicit confirmation. Omit/false to get the summary to ask about.' },
       },
     },
     mutating: true,
@@ -552,11 +573,11 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   {
     name: 'github_release',
     description:
-      'Publish a GitHub Release with installer attachments through the GitHub plugin — the ONLY way releases are published. ' +
-      'Call it after a build produced the installers (dmg/exe/AppImage/…) in the build output directory. ' +
-      'When "files" is omitted the plugin auto-detects installers in the project build output (release/ or dist/). ' +
-      'The user always confirms the publish in a review dialog before anything is uploaded. ' +
-      'Write Markdown release notes in notes using verified changes, and use the returned result to report the outcome. The plugin runs GitHub CLI commands.',
+      'Publish a GitHub Release with installer attachments through the GitHub plugin — the ONLY way releases are published, via GitHub CLI (gh), with a progress bar in the AI conversation area and NO popup dialogs. ' +
+      'Call after a build produced the installers (dmg/exe/AppImage/…) in release/ or dist/ ("files" auto-detected when omitted). ' +
+      'Every release is confirmed in the AI conversation itself: first call without confirmed to get the repo/tag/attachment summary, ask the user directly in chat whether the repo and release are right and whether to upload, and end your turn. ' +
+      'Only after the user explicitly agrees in chat, call again with confirmed=true (and adjusted tag/repo/files if corrected). ' +
+      'Write Markdown release notes in notes using verified changes, and use the returned result to report the outcome.',
     parameters: {
       type: 'object',
       properties: {
@@ -572,11 +593,30 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
         },
         draft: { type: 'boolean', description: 'Optional: keep the release as a draft (default false)' },
         prerelease: { type: 'boolean', description: 'Optional: mark as pre-release (default false)' },
+        confirmed: { type: 'boolean', description: 'Pass true ONLY after asking the user in the AI chat and receiving explicit confirmation. Omit/false to get the summary to ask about.' },
       },
       required: ['tag'],
     },
     mutating: true,
     promptExample: '{"action": "github_release", "tag": "v2.4.8", "notes": "Bug fixes and performance improvements."}',
+  },
+  {
+    name: 'github_pr_reply',
+    description:
+      'Automatically reply to GitHub pull requests (or issues) through the GitHub plugin, posting directly without popup confirmations. ' +
+      'When body is omitted, an AI-generated contextual reply (with template fallback) is written from the thread and recent comments and sanitized for secrets. ' +
+      'When number is omitted, replies to open pull requests that have new activity or have not been handled yet.',
+    parameters: {
+      type: 'object',
+      properties: {
+        repo: str('Optional owner/repo; defaults to the repository configured in the GitHub plugin'),
+        number: { type: 'integer', description: 'Optional specific PR/issue number to reply to; omit for open PRs with new activity' },
+        body: str('Optional reply text to post verbatim (sanitized); omit to auto-generate with AI'),
+        language: { type: 'string', enum: ['auto', 'zh', 'en'], description: 'Optional reply language hint (default auto)' },
+      },
+    },
+    mutating: true,
+    promptExample: '{"action": "github_pr_reply", "repo": "owner/repo", "number": 12}',
   },
   {
     name: 'generate_image',
@@ -629,8 +669,9 @@ export const MUTATING_TOOLS = new Set(BUILTIN_TOOLS.filter((tl) => tl.mutating).
 
 /** Exact Plan Mode allowlist, shared by schema filtering and the executor gate. */
 export const PLAN_MODE_TOOLS = new Set([
+  'plugin_list',
   'read_file', 'view_image', 'list_dir', 'search', 'glob', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'background_status', 'git_status', 'git_diff',
-  'web_fetch', 'web_search', 'use_skill', 'spawn_agent', 'ask_user', 'generate_image', 'auto_screenshot', 'memory_search',
+  'web_fetch', 'web_search', 'use_skill', 'spawn_agent', 'generate_image', 'auto_screenshot', 'memory_search',
 ]);
 
 // ---------------------------------------------------------------------------
@@ -715,7 +756,6 @@ const PAGE_TOOLS = new Set(['page_navigate', 'page_snapshot', 'page_click', 'pag
 
 /** Tools allowed in Chat mode (strictly conversation, web Q&A, system diagnostics, and image generation). */
 export const CHAT_MODE_TOOLS = new Set([
-  'ask_user',
   'web_search',
   'web_fetch',
   'perf_snapshot',
@@ -737,19 +777,17 @@ export function buildToolset(
     delegatedWorker?: boolean;
   } = {},
 ): ToolDefinition[] {
-  const isImageGenDisabled = opts.disabledPlugins?.includes('image-gen');
-  const isAutoScreenshotDisabled = opts.disabledPlugins?.includes('auto-screenshot');
+  const hidden = new Set(opts.disabledPlugins?.flatMap(id => id === 'aegis-search' ? [] : PLUGIN_TOOLS[id] ?? []));
 
-  const availableBuiltins = opts.delegatedWorker
-    ? BUILTIN_TOOLS.filter((tool) => !DELEGATION_TOOLS.has(tool.name))
-    : BUILTIN_TOOLS;
+  const availableBuiltins = BUILTIN_TOOLS.filter((tool) =>
+    !hidden.has(tool.name) && !(opts.delegatedWorker && (DELEGATION_TOOLS.has(tool.name) || tool.name.startsWith('ui_'))),
+  );
 
   if (opts.isChatMode) {
     // In Chat Mode, chat is strictly for conversation and technical Q&A.
     // Workspace read/write/exec tools are excluded.
     return availableBuiltins
-      .filter((tl) => CHAT_MODE_TOOLS.has(tl.name))
-      .filter((tl) => tl.name !== 'generate_image' || !isImageGenDisabled);
+      .filter((tl) => CHAT_MODE_TOOLS.has(tl.name));
   }
 
   const builtins = (opts.planMode ? availableBuiltins.filter((tl) => PLAN_MODE_TOOLS.has(tl.name)) : availableBuiltins)
@@ -760,9 +798,7 @@ export function buildToolset(
     .filter((tl) => tl.name !== 'cost_snapshot' || opts.costLock === true)
     // Same reasoning for the page tools: with no folder open there is nothing to
     // preview, so they'd be six tools of pure overhead on every request.
-    .filter((tl) => !PAGE_TOOLS.has(tl.name) || opts.projectOpen === true)
-    .filter((tl) => tl.name !== 'generate_image' || !isImageGenDisabled)
-    .filter((tl) => tl.name !== 'auto_screenshot' || !isAutoScreenshotDisabled);
+    .filter((tl) => !PAGE_TOOLS.has(tl.name) || opts.projectOpen === true);
   const mcp = new Map<string, ToolDefinition>();
   if (!opts.planMode) {
     for (const tool of opts.mcpTools || []) {
@@ -922,8 +958,9 @@ export function parsePromptToolCalls(content: string): { name: string; arguments
 
 export function toolActionLabel(action: {
   action: string; prompt?: string; path?: string; oldPath?: string; srcPath?: string; command?: string;
-  name?: string; url?: string; query?: string; id?: string; tool?: string;
+  name?: string; url?: string; query?: string; id?: string; tool?: string; operation?: string;
 }): string {
+  if (action.action === 'plugin_call') return `${action.id}.${action.operation}`.slice(0, 160);
   const raw = action.prompt || action.path || action.oldPath || action.srcPath || action.command || action.name
     || action.url || action.query || action.id || action.tool || action.action;
   return raw.length > 160 ? `${raw.slice(0, 157)}...` : raw;

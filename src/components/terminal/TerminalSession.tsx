@@ -1,17 +1,43 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useWorkspaceStore } from '../../stores';
 import { parseAnsi } from './ansi';
+import { appendScrollback } from './scrollback';
 
 // One interactive shell, keyed by a unique `id`. Stays mounted while its tab is
 // backgrounded (hidden via `active`) so the underlying process keeps running.
+// Background sessions buffer output without re-rendering or re-parsing ANSI;
+// active output is flushed in batches over a bounded scrollback buffer.
 export default function TerminalSession({ id, active }: { id: string; active: boolean }) {
   const rootPath = useWorkspaceStore((s) => s.rootPath);
-  const [lines, setLines] = useState<string[]>([]);
+  const [output, setOutput] = useState('');
   const [input, setInput] = useState('');
   const [alive, setAlive] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const cleanupRef = useRef<(() => void)[]>([]);
+  const rawRef = useRef('');
+  const activeRef = useRef(active);
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelFlush = useCallback(() => {
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+  }, []);
+
+  const flush = useCallback(() => {
+    cancelFlush();
+    setOutput(rawRef.current);
+  }, [cancelFlush]);
+
+  const scheduleFlush = useCallback(() => {
+    if (flushTimerRef.current !== null) return;
+    flushTimerRef.current = setTimeout(() => {
+      flushTimerRef.current = null;
+      setOutput(rawRef.current);
+    }, 32);
+  }, []);
 
   const scrollToBottom = useCallback(() => {
     requestAnimationFrame(() => {
@@ -19,40 +45,54 @@ export default function TerminalSession({ id, active }: { id: string; active: bo
     });
   }, []);
 
+  useEffect(() => {
+    activeRef.current = active;
+    if (active) {
+      // Catch up everything the hidden shell produced in one paint.
+      flush();
+      inputRef.current?.focus();
+      scrollToBottom();
+    }
+  }, [active, flush, scrollToBottom]);
+
   const spawnShell = useCallback(() => {
     cleanupRef.current.forEach((fn) => fn());
     cleanupRef.current = [];
+    cancelFlush();
 
     const cwd = rootPath || undefined;
     window.electronAPI.terminal.spawn(id, cwd);
     setAlive(true);
-    setLines([]);
+    rawRef.current = '';
+    setOutput('');
 
     const unsub1 = window.electronAPI.terminal.onData((p: { id: string; data: string }) => {
       if (p.id !== id) return;
-      setLines((prev) => [...prev, p.data]);
-      scrollToBottom();
+      rawRef.current = appendScrollback(rawRef.current, p.data);
+      // Hidden terminals must not re-render or re-parse on every chunk.
+      if (activeRef.current) scheduleFlush();
     });
     const unsub2 = window.electronAPI.terminal.onExit((p: { id: string; code: number }) => {
       if (p.id !== id) return;
-      setLines((prev) => [...prev, `\n[Process exited with code ${p.code}]\n`]);
+      rawRef.current = appendScrollback(rawRef.current, `\n[Process exited with code ${p.code}]\n`);
+      if (activeRef.current) flush();
       setAlive(false);
-      scrollToBottom();
     });
     cleanupRef.current = [unsub1, unsub2];
-  }, [id, rootPath, scrollToBottom]);
+  }, [id, rootPath, cancelFlush, flush, scheduleFlush]);
 
   useEffect(() => {
     spawnShell();
     return () => {
+      cancelFlush();
       cleanupRef.current.forEach((fn) => fn());
       window.electronAPI.terminal.kill(id);
     };
   }, []);
 
   useEffect(() => {
-    if (active) inputRef.current?.focus();
-  }, [active, alive]);
+    scrollToBottom();
+  }, [output, scrollToBottom]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,10 +102,10 @@ export default function TerminalSession({ id, active }: { id: string; active: bo
     }
     // Echo the command into the scrollback so the session reads like a real
     // terminal (the piped, non-TTY shell does not echo input itself).
-    setLines((prev) => [...prev, `$ ${input}\n`]);
+    rawRef.current = appendScrollback(rawRef.current, `$ ${input}\n`);
+    setOutput(rawRef.current);
     window.electronAPI.terminal.write(id, input + '\n');
     setInput('');
-    scrollToBottom();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -75,8 +115,8 @@ export default function TerminalSession({ id, active }: { id: string; active: bo
     }
   };
 
-  // Join the streamed chunks and parse ANSI color/style codes into styled spans.
-  const segments = useMemo(() => parseAnsi(lines.join('')), [lines]);
+  // Join the bounded scrollback and parse ANSI color/style codes into styled spans.
+  const segments = useMemo(() => parseAnsi(output), [output]);
 
   return (
     <div

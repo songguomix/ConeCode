@@ -1,60 +1,48 @@
 import ContextSummary from './ContextSummary';
-import { needsApproval } from '../../stores/codeChanges.store';
-import { memo, useRef, useEffect, useState, useMemo, useCallback, Fragment } from 'react';
-import { FiMap, FiPlay, FiEdit3, FiX } from 'react-icons/fi';
-import { useChatStore, useLanguageStore, useCodeChangesStore, useWorkspaceStore, useModelStore, useSettingsStore, useUIStore } from '../../stores';
-import { orderForDisplay } from '../../stores/chat.store';
-import type { CodeChange } from '../../stores/codeChanges.store';
+import { memo, useRef, useEffect, useLayoutEffect, useState, useMemo, useCallback, Fragment } from 'react';
+import ResponseAlert from './ResponseAlert';
+import { useChatStore, useLanguageStore, useModelStore, useUIStore } from '../../stores';
+import { orderForDisplay, selectConversationError } from '../../stores/chat.store';
 import ActivityDisclosure from './ActivityDisclosure';
 import ChatInput from './ChatInput';
 import MessageBubble from './MessageBubble';
 import StreamingReply from './StreamingReply';
-import MessageChanges from './InlineChanges';
-import CommandApprovalCard from './CommandApprovalCard';
-import QuestionPromptCard from './QuestionPromptCard';
-import WorkModeSuggestionCard from './WorkModeSuggestionCard';
 import TodoList from './TodoList';
 import DiffStatPill from './DiffStatPill';
 import GoalProgressRow from './GoalProgressRow';
+import GithubReleaseProgressCard from './GithubReleaseProgressCard';
 import { useInstallGateStore, activeInstallLabel, isHolding } from '../../stores/installGate.store';
 import AgentHome from '../home/AgentHome';
 import NewChatHero from './NewChatHero';
-import { commandsForConversation } from './approvalPresentation';
 import { formatUSD, messageCost } from '../../core/pricing/cost';
 import { transcriptProcesses } from './workProcess';
 import { responseHealth } from '../../core/model/responseHealth';
 import { useConversationChanges } from './useConversationChanges';
 
+const INITIAL_TIMELINE_ITEMS = 30;
+const TIMELINE_PAGE_SIZE = 30;
+
+function isAiSideMessage(m: { role: string; isToolResult?: boolean }) {
+  return !(m.role === 'user' && !m.isToolResult);
+}
+
 function ChatView() {
   const viewMode = useUIStore((s) => s.viewMode);
-  const ensureWorkFolder = useChatStore((s) => s.ensureWorkFolder);
   const rawMessages = useChatStore((s) => s.messages);
   const activeConversationId = useChatStore((s) => s.activeConversationId);
   // Live tokens only update StreamingReply. History and the composer need to
   // know when a run starts or ends, rather than on every streaming frame.
   const isStreaming = useChatStore((s) => !!activeConversationId && !!s.streamingRuns[activeConversationId]);
   const pendingSummary = useChatStore((s) => activeConversationId ? s.streamingRuns[activeConversationId]?.pendingSummary : undefined);
-  const error = useChatStore((s) => s.error);
+  const error = useChatStore((s) => selectConversationError(s, s.activeConversationId));
   const clearError = useChatStore((s) => s.clearError);
   const { t } = useLanguageStore();
-  const approvalMode = useSettingsStore((s) => s.approvalOverride ?? s.approvalMode);
-  const addChange = useCodeChangesStore((s) => s.addChange);
-  const selectedFile = useWorkspaceStore((s) => s.selectedFile);
-  const fileContent = useWorkspaceStore((s) => s.fileContent);
-  const planMode = useChatStore((s) => s.planMode);
-  const setPlanMode = useChatStore((s) => s.setPlanMode);
-  const sendMessage = useChatStore((s) => s.sendMessage);
-  const getSelectedModel = useModelStore((s) => s.getSelectedModel);
   const selectedModel = useModelStore((s) => s.getSelectedModel());
   const health = useMemo(() => selectedModel ? responseHealth(rawMessages, selectedModel.providerId, selectedModel.id, !!(selectedModel.supportsReasoning || selectedModel.userEnabledReasoning)) : null, [rawMessages, selectedModel]);
-  const healthAlertKey = JSON.stringify([activeConversationId, selectedModel?.providerId, selectedModel?.id]);
+  const healthAlertKey = JSON.stringify([activeConversationId, selectedModel?.providerId, selectedModel?.id, health?.missingReasoning, health?.repeatedInterruptions, health?.fingerprintChanged && health.latest?.fingerprint]);
   const [dismissedHealthAlerts, setDismissedHealthAlerts] = useState<Set<string>>(() => new Set());
-  const [planDismissedId, setPlanDismissedId] = useState<string | null>(null);
-  const [reviewCommandId, setReviewCommandId] = useState<string | null>(null);
-  const [dismissedSuggestionId, setDismissedSuggestionId] = useState<string | null>(null);
-  // Compaction hides messages from the MODEL, never from the user. They stay
-  // right where they were, folded behind the summary and one click away.
-  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+  // Compaction hides messages from the MODEL, never from the user: the earlier
+  // conversation stays visible above the summary.
   const [expandedProcesses, setExpandedProcesses] = useState<Set<string>>(() => new Set());
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const onEditMessage = useCallback((id: string) => setEditingMessageId(id), []);
@@ -63,20 +51,13 @@ function ChatView() {
   useEffect(() => {
     setEditingMessageId(null);
     setExpandedProcesses(new Set());
-    setDismissedSuggestionId(null);
-    setExpandedHistoryId(null);
-    setPlanDismissedId(null);
   }, [activeConversationId]);
   const messages = useMemo(() => orderForDisplay(rawMessages, pendingSummary), [rawMessages, pendingSummary]);
   const isNewChat = viewMode === 'chat' && messages.length === 0;
-  const { summaryId, compactedIds } = useMemo(() => {
+  const compactedIds = useMemo(() => {
     const last = messages.map((m) => !!m.isSummary).lastIndexOf(true);
-    return {
-      summaryId: messages[last]?.id,
-      compactedIds: new Set(last < 0 ? [] : messages.slice(0, last).map((m) => m.id)),
-    };
+    return new Set(last < 0 ? [] : messages.slice(0, last).map((m) => m.id));
   }, [messages]);
-  const showCompacted = !!summaryId && expandedHistoryId === summaryId;
   const modelTable = useModelStore((s) => s.models);
   // Running conversation cost: only turns with split counts AND known live
   // pricing count in — anything else renders nothing, never a guess.
@@ -91,26 +72,20 @@ function ChatView() {
     }
     return known ? total : null;
   }, [messages, modelTable]);
-  // A folded message whose approval card is still unresolved must stay visible:
-  // hiding it left the agent waiting on an approval the user could not reach.
   const changes = useConversationChanges();
-  const { changesByMessage, awaitingApproval, runningCommands } = useMemo(() => {
-    const changesByMessage = new Map<string, CodeChange[]>();
+  const { pendingChanges, runningCommands } = useMemo(() => {
     const runningCommands = new Set<string>();
-    const awaitingApproval = new Set<string>();
+    const pendingChanges = new Set<string>();
     for (const change of changes) {
       if (!change.messageId) continue;
-      const existing = changesByMessage.get(change.messageId);
-      if (existing) existing.push(change);
-      else changesByMessage.set(change.messageId, [change]);
       if (change.executing) runningCommands.add(change.messageId);
-      else if (change.status === 'pending') awaitingApproval.add(change.messageId);
+      else if (change.status === 'pending') pendingChanges.add(change.messageId);
     }
-    return { changesByMessage, awaitingApproval, runningCommands };
+    return { pendingChanges, runningCommands };
   }, [changes]);
   const workProcesses = useMemo(
-    () => transcriptProcesses(messages, isStreaming, awaitingApproval, viewMode === 'work' && !error, runningCommands),
-    [viewMode, messages, isStreaming, error, awaitingApproval, runningCommands],
+    () => transcriptProcesses(messages, isStreaming, pendingChanges, viewMode === 'work' && !error, runningCommands),
+    [viewMode, messages, isStreaming, error, pendingChanges, runningCommands],
   );
   const processByMessage = useMemo(() => {
     const index = new Map<string, typeof workProcesses[number]>();
@@ -119,77 +94,96 @@ function ChatView() {
     }
     return index;
   }, [workProcesses]);
+  const processProseBubbles = useMemo(() => {
+    const byId = new Map(messages.map((message, index) => [message.id, { message, index }]));
+    const map = new Map<string, typeof messages>();
+    for (const process of workProcesses) {
+      if (process.kinds) continue;
+      map.set(process.startId, [...process.messageIds]
+        .map((id) => byId.get(id))
+        .filter((entry): entry is { message: typeof messages[number]; index: number } => !!entry)
+        .sort((a, b) => a.index - b.index)
+        .map((entry) => entry.message));
+    }
+    return map;
+  }, [messages, workProcesses]);
+  // Mount the transcript tail first and page older entries in as the user
+  // scrolls up. Long conversations otherwise mount thousands of markdown/code
+  // nodes in one commit before the first paint.
+  const timelineItems = useMemo(() => {
+    type Msg = (typeof messages)[number];
+    const items: Array<
+      | { kind: 'msg'; key: string; msg: Msg; isContinuation: boolean }
+      | { kind: 'process'; key: string; process: (typeof workProcesses)[number]; msg: Msg; proseBubbles: Msg[] }
+    > = [];
+    messages.forEach((msg, i) => {
+      const process = processByMessage.get(msg.id);
+      if (process && process.startId !== msg.id) return;
+      if (!process) {
+        items.push({
+          kind: 'msg',
+          key: msg.id,
+          msg,
+          isContinuation: i > 0 && isAiSideMessage(messages[i - 1]) === isAiSideMessage(msg),
+        });
+      } else {
+        items.push({
+          kind: 'process',
+          key: process.startId,
+          process,
+          msg,
+          proseBubbles: processProseBubbles.get(process.startId) ?? [],
+        });
+      }
+    });
+    return items;
+  }, [messages, processByMessage, processProseBubbles]);
+  const [pageState, setPageState] = useState({ convId: activeConversationId, count: INITIAL_TIMELINE_ITEMS });
+  const visibleCount = pageState.convId === activeConversationId ? pageState.count : INITIAL_TIMELINE_ITEMS;
+  const startIndex = Math.max(0, timelineItems.length - visibleCount);
+  const visibleItems = startIndex > 0 ? timelineItems.slice(startIndex) : timelineItems;
+  const hasMoreAbove = startIndex > 0;
+  const topSentinelRef = useRef<HTMLDivElement>(null);
+  const pendingPrependRef = useRef<{ prevHeight: number; prevTop: number } | null>(null);
+  const loadEarlier = useCallback(() => {
+    const el = containerRef.current;
+    if (el) pendingPrependRef.current = { prevHeight: el.scrollHeight, prevTop: el.scrollTop };
+    setPageState((current) => ({
+      convId: activeConversationId,
+      count: (current.convId === activeConversationId ? current.count : INITIAL_TIMELINE_ITEMS) + TIMELINE_PAGE_SIZE,
+    }));
+  }, [activeConversationId]);
+  useLayoutEffect(() => {
+    const saved = pendingPrependRef.current;
+    const el = containerRef.current;
+    if (!saved || !el) return;
+    pendingPrependRef.current = null;
+    el.scrollTop = saved.prevTop + (el.scrollHeight - saved.prevHeight);
+  }, [visibleCount]);
+  useEffect(() => {
+    const sentinel = topSentinelRef.current;
+    if (!hasMoreAbove || !sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadEarlier();
+    }, { root: containerRef.current, rootMargin: '800px 0px 0px 0px' });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreAbove, loadEarlier]);
+  // Skip running hundreds of entrance animations when switching transcripts;
+  // re-enable right after the initial commit so new turns still animate.
+  const [suppressEnterAnim, setSuppressEnterAnim] = useState(true);
+  useEffect(() => {
+    setSuppressEnterAnim(true);
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => setSuppressEnterAnim(false));
+    });
+    return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
+  }, [activeConversationId]);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const lastProcessedRef = useRef<string>('');
   const isNearBottomRef = useRef(true);
-  const lastPendingCommandsRef = useRef<string>('');
-  const visibleMessageIds = useMemo(() => new Set(messages.map((message) => message.id)), [messages]);
-  const conversationCommands = useMemo(
-    () => commandsForConversation(changes, activeConversationId, visibleMessageIds),
-    [changes, activeConversationId, visibleMessageIds],
-  );
-  const pendingCommandSignature = conversationCommands
-    .filter(needsApproval)
-    .map((change) => change.id)
-    .join(',');
-  const reviewCommand = conversationCommands.find((change) => change.id === reviewCommandId) || null;
-
-  // Find the latest unanswered question message for the question prompt card
-  // A question is "unanswered" if it's the most recent question in the conversation
-  // and there is no user reply after it in chronological order.
-  const latestQuestionMessage = useMemo(() => {
-    const lastQuestionIndex = rawMessages.map((m) => !!m.isQuestion).lastIndexOf(true);
-    if (lastQuestionIndex === -1) return null;
-    const msg = rawMessages[lastQuestionIndex];
-    const hasUserReply = rawMessages.slice(lastQuestionIndex + 1).some((m) => m.role === 'user' && !m.isToolResult);
-    if (!hasUserReply) return msg;
-    return null;
-  }, [rawMessages]);
-
-  // Find the latest assistant message to check for Work mode suggestion
-  const lastAssistantMessage = useMemo(() => {
-    for (let i = rawMessages.length - 1; i >= 0; i--) {
-      if (rawMessages[i].role === 'assistant' && !rawMessages[i].isToolResult) {
-        return rawMessages[i];
-      }
-    }
-    return null;
-  }, [rawMessages]);
-
-  const showWorkModeSuggestion = useMemo(() => {
-    if (viewMode !== 'chat' || !lastAssistantMessage) return false;
-    if (dismissedSuggestionId === lastAssistantMessage.id) return false;
-    const content = lastAssistantMessage.content;
-    return (
-      content.includes('[SUGGEST_WORK_MODE]') ||
-      /(建议|推薦|建議|推荐|是否|可以|切換|切り替え).*(切换|切換|使用|切り替え).*(Work|工作模式|工作區|Workモード)|switch to Work mode|switch to work|Work mode is recommended/i.test(content)
-    );
-  }, [viewMode, lastAssistantMessage, dismissedSuggestionId]);
-
-  // Auto-open only when the pending queue changes. Closing a still-pending
-  // dialog leaves it closed until the user clicks its compact transcript row.
-  useEffect(() => {
-    const scopedSignature = `${activeConversationId || ''}:${pendingCommandSignature}`;
-    if (scopedSignature === lastPendingCommandsRef.current) return;
-    lastPendingCommandsRef.current = scopedSignature;
-
-    // Full-auto commands execute immediately. The change briefly enters the
-    // pending store state before autoApply marks it applied, so opening a card
-    // here would flash an approval card for an action already being executed.
-    if (approvalMode === 'fullAuto') {
-      if (reviewCommand) setReviewCommandId(null);
-      return;
-    }
-
-    const firstPending = conversationCommands.find(needsApproval);
-    if (firstPending && !reviewCommand) {
-      setReviewCommandId(firstPending.id);
-    } else if (!firstPending && reviewCommand?.status === 'pending') {
-      setReviewCommandId(null);
-    }
-  }, [activeConversationId, pendingCommandSignature, conversationCommands, reviewCommand, approvalMode]);
-
   const checkNearBottom = () => {
     const el = containerRef.current;
     if (!el) return;
@@ -233,48 +227,9 @@ function ChatView() {
     scrollToBottom();
   }, [messages, isStreaming, scrollToBottom]);
 
-  useEffect(() => {
-    const lastMsg = messages[messages.length - 1];
-    if (!lastMsg || lastMsg.role !== 'assistant' || lastMsg.id === lastProcessedRef.current) return;
-    lastProcessedRef.current = lastMsg.id;
-
-    if (approvalMode === 'fullAuto' || lastMsg.toolCalls?.length || lastMsg.content.includes('```json')) return;
-
-    const codeBlocks = extractCodeBlocks(lastMsg.content);
-    if (codeBlocks.length > 0 && selectedFile && fileContent) {
-      const newCode = codeBlocks[0];
-      if (newCode !== fileContent) {
-        addChange({
-          kind: 'edit',
-          filePath: selectedFile,
-          originalCode: fileContent,
-          newCode,
-          description: lastMsg.content.split('```')[0].trim().slice(0, 200),
-          conversationId: activeConversationId || undefined,
-          messageId: lastMsg.id,
-        });
-      }
-    }
-  }, [messages]);
-
   const isAiSide = (m: typeof messages[number]) => !(m.role === 'user' && !m.isToolResult);
   const lastMsg = messages[messages.length - 1];
   const streamContinues = !!lastMsg && isAiSide(lastMsg);
-
-  const showPlanApproval =
-    planMode && !isStreaming && !!lastMsg &&
-    lastMsg.role === 'assistant' && !lastMsg.isToolResult && !lastMsg.isQuestion &&
-    !lastMsg.isLocalNotice && lastMsg.id !== planDismissedId;
-
-  const approvePlan = async () => {
-    const model = getSelectedModel();
-    const providerId = lastMsg?.providerId || model?.providerId;
-    const modelId = lastMsg?.modelId || model?.id;
-    if (!providerId || !modelId) return;
-    setPlanMode(false);
-    await sendMessage(t('planApproved'), providerId, modelId);
-  };
-
   const installJobs = useInstallGateStore((s) => s.jobs);
   const installHolding = isHolding(installJobs);
   const installLabel = activeInstallLabel(installJobs);
@@ -291,27 +246,16 @@ function ChatView() {
           </div>
         </div>
       )}
-      {health && !dismissedHealthAlerts.has(healthAlertKey) && (health.missingReasoning || health.repeatedInterruptions) && (
-        <div className="relative mx-4 mb-2 rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--text-primary)] shrink-0">
-          <details>
-            <summary className="cursor-pointer pr-8">{t('modelResponseAlert')} · {selectedModel?.name}</summary>
-            <p className="mt-2">{t('modelResponseEvidence')}: {health.samples} · {t('modelReasoningReturned')}: {health.reasoning} · {t('modelInterrupted')}: {health.interruptions}</p>
-            {health.missingReasoning && <p className="mt-1">{t('modelReasoningMissing')}</p>}
-            {health.repeatedInterruptions && <p className="mt-1">{t('modelInterruptionsHint')}</p>}
-            <p className="mt-1 text-[var(--text-secondary)]">{t('modelHealthLimit')}</p>
-          </details>
-          <button
-            type="button"
-            aria-label={t('dismiss')}
-            title={t('dismiss')}
-            onClick={() => setDismissedHealthAlerts((previous) => new Set(previous).add(healthAlertKey))}
-            className="absolute right-1.5 top-1 inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-3)] hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-          >
-            <FiX size={14} aria-hidden="true" />
-          </button>
-        </div>
+      {health && selectedModel && !dismissedHealthAlerts.has(healthAlertKey)
+        && (health.missingReasoning || health.repeatedInterruptions || health.fingerprintChanged) && (
+        <ResponseAlert
+          key={healthAlertKey}
+          health={health}
+          model={selectedModel.name || selectedModel.id}
+          onDismiss={() => setDismissedHealthAlerts((previous) => new Set(previous).add(healthAlertKey))}
+        />
       )}
-      <div ref={containerRef} className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-6 ${isNewChat ? 'flex flex-col' : ''}`}>
+      <div ref={containerRef} className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-6 ${isNewChat ? 'flex flex-col' : ''} ${suppressEnterAnim ? 'suppress-enter-anim' : ''}`}>
         {isNewChat ? (
           <NewChatHero />
         ) : (
@@ -320,40 +264,53 @@ function ChatView() {
                 reading of the workspace and offer concrete work to start. */}
             {messages.length === 0 && <AgentHome />}
 
-        {messages.map((msg, i) => {
-          const hidden = compactedIds.has(msg.id) && !showCompacted && !awaitingApproval.has(msg.id) && !runningCommands.has(msg.id);
-          if (hidden || msg.id === latestQuestionMessage?.id) return null;
-          const process = processByMessage.get(msg.id);
-          const processOpen = !!process && expandedProcesses.has(process.startId);
-          if (process && !processOpen && process.startId !== msg.id) return null;
-          const attachedChanges = changesByMessage.get(msg.id);
-          return (
-            <Fragment key={msg.id}>
-              {process?.startId === msg.id && (
-                <ActivityDisclosure process={process} open={processOpen} content={msg.content}
-                  onToggle={() => setExpandedProcesses((previous) => {
-                    const next = new Set(previous);
-                    if (next.has(process.startId)) next.delete(process.startId);
-                    else next.add(process.startId);
-                    return next;
-                  })}
-                />
-              )}
-              {(!process || processOpen) && <>
+        {hasMoreAbove && (
+          <div ref={topSentinelRef} className="py-2 text-center text-[11px] text-[var(--text-muted)]">
+            <button type="button" onClick={loadEarlier} className="hover:underline cursor-pointer">{t('loadEarlierMessages')}</button>
+          </div>
+        )}
 
-              {msg.isSummary ? <ContextSummary message={msg} pending={msg === pendingSummary} historyOpen={showCompacted}
-                toggleHistory={msg.id === summaryId && compactedIds.size > 0 ? () => setExpandedHistoryId(showCompacted ? null : msg.id) : undefined} /> : <MessageBubble
-                message={msg}
-                isContinuation={i > 0 && isAiSide(messages[i - 1]) === isAiSide(msg)}
-                dimmed={compactedIds.has(msg.id)}
-                editing={editingMessageId === msg.id}
-                onEdit={onEditMessage}
-                onCancelEdit={onCancelEditMessage}
-              />}
-              {attachedChanges && (
-                <MessageChanges changes={attachedChanges} onReviewCommand={setReviewCommandId} />
-              )}
-              </>}
+        {visibleItems.map((item) => {
+          if (item.kind === 'msg') {
+            const { msg } = item;
+            return (
+              <Fragment key={item.key}>
+                {msg.isSummary ? <ContextSummary message={msg} pending={msg === pendingSummary} /> : <MessageBubble
+                  message={msg}
+                  isContinuation={item.isContinuation}
+                  dimmed={compactedIds.has(msg.id)}
+                  editing={editingMessageId === msg.id}
+                  onEdit={onEditMessage}
+                  onCancelEdit={onCancelEditMessage}
+                />}
+              </Fragment>
+            );
+          }
+          const { process, msg, proseBubbles } = item;
+          const processOpen = expandedProcesses.has(process.startId);
+          return (
+            <Fragment key={item.key}>
+              <ActivityDisclosure
+                process={process}
+                open={processOpen}
+                content={process.kinds ? msg.content : ''}
+                showContentWhenOpen
+                onToggle={() => setExpandedProcesses((previous) => {
+                  const next = new Set(previous);
+                  if (next.has(process.startId)) next.delete(process.startId);
+                  else next.add(process.startId);
+                  return next;
+                })}
+              >
+                {process.kinds ? undefined : <div className="px-1 pb-1">{proseBubbles.map((member) => (
+                  <MessageBubble
+                    key={member.id}
+                    message={member}
+                    nested
+                    dimmed={compactedIds.has(member.id)}
+                  />
+                ))}</div>}
+              </ActivityDisclosure>
             </Fragment>
           );
         })}
@@ -375,81 +332,16 @@ function ChatView() {
           </div>
         )}
 
+        <GithubReleaseProgressCard conversationId={activeConversationId} />
         <div ref={bottomRef} />
         </div>
         )}
       </div>
 
-      {showPlanApproval && (
-        <div className="max-w-[900px] mx-auto w-full px-4 mb-1">
-          <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[var(--accent-soft)]">
-            <FiMap size={14} className="text-[var(--accent)] shrink-0" />
-            <span className="text-xs text-[var(--text-secondary)] flex-1 min-w-0 truncate">{t('presentPlan')}</span>
-            <button
-              onClick={() => setPlanDismissedId(lastMsg!.id)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-            >
-              <FiEdit3 size={11} /> {t('keepPlanning')}
-            </button>
-            <button
-              onClick={approvePlan}
-              className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs bg-[var(--accent)] text-on-solid hover:bg-[var(--accent-hover)] transition-colors"
-            >
-              <FiPlay size={11} /> {t('approvePlan')}
-            </button>
-          </div>
-        </div>
-      )}
-
-
+      {isNewChat && <div className="px-4 pb-2"><GithubReleaseProgressCard conversationId={activeConversationId} /></div>}
       <DiffStatPill key={activeConversationId} />
 
       <TodoList />
-
-      {/* Pinned Command Approval Card - appears above ChatInput when reviewing a command */}
-      {reviewCommand && approvalMode !== 'fullAuto' && (
-        <div className="max-w-[900px] mx-auto w-full px-4 mb-2">
-          <CommandApprovalCard
-            key={reviewCommand.id}
-            change={reviewCommand}
-            onClose={() => setReviewCommandId(null)}
-            onComplete={() => {
-              const nextPending = conversationCommands.find(
-                (c) => needsApproval(c) && c.id !== reviewCommand.id,
-              );
-              setReviewCommandId(nextPending ? nextPending.id : null);
-            }}
-            pendingIndex={
-              reviewCommand.status === 'pending'
-                ? conversationCommands
-                    .filter(needsApproval)
-                    .findIndex((c) => c.id === reviewCommand.id)
-                : undefined
-            }
-            totalPending={conversationCommands.filter(needsApproval).length}
-          />
-        </div>
-      )}
-
-      {/* Pinned Question Prompt Card - appears above ChatInput when there's an unanswered question */}
-      {latestQuestionMessage && (
-        <div className="max-w-[900px] mx-auto w-full px-4 mb-2">
-          <QuestionPromptCard
-            key={latestQuestionMessage.id}
-            message={latestQuestionMessage}
-          />
-        </div>
-      )}
-
-      {/* Pinned Work Mode Suggestion Card - appears in Chat mode when project work is detected */}
-      {showWorkModeSuggestion && (
-        <div className="max-w-[900px] mx-auto w-full px-4 mb-2">
-          <WorkModeSuggestionCard
-            onSwitch={ensureWorkFolder}
-            onDismiss={() => lastAssistantMessage && setDismissedSuggestionId(lastAssistantMessage.id)}
-          />
-        </div>
-      )}
 
       {!isNewChat && (
         <div hidden={isEditing}>
@@ -459,17 +351,6 @@ function ChatView() {
       )}
     </div>
   );
-}
-
-function extractCodeBlocks(content: string): string[] {
-  const regex = /```([\w]*)\n([\s\S]*?)```/g;
-  const blocks: string[] = [];
-  let match;
-  while ((match = regex.exec(content)) !== null) {
-    if (match[1].toLowerCase() === 'json') continue;
-    blocks.push(match[2].trim());
-  }
-  return blocks;
 }
 
 export default memo(ChatView);

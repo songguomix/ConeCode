@@ -25,7 +25,7 @@ import { FileMemory2Store } from './memory2.store';
 import { DriveMemoryStore } from './memory-drive';
 import { mcpManager, type McpServerConfig } from '../src/core/mcp/client';
 import {
-  resolveSandboxCommand, looksLikeSandboxDenial, SANDBOX_DENIAL_HINT,
+  resolveAgentCommand, looksLikeSandboxDenial, SANDBOX_DENIAL_HINT,
   type SandboxMode,
 } from '../src/core/exec/sandbox';
 import { parseSkill, isSafeSkillId, SKILL_FILE } from '../src/core/skills/skills';
@@ -46,6 +46,7 @@ import { previewManager, detectPreview } from './preview/devserver';
 import { computerController } from './computer/controller';
 import { ComputerPreviewWindow } from './computer/preview-window';
 import { requestScreenRecordingAccess } from './screen-recording';
+import { migrateStaleMacPermissionsOnce } from './tcc-migration';
 import type { ProviderConfig } from '../src/types';
 
 // The official relay follows the desktop system proxy and PAC settings.
@@ -582,32 +583,18 @@ function parseWorktreeList(raw: string, mainPath: string, managedRoot: string) {
 }
 
 // ---- Command sandboxing ----------------------------------------------------
-// Agent-proposed commands used to run with the user's full authority. Under
-// seatbelt they can still read the machine and use the network, but may only
-// WRITE inside the workspace and scratch space (see core/exec/sandbox.ts).
-
 interface SandboxRequest {
   mode: SandboxMode;
   allowNetwork?: boolean;
-  /** Extra absolute roots the command may write to (e.g. tool caches). */
-  extraWritableRoots?: string[];
-  /** Permit hdiutil disk-image create, attach, and detach operations. */
-  allowDiskImages?: boolean;
+  workspaceRoots?: string[];
 }
 
-/**
- * Confine an agent-run command. All of the policy logic lives in
- * core/exec/sandbox.ts so it can be tested against real processes; this only
- * supplies the app-specific bit (where to keep the policy file).
- */
 function resolveSandbox(
   command: string,
-  cwd: string | undefined,
   req: SandboxRequest | undefined,
-): { command: string; sandboxed: boolean } {
-  return resolveSandboxCommand({
+) {
+  return resolveAgentCommand({
     command,
-    cwd,
     request: req,
     profileDir: app.getPath('userData'),
   });
@@ -682,10 +669,12 @@ async function netFetch(url: string, scope?: string): Promise<string> {
 }
 
 let lookupDomain = createDomainLookup(fetch);
-function aegisScan(urls: string[]) {
+function savedAegisKey() {
   const cipher = readJSON('aegis-vt.json', '');
-  const key = cipher ? safeStorage.decryptString(Buffer.from(cipher, 'base64')) : '';
-  return reviewSearch(urls, key, lookupDomain);
+  return cipher ? safeStorage.decryptString(Buffer.from(cipher, 'base64')) : '';
+}
+function aegisScan(urls: string[]) {
+  return reviewSearch(urls, savedAegisKey(), lookupDomain);
 }
 
 async function netSearch(query: string, scope?: string, protectedSearch = true): Promise<string> {
@@ -955,6 +944,7 @@ app.on('web-contents-created', (_event, contents) => {
 });
 
 app.whenReady().then(() => {
+  try { migrateStaleMacPermissionsOnce(); } catch (error) { console.error('TCC migration skipped:', error); }
   configureStorageDirectory(path.join(app.getPath('userData'), 'data'));
   createWindow();
   // Pre-warm the screenshot overlay while the app idles: the window and its
@@ -1049,7 +1039,7 @@ function initProviders() {
 
 function registerIPC() {
   ipcMain.handle('aegis:scan', (_, urls: string[]) => aegisScan(urls));
-  ipcMain.handle('aegis:test-key', (_, key: string) => testVirusTotalKey(key));
+  ipcMain.handle('aegis:test-key', (_, key: string) => testVirusTotalKey(key || savedAegisKey()));
   ipcMain.handle('aegis:has-key', () => Boolean(readJSON('aegis-vt.json', '')));
   ipcMain.handle('aegis:set-key', (_, value: string) => {
     const key = value.trim();
@@ -1327,6 +1317,13 @@ function registerIPC() {
     return true;
   });
 
+  ipcMain.handle('dialog:openFolders', async () => {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      properties: ['openDirectory', 'multiSelections'],
+    });
+    return result.canceled ? [] : result.filePaths;
+  });
+
   ipcMain.handle('dialog:openFolder', async () => {
     const result = await dialog.showOpenDialog(mainWindow!, {
       properties: ['openDirectory'],
@@ -1498,9 +1495,10 @@ function registerIPC() {
     findFiles({ root: opts?.dir || '', pattern: opts?.pattern || '', maxResults: opts?.maxResults }));
 
   // Dialog operations
-  ipcMain.handle('dialog:openFile', async () => {
+  ipcMain.handle('dialog:openFile', async (_, options?: { filters?: { name: string; extensions: string[] }[] }) => {
     const result = await dialog.showOpenDialog(mainWindow!, {
       properties: ['openFile', 'multiSelections'],
+      ...(options?.filters ? { filters: options.filters } : {}),
     });
     if (result.canceled) return [];
     return result.filePaths;
@@ -1520,7 +1518,10 @@ function registerIPC() {
   // "executing a command hangs/interrupts the conversation" bug.
   const EXEC_TIMEOUT_MS = 5 * 60 * 1000;
   ipcMain.handle('exec:run', async (_, command: string, cwd?: string, sandbox?: SandboxRequest) => {
-    const confinement = resolveSandbox(command, cwd, sandbox);
+    const confinement = resolveSandbox(command, sandbox);
+    if (!confinement) {
+      return { success: false, stdout: '', stderr: 'Command blocked: workspace sandbox unavailable.', exitCode: 126, sandboxed: false };
+    }
     return new Promise((resolve) => {
       let timedOut = false;
       let timer: NodeJS.Timeout | null = null;
@@ -1541,7 +1542,7 @@ function registerIPC() {
         (error: any, stdout: string, stderr: string) => {
           if (timer) clearTimeout(timer);
           const timeoutNote = timedOut
-            ? `[Command killed after ${EXEC_TIMEOUT_MS / 1000}s timeout. If it starts a server/watcher or waits for input, it must not be run through exec — ask the user to run it in a terminal, or add flags that make it exit.]`
+            ? `[Command killed after ${EXEC_TIMEOUT_MS / 1000}s timeout. If it starts a server/watcher or waits for input, it must not be run through exec — use non-interactive flags or a finite check.]`
             : '';
           // A seatbelt denial reads like a broken command; name it so the agent
           // reports a policy decision instead of flailing at a "permissions bug".
@@ -1606,21 +1607,6 @@ function registerIPC() {
   });
 
   // App operations
-  ipcMain.handle('app:confirmGptConstraints', async (event, modelName: string) => {
-    const parent = BrowserWindow.fromWebContents(event.sender);
-    if (!parent || parent.isDestroyed()) return 'cancel';
-    const { response } = await dialog.showMessageBox(parent, {
-      type: 'question',
-      title: 'GPT 工程约束',
-      message: '为当前所选模型启用 GPT 工程约束？',
-      detail: `已识别模型 ${modelName}。启用后，各个对话使用该模型时都会加入「零容忍工程硬约束框架」。切换模型或服务商后自动关闭。`,
-      buttons: ['启用工程约束', '保持原生提示词', '取消'],
-      defaultId: 0,
-      cancelId: 2,
-    });
-    return response === 0 ? 'enable' : response === 1 ? 'decline' : 'cancel';
-  });
-
   ipcMain.handle('app:open', async (_, appName: string) => {
     try {
       await shell.openExternal(appName);
@@ -1713,8 +1699,10 @@ function registerIPC() {
   ipcMain.handle('github-account:cancel', () => githubAuth.cancel());
   ipcMain.handle('github-account:logout', () => githubAuth.logout());
 
-  ipcMain.handle('git:publishRelease', async (_, options: Omit<ReleaseOptions, 'token'> & { token?: string }) =>
-    publishGithubRelease({ ...options, token: await githubToken(options?.token) }, undefined, getShellEnv()));
+  ipcMain.handle('git:publishRelease', async (event, options: Omit<ReleaseOptions, 'token'> & { token?: string }) =>
+    publishGithubRelease({ ...options, token: await githubToken(options?.token) }, undefined, getShellEnv(), (progress) => {
+      if (!event.sender.isDestroyed()) event.sender.send('github-release:progress', progress);
+    }));
 
   // GitHub plugin reply assistant: main-process requests avoid renderer CORS and
   // keep the token out of any browser-level network layer.

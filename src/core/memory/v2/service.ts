@@ -33,7 +33,7 @@ import { encryptText, securitySummary, type SecuritySummary } from './security';
 import {
   emptyState, type MemoryStorageProvider,
 } from './storage/interface';
-import type { CompositeStorageProvider, HybridHealth } from './storage/composite';
+import { withSearchDeadline, type CompositeStorageProvider, type HybridHealth } from './storage/composite';
 import { CloudStorageProvider, type CloudUsage } from './storage/cloud';
 
 // A provider outage or a single timeout says little about the task itself.
@@ -464,7 +464,7 @@ export class MemoryService {
   /** Unified search (local + cloud hybrid, with automatic offline fallback). */
   async searchMemory(query: MemoryQuery): Promise<SearchHit[]> {
     const q: MemoryQuery = { ...query, projectId: query.projectId ?? this.currentProjectId };
-    return this.storage.search(q);
+    return this.storage.search(q, this.hybridTimeoutMs);
   }
 
   async retrieveMemory(ids: string[]): Promise<MemoryRecord[]> {
@@ -487,44 +487,42 @@ export class MemoryService {
       relatedDepth: 1,
       limit: opts.limit ?? 12,
     };
-    // Local full-text is the reliable baseline — it always runs, even offline.
-    let hits: SearchHit[] = await this.storage.local.search(q);
-    // Optional semantic re-ranking. The default provider is explicitly lexical
-    // and returns [] so the UI never claims vector search is active.
-    if (getSemanticProvider().isSemantic) {
-      try {
-        const pool = this.state.records.filter((r) =>
-          r.deletedAt === null
-          && r.status !== 'archived'
-          && (r.layer === 'global' || r.projectId === projectId));
-        const semantic = await semanticSearch(pool, taskText, { limit: q.limit ?? 12 });
-        const present = new Set(hits.map((h) => h.record.id));
-        for (const hit of semantic) {
-          if (present.has(hit.record.id)) continue;
-          hits.push({
-            record: hit.record,
-            score: hit.similarity * 4,
-            source: 'local',
-            matchedTerms: [],
-            reasons: [`semantic similarity ${hit.similarity.toFixed(2)}`],
-          });
-          present.add(hit.record.id);
-        }
-        hits.sort((a, b) => rankScore(b, this.now()) - rankScore(a, this.now()));
-      } catch { /* semantic provider failure never blocks retrieval */ }
+    const [hitsLocal, semantic, cloud] = await Promise.all([
+      this.storage.local.search(q),
+      this.semanticHits(taskText, projectId, q.limit ?? 12).catch(() => []),
+      this.cloudHits(q).catch(() => []),
+    ]);
+    let hits = hitsLocal;
+    if (semantic.length) {
+      const present = new Set(hits.map(h => h.record.id));
+      for (const hit of semantic) {
+        if (present.has(hit.record.id)) continue;
+        hits.push({
+          record: hit.record,
+          score: hit.similarity * 4,
+          source: 'local',
+          matchedTerms: [],
+          reasons: [`semantic similarity ${hit.similarity.toFixed(2)}`],
+        });
+        present.add(hit.record.id);
+      }
+      const now = this.now();
+      hits.sort((a, b) => rankScore(b, now) - rankScore(a, now));
     }
-    // Cloud is an *addition* with a strict deadline; its failure never blocks.
-    if (this.storage.cloud) {
-      try {
-        const cloudHits = await Promise.race([
-          this.storage.cloud.search(q),
-          new Promise<SearchHit[]>((resolve) => setTimeout(() => resolve([]), this.hybridTimeoutMs)),
-        ]);
-        if (cloudHits.length) hits = mergeHybrid(hits, cloudHits, q);
-      } catch { /* automatic local fallback */ }
-    }
+    if (cloud.length) hits = mergeHybrid(hits, cloud, q);
     hits = hits.slice(0, q.limit ?? 12);
     return { hits, block: formatRetrievalBlock(hits, opts.maxChars ?? this.state.settings.maxContextChars) };
+  }
+
+  private async cloudHits(query: MemoryQuery): Promise<SearchHit[]> {
+    const cloud = this.storage.cloud;
+    return cloud ? withSearchDeadline(cloud.search(query), this.hybridTimeoutMs) : [];
+  }
+
+  private async semanticHits(text: string, projectId: string | null, limit: number) {
+    if (!getSemanticProvider().isSemantic) return [];
+    const pool = await this.getProjectMemory(projectId);
+    return withSearchDeadline(semanticSearch(pool, text, { limit }), this.hybridTimeoutMs);
   }
 
   async getProjectMemory(projectId?: string | null): Promise<MemoryRecord[]> {

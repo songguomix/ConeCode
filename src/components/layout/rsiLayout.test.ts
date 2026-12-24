@@ -6,26 +6,26 @@ describe('rsiSidebarLayout', () => {
     const layout = rsiSidebarLayout({ agentMode: 'rsi', viewMode: 'work' });
     expect(layout).toMatchObject({
       isRsi: true,
-      showFolderHint: true,
+      showProjects: true,
     });
   });
 
   it('keeps RSI isolated even when viewMode is chat', () => {
     const layout = rsiSidebarLayout({ agentMode: 'rsi', viewMode: 'chat' });
-    expect(layout.showFolderHint).toBe(true);
+    expect(layout.showProjects).toBe(true);
   });
 
-  it('shows the compact folder list in Work', () => {
+  it('avoids duplicating the Work projects above the conversation list', () => {
     const layout = rsiSidebarLayout({ agentMode: 'standard', viewMode: 'work' });
     expect(layout).toMatchObject({
       isRsi: false,
-      showFolderHint: true,
+      showProjects: true,
     });
   });
 
   it('keeps the Chat list full height with no folder hint', () => {
     const layout = rsiSidebarLayout({ agentMode: 'goal', viewMode: 'chat' });
-    expect(layout.showFolderHint).toBe(false);
+    expect(layout.showProjects).toBe(false);
   });
 });
 

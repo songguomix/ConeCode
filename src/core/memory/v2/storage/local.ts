@@ -6,7 +6,7 @@
 // keeps working with zero network dependency.
 
 import type { Memory2State, MemoryQuery, SearchHit, StorageHealth } from '../types';
-import { buildIndex, searchRecords, type FtIndex } from '../retrieval';
+import { buildIndex, refreshIndex, searchRecords, type FtIndex } from '../retrieval';
 import {
   emptyState, notSupported, type Memory2Bridge, type MemoryStorageProvider,
   type PushResult, type RemoteChanges,
@@ -65,11 +65,12 @@ export class LocalStorageProvider implements MemoryStorageProvider {
       const ok = await this.bridge.save(state);
       if (!ok) throw new Error('local memory commit failed');
     }
+    if (this.index) refreshIndex(this.index, state.records);
     this.cache = state;
-    this.index = null;
   }
 
   async search(query: MemoryQuery): Promise<SearchHit[]> {
+    if (!query.text.trim()) return searchRecords(this.cache.records, query);
     if (!this.index) {
       this.index = buildIndex(this.cache.records);
     }

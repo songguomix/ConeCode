@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FiX, FiMonitor, FiAlertTriangle, FiCheck, FiExternalLink, FiSlash, FiTrash2, FiCrosshair, FiRefreshCw,
 } from 'react-icons/fi';
-import { useUIStore, useLanguageStore, useComputerStore, useSettingsStore } from '../../stores';
+import { useUIStore, useLanguageStore, useComputerStore } from '../../stores';
 import type { ComputerTarget } from '../../core/computer/computer';
 import type { ComputerStatus } from '../../types/ipc.types';
 import ScreenRecordingRecovery from '../screenshot/ScreenRecordingRecovery';
@@ -72,7 +72,6 @@ export async function runPanelWindowTask(task: WindowTask, latest: () => boolean
 export default function ComputerPanel() {
   const closeComputer = useUIStore((s) => s.closeComputer);
   const { t, locale } = useLanguageStore();
-  const approvalMode = useSettingsStore((s) => s.approvalOverride ?? s.approvalMode);
   const {
     enabled, supported, platform, accessibility, screenRecording, geometry, target, targetRevision,
     activity, lastShot, refresh, setEnabled, requestPermissions, panic, clearActivity, previewVisible, refreshPreview,
@@ -270,14 +269,6 @@ export default function ComputerPanel() {
                   )}
                 </div>
               )}
-
-              {/* How each action gets approved */}
-              <div className="px-3 py-2.5 rounded-xl bg-[var(--bg-0)] border border-[var(--border)]">
-                <div className="text-[12.5px] font-medium mb-0.5">{t('computerApproval')}</div>
-                <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
-                  {approvalMode === 'fullAuto' ? t('computerApprovalAuto') : t('computerApprovalAsk')}
-                </p>
-              </div>
 
               {geometry && (
                 <div className="flex items-center gap-2 px-1 text-[11.5px] text-[var(--text-muted)]">

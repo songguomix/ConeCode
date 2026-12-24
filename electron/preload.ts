@@ -1,10 +1,12 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { SubAgentRun } from '../src/types/subAgent.types';
 import type { ComputerPreviewAppearance } from '../src/core/computer/preview';
 import type { UpdateDownloadProgress } from '../src/core/updates/updateClient';
 import type { GithubCreateBranchOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  // File.path was removed in modern Electron; dropped Files resolve via webUtils.
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
   aegis: { testKey: (key: string) => ipcRenderer.invoke('aegis:test-key', key), hasKey: () => ipcRenderer.invoke('aegis:has-key'), setKey: (key: string) => ipcRenderer.invoke('aegis:set-key', key), scan: (urls: string[]) => ipcRenderer.invoke('aegis:scan', urls) },
   free: {
     status: () => ipcRenderer.invoke('free:status'),
@@ -77,7 +79,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   dialog: {
     openFolder: () => ipcRenderer.invoke('dialog:openFolder'),
-    openFile: () => ipcRenderer.invoke('dialog:openFile'),
+    openFolders: () => ipcRenderer.invoke('dialog:openFolders'),
+    openFile: (options?: { filters?: { name: string; extensions: string[] }[] }) => ipcRenderer.invoke('dialog:openFile', options),
     saveFile: (defaultPath?: string) => ipcRenderer.invoke('dialog:saveFile', defaultPath),
   },
   fs: {
@@ -104,7 +107,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     spawn: (command: string, args: string[], cwd?: string) => ipcRenderer.invoke('exec:spawn', command, args, cwd),
   },
   app: {
-    confirmGptConstraints: (modelName: string) => ipcRenderer.invoke('app:confirmGptConstraints', modelName),
     open: (appName: string) => ipcRenderer.invoke('app:open', appName),
     openPath: (path: string) => ipcRenderer.invoke('app:openPath', path),
     getPath: (name: string) => ipcRenderer.invoke('app:getPath', name),
@@ -114,6 +116,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   git: {
     publishRelease: (options: any) => ipcRenderer.invoke('git:publishRelease', options),
+    onReleaseProgress: (callback: (progress: unknown) => void) => {
+      const listener = (_event: unknown, progress: unknown) => callback(progress);
+      ipcRenderer.on('github-release:progress', listener as any);
+      return () => ipcRenderer.removeListener('github-release:progress', listener as any);
+    },
     info: (cwd?: string) => ipcRenderer.invoke('git:info', cwd),
     status: (cwd?: string) => ipcRenderer.invoke('git:status', cwd),
     diff: (cwd?: string, file?: string) => ipcRenderer.invoke('git:diff', cwd, file),

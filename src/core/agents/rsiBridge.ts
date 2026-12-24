@@ -126,8 +126,11 @@ export function electronExecRunner(): CommandRunner | null {
   return async (command, cwd) => {
     // settings.store is zustand-only: no import cycle with the agent loop.
     const { useSettingsStore } = await import('../../stores/settings.store');
-    const st = useSettingsStore.getState();
-    const res = await exec.run(command, cwd, { mode: st.sandboxMode, allowNetwork: st.sandboxAllowNetwork });
+    const { useWorkspaceStore } = await import('../../stores/workspace.store');
+    const res = await exec.run(command, cwd, {
+      mode: 'workspaceWrite', workspaceRoots: useWorkspaceStore.getState().allRoots(),
+      allowNetwork: useSettingsStore.getState().sandboxAllowNetwork,
+    });
     return {
       stdout: typeof res?.stdout === 'string' ? res.stdout : '',
       stderr: typeof res?.stderr === 'string' ? res.stderr : '',

@@ -51,7 +51,7 @@ function IconAction({ label, onClick, children, danger = false }: {
 }
 
 export default function PromptsSettingsPanel() {
-  const { t } = useLanguageStore();
+  const { t, locale } = useLanguageStore();
   const customUserPrompts = usePromptStore((s) => s.customUserPrompts);
   const getPrompt = usePromptStore((s) => s.getPrompt);
   const setPrompt = usePromptStore((s) => s.setPrompt);
@@ -167,10 +167,13 @@ export default function PromptsSettingsPanel() {
       return (
         meta.defaultTitle.toLowerCase().includes(q) ||
         meta.defaultDesc.toLowerCase().includes(q) ||
+        translate(meta.titleKey, meta.defaultTitle).toLowerCase().includes(q) ||
+        translate(meta.descKey, meta.defaultDesc).toLowerCase().includes(q) ||
         content.toLowerCase().includes(q)
       );
     });
-  }, [activeCategory, searchQuery, getPrompt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCategory, searchQuery, getPrompt, t, locale]);
 
   // Filtered custom prompts
   const filteredCustom = useMemo(() => {
@@ -190,8 +193,8 @@ export default function PromptsSettingsPanel() {
   const allBuiltinsCollapsed = filteredBuiltin.length > 0
     && filteredBuiltin.every((meta) => collapsedKeys.has(meta.key));
 
-  // Built-in prompt keys may not exist in every locale; fall back to the
-  // authored Chinese title/description instead of rendering the raw key.
+  // Fall back to the default title/description instead of rendering the raw key
+  // if a locale translation is ever missing.
   const translate = (key: string, fallback: string) => {
     const value = t(key);
     return value && value !== key ? value : fallback;
@@ -352,7 +355,7 @@ export default function PromptsSettingsPanel() {
                           aria-label={isCollapsed ? t('promptExpand') : t('promptCollapse')}
                           className="mt-0.5 p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-3)] transition-colors shrink-0 cursor-pointer"
                         >
-                          {isCollapsed ? <FiChevronRight size={14} /> : <FiChevronDown size={14} />}
+                          {isCollapsed ? <FiChevronRight size={14} className="shrink-0" aria-hidden="true" /> : <FiChevronDown size={14} className="shrink-0" aria-hidden="true" />}
                         </button>
 
                         <div className="min-w-0 flex-1">
@@ -488,7 +491,7 @@ export default function PromptsSettingsPanel() {
                           aria-label={isCollapsed ? t('promptExpand') : t('promptCollapse')}
                           className="mt-0.5 p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-3)] transition-colors shrink-0 cursor-pointer"
                         >
-                          {isCollapsed ? <FiChevronRight size={14} /> : <FiChevronDown size={14} />}
+                          {isCollapsed ? <FiChevronRight size={14} className="shrink-0" aria-hidden="true" /> : <FiChevronDown size={14} className="shrink-0" aria-hidden="true" />}
                         </button>
 
                         <div className="min-w-0 flex-1">

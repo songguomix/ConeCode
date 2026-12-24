@@ -82,7 +82,7 @@ export default function CodeReviewPanel() {
       }
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : t('reviewReadFailed');
-      if (dispatched) useChatStore.setState({ error: message });
+      if (dispatched) useChatStore.setState((s) => ({ error: message, errorConversationId: s.activeConversationId }));
       else if (isCurrent()) setError(message);
     } finally {
       if (request.current === id) {

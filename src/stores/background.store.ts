@@ -102,11 +102,7 @@ async function reportToParent(task: BackgroundTask): Promise<void> {
   const reply = [...messages].reverse().find((message) =>
     message.role === 'assistant' && !message.isLocalNotice && message.content.trim());
   let summary = reply?.content.trim().slice(0, 4000) || '(the background run produced no output)';
-  if (task.reason === 'question') {
-    summary += '\n\nNOTE: the background run is waiting for the user to answer a question.';
-  } else if (task.reason === 'approval') {
-    summary += '\n\nNOTE: the background run is waiting for the user to review an action.';
-  } else if (task.status === 'blocked' || task.status === 'stopped') {
+  if (task.status === 'blocked' || task.status === 'stopped') {
     summary += `\n\nNOTE: the background run is ${task.status} and still needs attention.`;
   }
   // The message ID survives a restart between transcript delivery and marking

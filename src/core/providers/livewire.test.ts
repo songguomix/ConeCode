@@ -77,6 +77,20 @@ describe('stream idle timeout', () => {
 });
 
 describe('OpenAI over the wire', () => {
+  it('keeps only observed stream metadata, skipping blank chunks and stale aliases', async () => {
+    const adapter = new OpenAIAdapter(config());
+    const request = { model: 'route-test', messages: [] };
+    respondWith = (res) => sse(res, [
+      '{"model":" ","system_fingerprint":" "}',
+      '{"model":"reported-v2","choices":[{"delta":{"content":"hi"}}]}',
+      '{"system_fingerprint":"fp_test123","choices":[]}', '[DONE]',
+    ]);
+    const result = await adapter.streamMessage(request, () => {});
+    expect(result._responseEvidence).toEqual({ model: 'reported-v2', fingerprint: 'fp_test123' });
+    respondWith = (res) => sse(res, ['{"choices":[{"delta":{"content":"ok"}}]}', '[DONE]']);
+    expect(await adapter.streamMessage(request, () => {})).not.toHaveProperty('_responseEvidence');
+  });
+
   it('streams reasoning once and keeps the full text in the saved response', async () => {
     respondWith = (res) => sse(res, [
       '{"choices":[{"delta":{"reasoning_content":"first "}}]}',

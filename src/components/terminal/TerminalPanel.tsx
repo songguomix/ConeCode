@@ -106,12 +106,13 @@ export default function TerminalPanel() {
           ) : (
             <button
               onClick={() => setMenuOpen((v) => !v)}
+              aria-expanded={menuOpen}
               className={`flex items-center gap-1.5 pl-2.5 pr-2 py-1 rounded-lg text-[13px] transition-colors cursor-pointer ${
                 menuOpen ? 'bg-[var(--bg-3)] text-[var(--text-primary)]' : 'text-[var(--text-primary)] hover:bg-[var(--bg-3)]'
               }`}
             >
               <span className="truncate max-w-[160px]">{labelOf(active)}</span>
-              <FiChevronDown size={12} className="text-[var(--text-muted)]" />
+              <FiChevronDown size={12} aria-hidden="true" className={`shrink-0 text-[var(--text-muted)] transition-transform duration-200 ${menuOpen ? 'rotate-180' : ''}`} />
             </button>
           )}
 
@@ -181,7 +182,7 @@ export default function TerminalPanel() {
       {/* Sessions — all mounted so backgrounded shells keep running */}
       <div className="flex-1 min-h-0">
         {tabs.map((tab) => (
-          <TerminalSession key={tab.id} id={tab.id} active={tab.id === activeId} />
+          <TerminalSession key={tab.id} id={tab.id} active={terminalOpen && tab.id === activeId} />
         ))}
       </div>
     </div>

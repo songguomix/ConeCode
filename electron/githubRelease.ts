@@ -17,6 +17,19 @@ export interface ReleaseOptions {
 }
 export interface ReleaseResult { ok: boolean; message: string; url?: string }
 
+export interface ReleaseProgress {
+  /** 0–100, one decimal place so large uploads visibly advance. */
+  percent: number;
+  stage: 'prepare' | 'check' | 'create' | 'upload' | 'verify' | 'publish' | 'done';
+  status: 'running' | 'done' | 'error';
+  message: string;
+  fileName?: string;
+  fileIndex?: number;
+  fileCount?: number;
+  doneFiles?: number;
+}
+export type ReleaseProgressCallback = (progress: ReleaseProgress) => void;
+
 type RunGh = (args: string[], env: NodeJS.ProcessEnv) => Promise<string>;
 const exec = promisify(execFile);
 const runGh: RunGh = async (args, env) => {
@@ -50,10 +63,19 @@ export async function publishGithubRelease(
   options: ReleaseOptions,
   run: RunGh = runGh,
   shellEnv = process.env,
+  onProgress?: ReleaseProgressCallback,
 ): Promise<ReleaseResult> {
   let draftUrl: string | undefined;
+  let lastPercent = 0;
+  let lastStage: ReleaseProgress['stage'] = 'prepare';
+  const report = (progress: ReleaseProgress) => {
+    lastPercent = progress.percent;
+    lastStage = progress.stage;
+    try { onProgress?.(progress); } catch { /* UI listeners must never break publishing */ }
+  };
   const token = options?.token?.trim();
   try {
+    report({ percent: 1, stage: 'prepare', status: 'running', message: 'Validating release attachments…' });
     if (!/^[\w.-]+\/[\w.-]+$/.test(options?.repo || '')) throw new Error('Invalid GitHub repository: use owner/repo.');
     if (!token) throw new Error('A GitHub token with Contents: read and write permission is required.');
     if (!options.tag?.trim() || /[\s~^:?*\[\\]/.test(options.tag) || options.tag.startsWith('-') || options.tag.includes('..')) throw new Error('Invalid release tag.');
@@ -71,11 +93,13 @@ export async function publishGithubRelease(
       names.add(name);
       return { file, name, size: stat.size };
     });
+    report({ percent: 4, stage: 'prepare', status: 'running', message: 'Hashing installer files…', fileCount: attachments.length, doneFiles: 0 });
     const files = await Promise.all(attachments.map(async (attachment) => {
       const hash = createHash('sha256');
       for await (const chunk of fs.createReadStream(attachment.file)) hash.update(chunk);
       return { ...attachment, digest: `sha256:${hash.digest('hex')}` };
     }));
+    report({ percent: 8, stage: 'check', status: 'running', message: 'Checking target release…', fileCount: files.length, doneFiles: 0 });
     const env: NodeJS.ProcessEnv = { ...shellEnv, GH_TOKEN: token, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' };
     delete env.GH_DEBUG;
     delete env.GH_FORCE_TTY;
@@ -95,6 +119,7 @@ export async function publishGithubRelease(
     });
     const resuming = !!release;
     if (!release) {
+      report({ percent: 12, stage: 'create', status: 'running', message: `Creating draft release ${tag}…`, fileCount: files.length, doneFiles: 0 });
       draftUrl = await gh('create', [
         '--draft', '--target', target, '--title', options.name?.trim() || tag, `--notes=${options.body || ''}`,
         ...(options.prerelease ? ['--prerelease'] : []),
@@ -113,7 +138,39 @@ export async function publishGithubRelease(
       if (matchesUpload(asset, file)) return false;
       throw new Error(`Draft ${tag} has a conflicting attachment: ${file.name}. Review or remove it before retrying.`);
     });
-    for (const { file } of missing) await gh('upload', [file]);
+    const uploadStart = 18;
+    const uploadSpan = 72;
+    const totalBytes = missing.reduce((sum, entry) => sum + entry.size, 0) || 1;
+    let uploadedBytes = 0;
+    let doneFiles = files.length - missing.length;
+    if (!missing.length) {
+      report({ percent: 90, stage: 'upload', status: 'running', message: 'All attachments already uploaded.', fileCount: files.length, doneFiles });
+    }
+    for (const { file, name, size } of missing) {
+      const fileIndex = doneFiles + 1;
+      const sliceStart = uploadStart + (uploadedBytes / totalBytes) * uploadSpan;
+      const sliceSpan = (size / totalBytes) * uploadSpan;
+      const label = `Uploading ${name} (${fileIndex}/${files.length})`;
+      const startedAt = Date.now();
+      const expectedMs = Math.max(4000, (size / (3 * 1024 * 1024)) * 1000);
+      report({ percent: Math.round(sliceStart * 10) / 10, stage: 'upload', status: 'running', message: label, fileName: name, fileIndex, fileCount: files.length, doneFiles });
+      // gh suppresses TTY progress bars when piped; a bounded time-based heartbeat
+      // keeps the chat progress bar moving and snaps to the real byte slice on exit.
+      const heartbeat = setInterval(() => {
+        const ratio = Math.min(0.9, (Date.now() - startedAt) / expectedMs);
+        const percent = Math.round((sliceStart + sliceSpan * ratio) * 10) / 10;
+        report({ percent, stage: 'upload', status: 'running', message: label, fileName: name, fileIndex, fileCount: files.length, doneFiles });
+      }, 500);
+      try {
+        await gh('upload', [file]);
+      } finally {
+        clearInterval(heartbeat);
+      }
+      uploadedBytes += size;
+      doneFiles += 1;
+      report({ percent: Math.round((uploadStart + (uploadedBytes / totalBytes) * uploadSpan) * 10) / 10, stage: 'upload', status: 'running', message: `Uploaded ${name}`, fileName: name, fileIndex, fileCount: files.length, doneFiles });
+    }
+    report({ percent: 92, stage: 'verify', status: 'running', message: 'Verifying uploaded assets…', fileCount: files.length, doneFiles: files.length });
     if (missing.length) {
       release = await view();
       if (!release.isDraft || release.targetCommitish !== target || release.isPrerelease !== !!options.prerelease) {
@@ -128,11 +185,16 @@ export async function publishGithubRelease(
     const edits: string[] = [];
     if (resuming && options.body !== undefined) edits.push(`--notes=${options.body}`);
     if (!options.draft) edits.push('--draft=false');
+    if (edits.length) report({ percent: 96, stage: 'publish', status: 'running', message: options.draft ? 'Saving draft notes…' : 'Publishing release…', fileCount: files.length, doneFiles: files.length });
     const url = edits.length ? await gh('edit', edits) : release.url;
-    return { ok: true, message: `${options.draft ? 'Draft saved' : 'Release published'}: ${tag} (${files.length} attachments).`, url };
+    const result = { ok: true, message: `${options.draft ? 'Draft saved' : 'Release published'}: ${tag} (${files.length} attachments).`, url };
+    report({ percent: 100, stage: 'done', status: 'done', message: result.message, fileCount: files.length, doneFiles: files.length });
+    return result;
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error);
     const message = token ? raw.split(token).join('[redacted]') : raw;
-    return { ok: false, message: `${message}${draftUrl ? ' The draft was retained on GitHub. Review it before retrying.' : ''}`, url: draftUrl };
+    const full = `${message}${draftUrl ? ' The draft was retained on GitHub. Review it before retrying.' : ''}`;
+    report({ percent: lastPercent, stage: lastStage, status: 'error', message: full });
+    return { ok: false, message: full, url: draftUrl };
   }
 }

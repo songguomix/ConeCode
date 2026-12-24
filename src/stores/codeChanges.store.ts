@@ -24,8 +24,7 @@ export interface CodeChange {
   /** An approved action whose effect is in progress. */
   executing?: boolean;
   cwd?: string;
-  /** Required for hdiutil disk-image operations under the macOS command sandbox. */
-  allowDiskImages?: boolean;
+  workspaceRoots?: string[];
   // Conversation that proposed this change, so the outcome can be fed back to the model.
   conversationId?: string;
   providerId?: string;
@@ -132,13 +131,13 @@ async function applyEffect(change: CodeChange) {
       cwd = change.cwd || useWorkspaceStore.getState().rootPath || undefined;
       // Confine the command: it may read the machine but only write inside the
       // workspace (see core/exec/sandbox.ts). The main process resolves the real
-      // paths and falls back to unconfined where seatbelt is unavailable.
+      // paths and rejects commands when isolation is unavailable.
       const { useSettingsStore: settingsStore } = await import('./settings.store');
       const settings = settingsStore.getState();
       const execResult = await window.electronAPI.exec.run(command, cwd, {
-        mode: settings.sandboxMode,
+        mode: 'workspaceWrite',
         allowNetwork: settings.sandboxAllowNetwork,
-        allowDiskImages: change.allowDiskImages === true,
+        workspaceRoots: change.workspaceRoots ?? [],
       });
       success = execResult.success;
       result = execResult.success
@@ -146,8 +145,6 @@ async function applyEffect(change: CodeChange) {
         : `Command failed (exit code ${execResult.exitCode}):\n${execResult.stderr}` +
           (execResult.stdout ? `\n--- stdout ---\n${execResult.stdout}` : '');
     } else if (kind === 'computer') {
-      // The pointer/keyboard request rides in newCode as JSON so the approval
-      // card can show it verbatim before anything touches the screen.
       const request: ComputerRequest = JSON.parse(change.newCode);
       const outcome = await window.electronAPI.computer.act(request);
       useComputerStore.getState().note(request, outcome.ok, outcome.ok ? undefined : outcome.message);

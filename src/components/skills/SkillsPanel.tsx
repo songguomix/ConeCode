@@ -142,7 +142,7 @@ export default function SkillsPanel({ t }: { t: (k: string) => string }) {
       {/* ---- Library ---- */}
       <button onClick={() => setShowCatalog((v) => !v)}
         className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer">
-        {showCatalog ? <FiChevronDown size={12} /> : <FiChevronRight size={12} />}
+        {showCatalog ? <FiChevronDown size={12} className="shrink-0" aria-hidden="true" /> : <FiChevronRight size={12} className="shrink-0" aria-hidden="true" />}
         {t('skillLibrary')}
         <span className="text-[var(--text-muted)]">({catalog.length})</span>
       </button>
@@ -191,7 +191,7 @@ function CatalogRow({
       <div className="flex items-start gap-2 px-2.5 py-1.5">
         <button onClick={onToggle} className="flex-1 min-w-0 text-left cursor-pointer">
           <div className="flex items-center gap-1.5">
-            {expanded ? <FiChevronDown size={11} className="text-[var(--text-muted)]" /> : <FiChevronRight size={11} className="text-[var(--text-muted)]" />}
+            {expanded ? <FiChevronDown size={11} className="shrink-0 text-[var(--text-muted)]" /> : <FiChevronRight size={11} className="shrink-0 text-[var(--text-muted)]" />}
             <span className="text-xs font-semibold text-[var(--text-primary)] [overflow-wrap:anywhere]">{skill.name}</span>
             {installed && <FiCheck size={11} className="text-[var(--success)]" />}
           </div>

@@ -301,6 +301,18 @@ Approval mode and the command sandbox live together in a single **Security Polic
 - **Message edit vs. file rollback**: Editing a past message truncates subsequent chat turns but does not undo already-applied file edits or external commands; use checkpoint rollback for revertable file changes.
 - **Remote TLS**: Each installation generates its own self-signed TLS key; browsers do not auto-trust self-signed certificates, and reinstalling requires re-pairing. Keep remote access off when unused and treat pairing links as credentials.
 
+## AI component library and local personalization
+
+In **Work**, try “Add a delivery checklist and a run counter to my ConeCode sidebar, then move Preview to the top.” A tool-capable model can discover `ui_catalog` and send a `ui_propose` batch. Review the local preview, then apply or decline. Approval is required even in automatic mode. A conversation still uses your selected provider and its normal pricing. The library itself makes no provider calls. Only public specifications and a result status are returned by these tools. Do not put private data into model prompts or widget labels.
+
+- Open the sidebar with **Ctrl/Cmd+B**, then **Settings → Personalization → Edit layout**. Drag a handle or use the region selector, arrow buttons and keyboard-accessible sliders. Finish commits the draft. Cancel or Escape discards it. A pin prevents AI changes and automatic reordering.
+- Open **Settings → Personalization → Blocks** to search, show, hide, reset or pin shortcuts. Import [the checklist](examples/blocks/checklist.json), review its theme permission and install it. Open Details to uninstall. Removing the remaining reference discards its placement. Layouts saves up to eight named presets, optionally filtered by the current primary project. Switching is explicit. Export includes IDs and placement, without permissions, widget values or usage data.
+- Adaptation starts in **Suggestions**. Choose Off, pause, exclude panels or turn off sorting. Automatic mode can swap two adjacent Panel shortcuts at startup after at least 10 opens across three days. History shows recent reasons. Undo from the notice or Settings before making the next layout change.
+- **Restore default UI** resets placement and sizes, hides extensions, retains installed manifests and control values and pauses learning until resumed. Undo restore is separate. Clear learning erases aggregates and feedback. Reset personalization also erases presets and control values. Both destructive actions require confirmation.
+- If loading fails, the renderer tries a validated layout backup then its defaults. Use **Ctrl/Cmd+Shift+F10** in the main window for classic mode. Re-enable blocks in Settings. On a stale-window warning reload the layout before editing again. On a quota error free local storage space and retry. No project files need to be removed.
+
+Layout and 30-day panel aggregates stay in this local renderer profile. No keyboard contents, code, project paths or screenshots enter the learning model. The workbench preserves its editor and approval surfaces. V1 moves shortcuts and declarative widgets, not arbitrary desktop windows. AI cannot install executable plugins, read widget state, access theme permissions or rearrange security controls. See the [public protocol, thresholds and migration notes](docs/compose/spec/ui-blocks.md).
+
 ## Run from source, verification, and packaging
 
 ### Prerequisites
@@ -335,6 +347,18 @@ npm audit         # Dependency audit
 
 Some tests start local loopback servers. macOS sandbox integration tests execute real processes under `sandbox-exec` when available and are conditionally skipped elsewhere.
 
+### Offline component verification
+
+After the root production build, `node scripts/verify-blocks-electron.cjs` loads the built app with a temporary local profile and captures the default and small-window editor. The browser journey uses Playwright from the existing CUA lockfile only as a test driver. In a fresh checkout install that driver and its browser once.
+
+```bash
+npm ci --prefix cua
+npm run install:browsers --prefix cua
+node scripts/verify-blocks.mjs
+```
+
+The browser test serves local `dist` assets via request interception and substitutes an offline model. Set `CHROMIUM` to an existing compatible Chromium executable if the managed browser is unavailable. Artifacts default to a fresh `coverage/blocks-*` directory. These tests do not start the CUA console, call a paid model or publish a release.
+
 ### Packaging and optional tunnel binary
 
 ```bash
@@ -346,6 +370,7 @@ npm run dist:all          # macOS arm64 + Windows x64 + Linux x64 in one run
 npm run catalog:sync      # Sync DSH plugin market catalog index
 ```
 
+- **macOS permission persistence**: Release and default `dist` builds must be signed with the stable `ConeCode` certificate (`forceCodeSigning: true` + `scripts/verify-macos-signature.mjs`), never ad-hoc. Ad-hoc signing binds TCC to the per-build `cdhash` and revokes Screen Recording / Accessibility grants on every update. CI reads the certificate from `MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD` secrets. The only exception is the explicitly local debug command `dist:mac:unsigned`.
 - **AppImage updates**: Install `zsyncmake` on the build host (`zsync` package on Ubuntu) so builds emit `.AppImage.zsync` alongside the `.AppImage` for AppImageUpdate.
 - **Optional `cloudflared` binaries**: Not committed to the repository. For bundled tunnel support, place binaries from [official Cloudflare releases](https://github.com/cloudflare/cloudflared/releases) at:
   - macOS Apple Silicon: `resources/bin/cloudflared-darwin-arm64`

@@ -34,11 +34,19 @@ export interface FileItem {
   expanded?: boolean;
 }
 
-interface ContextFile {
+export interface ContextFile {
   path: string;
   content: string;
   isImage?: boolean;
   dataUrl?: string;
+  /** Folder reference attached via drag-and-drop; content holds a listing summary. */
+  isDirectory?: boolean;
+  /** Binary file reference; content is a metadata note rather than decoded text. */
+  isBinary?: boolean;
+  /** Approximate file size in bytes for the attachment card subtitle. */
+  size?: number;
+  /** Number of non-hidden top-level entries for a folder card. */
+  entryCount?: number;
 }
 
 const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'avif'];
@@ -129,6 +137,8 @@ interface WorkspaceStore extends ProjectConfig {
   refreshFiles: () => Promise<void>;
   refreshDir: (dirPath: string) => Promise<void>;
   addContextFile: (filePath: string) => Promise<void>;
+  /** Synchronously append a pre-built context entry (folder/binary drop) unless its path is already attached. */
+  addContextFileEntry: (file: ContextFile) => void;
   addPastedImage: (dataUrl: string, name?: string) => void;
   removeContextFile: (filePath: string) => void;
   clearContextFiles: () => void;
@@ -693,6 +703,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const content = await window.electronAPI.fs.readFile(filePath);
     if (content == null) return;
     add({ path: filePath, content });
+  },
+
+  addContextFileEntry: (file) => {
+    set((s) => s.contextFiles.some((item) => item.path === file.path) ? s : { contextFiles: [...s.contextFiles, file] });
   },
 
   // Attach an image pasted straight into the chat input. There's no file on

@@ -133,6 +133,17 @@ export class GptDetector {
     };
   }
 
+  // Only observed metadata belongs in the transcript. Model aliases and cached
+  // GPT classifications can differ from what this specific endpoint returned.
+  responseEvidence(input: ResponseProbeInput) {
+    const body = input.body as Record<string, unknown> | null;
+    const field = (value: unknown) => typeof value === 'string' && value.trim().length <= 256
+      && !/[\x00-\x1f\x7f]/.test(value) ? value.trim() || undefined : undefined;
+    const model = field(body?.model) ?? field(readHeader(input.headers, 'openai-model'));
+    const fingerprint = field(body?.system_fingerprint);
+    return model || fingerprint ? { model, fingerprint } : undefined;
+  }
+
   probeResponse(input: ResponseProbeInput): GptDetectionResult {
     const rawModel = (input.modelAlias || '').trim();
     const stripped = this.stripVendorPrefix(rawModel);

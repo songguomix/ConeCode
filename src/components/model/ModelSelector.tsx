@@ -1,24 +1,72 @@
 import { memo, useState, useRef, useEffect, useMemo } from 'react';
-import { FiChevronDown, FiSearch, FiStar, FiSun, FiMoon, FiRefreshCw, FiCpu, FiSliders, FiShield } from 'react-icons/fi';
-import { useModelStore, useProviderStore, useUIStore, useLanguageStore, useThemeStore, useChatStore } from '../../stores';
+import { FiSearch, FiStar, FiRefreshCw, FiCpu, FiSliders, FiChevronDown, FiCheck, FiX } from 'react-icons/fi';
+import { useModelStore, useProviderStore, useUIStore, useLanguageStore, useChatStore } from '../../stores';
 import { modelLimitKey } from '../../stores/model.store';
-import { formatPrice } from '../../core/pricing/cost';
 import { CONTEXT_PRESETS, formatLimitTokens, parseLimitInput } from '../../core/model/limitInput';
 import { FREE_PROVIDER_ID } from '../../core/providers/free.adapter';
 import ThinkingSlider from './ThinkingSlider';
-import ModeSwitch from './ModeSwitch';
-import ContextMeter from './ContextMeter';
-import GovernanceIsland from './GovernanceIsland';
 import type { AIModel } from '../../types';
 import { parseModelLimitDraft } from './limitDraft';
 
-const CAP_ICONS: Record<string, string> = {
-  vision: '🖼️',
-  imageGeneration: '🎨',
-  audioInput: '🎤',
-  audioOutput: '🔊',
-  functionCalling: '⚙️',
-};
+export interface ModelGroup {
+  id: string;
+  label: string;
+  models: AIModel[];
+}
+
+export function groupModels(
+  models: Map<string, AIModel[]>,
+  search: string,
+  favorites: string[],
+  recentModels: string[],
+  providers: { id: string; name: string }[],
+  t: (key: string) => string,
+): ModelGroup[] {
+  const all = Array.from(models.values()).flat();
+  const q = search.trim().toLowerCase();
+  const providerLabel = (providerId: string) => providers.find((p) => p.id === providerId)?.name || providerId;
+  const filtered = q
+    ? all.filter((m) => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || providerLabel(m.providerId).toLowerCase().includes(q))
+    : all;
+
+  const groups: ModelGroup[] = [];
+  const officialModels = filtered.filter((m) => m.providerId === FREE_PROVIDER_ID);
+  if (officialModels.length) groups.push({ id: 'official', label: t('officialFreeModels'), models: officialModels });
+
+  const officialKeys = new Set(officialModels.map((m) => modelLimitKey(m.providerId, m.id)));
+  const favModels = filtered.filter(
+    (m) => favorites.includes(m.id) && !officialKeys.has(modelLimitKey(m.providerId, m.id)),
+  );
+  if (favModels.length) groups.push({ id: 'favorites', label: t('favorites'), models: favModels });
+
+  const recentM = filtered.filter(
+    (m) => recentModels.includes(m.id) && !favorites.includes(m.id) && !officialKeys.has(modelLimitKey(m.providerId, m.id)),
+  );
+  if (recentM.length) groups.push({ id: 'recent', label: t('recent'), models: recentM });
+
+  const featured = new Set([...officialModels, ...favModels, ...recentM].map((m) => modelLimitKey(m.providerId, m.id)));
+  const isUnfeatured = (m: AIModel) => !featured.has(modelLimitKey(m.providerId, m.id)) && m.providerId !== FREE_PROVIDER_ID;
+
+  for (const p of providers) {
+    if (p.id === FREE_PROVIDER_ID) continue;
+    const pModels = filtered.filter((m) => m.providerId === p.id && isUnfeatured(m));
+    if (pModels.length) groups.push({ id: `provider:${p.id}`, label: p.name, models: pModels });
+  }
+
+  // Cached models from a removed/unlisted provider must still be selectable
+  // instead of silently falling through to an empty-state card.
+  const knownProviders = new Set(providers.map((p) => p.id));
+  const orphanGroups = new Map<string, AIModel[]>();
+  for (const m of filtered) {
+    if (!isUnfeatured(m) || knownProviders.has(m.providerId)) continue;
+    orphanGroups.set(m.providerId, [...(orphanGroups.get(m.providerId) ?? []), m]);
+  }
+  for (const [providerId, pModels] of orphanGroups) {
+    groups.push({ id: `provider:${providerId}`, label: providerLabel(providerId), models: pModels });
+  }
+
+  return groups;
+}
 
 /** Live "what did I just type" feedback for a limit field: ≈ 128K tokens. */
 function LimitInputHint({ raw, invalidLabel }: { raw: string; invalidLabel: string }) {
@@ -33,31 +81,13 @@ function LimitInputHint({ raw, invalidLabel }: { raw: string; invalidLabel: stri
 function ModelSelector() {
   const [search, setSearch] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
-  // Hover key only — the model object itself is derived fresh from the store
-  // every render. Storing the object here froze the tooltip on the values from
-  // hover time, so a just-saved context/output edit kept showing the old
-  // numbers until the mouse moved away and back ("改了不同步").
-  const [tooltipKey, setTooltipKey] = useState<{ providerId: string; modelId: string } | null>(null);
   const [editingLimits, setEditingLimits] = useState<{ providerId: string; modelId: string } | null>(null);
   const [refreshingLimits, setRefreshingLimits] = useState(false);
   const [limitDraft, setLimitDraft] = useState<{ context: string }>({ context: '' });
   const [dropDirection, setDropDirection] = useState<'up' | 'down'>('up');
   const searchRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [containerWidth, setContainerWidth] = useState<number>(900);
   const limitRequestRef = useRef(0);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([entry]) => {
-      if (entry?.contentRect) {
-        setContainerWidth(entry.contentRect.width);
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
 
   const models = useModelStore((s) => s.models);
   const selectModel = useModelStore((s) => s.selectModel);
@@ -74,57 +104,17 @@ function ModelSelector() {
   const toggleModelSelector = useUIStore((s) => s.toggleModelSelector);
   const closeModelSelector = useUIStore((s) => s.closeModelSelector);
   const { t } = useLanguageStore();
-  const { resolved, toggle: toggleTheme } = useThemeStore();
   const reasoningEffort = useChatStore((s) => s.reasoningEffort);
   const setReasoningEffort = useChatStore((s) => s.setReasoningEffort);
-  const agentMode = useChatStore((s) => s.agentMode);
-  const setAgentMode = useChatStore((s) => s.setAgentMode);
-
   const selectedModel = useModelStore((s) => s.getSelectedModel());
   // Effort is a request preference. A missing capability flag or unfamiliar
   // model name must not hide the control, including for cached catalogs.
   const showThinking = selectedModel != null && selectedModel.supportsText !== false;
 
-  const grouped = useMemo(() => {
-    const all = Array.from(models.values()).flat();
-    const q = search.toLowerCase();
-    const filtered = q ? all.filter((m) => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)) : all;
-
-    const groups: { label: string; isOfficial?: boolean; models: AIModel[] }[] = [];
-
-    // 1. 提供的官方免费模型始终排在最上面
-    const officialModels = filtered.filter((m) => m.providerId === FREE_PROVIDER_ID);
-    if (officialModels.length) {
-      groups.push({ label: t('officialFreeModels'), isOfficial: true, models: officialModels });
-    }
-
-    const officialKeys = new Set(officialModels.map((m) => modelLimitKey(m.providerId, m.id)));
-
-    // 2. 收藏
-    const favModels = filtered.filter(
-      (m) => favorites.includes(m.id) && !officialKeys.has(modelLimitKey(m.providerId, m.id))
-    );
-    if (favModels.length) groups.push({ label: t('favorites'), models: favModels });
-
-    // 3. 最近使用
-    const recentM = filtered.filter(
-      (m) => recentModels.includes(m.id) && !favorites.includes(m.id) && !officialKeys.has(modelLimitKey(m.providerId, m.id))
-    );
-    if (recentM.length) groups.push({ label: t('recent'), models: recentM });
-
-    const featured = new Set([...officialModels, ...favModels, ...recentM].map((m) => modelLimitKey(m.providerId, m.id)));
-
-    // 4. 其余服务商
-    for (const p of providers) {
-      if (p.id === FREE_PROVIDER_ID) continue;
-      const pModels = filtered.filter(
-        (m) => m.providerId === p.id && !featured.has(modelLimitKey(m.providerId, m.id)),
-      );
-      if (pModels.length) groups.push({ label: p.name, models: pModels });
-    }
-
-    return groups;
-  }, [models, search, favorites, recentModels, providers, t]);
+  const grouped = useMemo(
+    () => groupModels(models, search, favorites, recentModels, providers, t),
+    [models, search, favorites, recentModels, providers, t],
+  );
 
   const flatModels = useMemo(() => grouped.flatMap((g) => g.models), [grouped]);
 
@@ -137,17 +127,12 @@ function ModelSelector() {
       ?.scrollIntoView({ block: 'nearest' });
   }, [isOpen, selectedIndex]);
 
-  const tooltipModel = tooltipKey
-    ? models.get(tooltipKey.providerId)?.find((m) => m.id === tooltipKey.modelId) ?? null
-    : null;
-
   useEffect(() => {
     if (isOpen) searchRef.current?.focus();
     else {
       limitRequestRef.current += 1;
       setRefreshingLimits(false);
       setEditingLimits(null);
-      setTooltipKey(null);
     }
     return () => { limitRequestRef.current += 1; };
   }, [isOpen]);
@@ -174,17 +159,6 @@ function ModelSelector() {
       selectModel(flatModels[selectedIndex].id, flatModels[selectedIndex].providerId);
       closeModelSelector();
     }
-  };
-
-  const getCapIcons = (m: AIModel) => {
-    const caps: string[] = [];
-    if (m.supportsVision) caps.push('vision');
-    if (m.supportsImageGeneration) caps.push('imageGeneration');
-    if (m.supportsAudioInput) caps.push('audioInput');
-    if (m.supportsAudioOutput) caps.push('audioOutput');
-    if (m.supportsFunctionCalling) caps.push('functionCalling');
-    if (m.supportsReasoning) caps.push('reasoning');
-    return caps;
   };
 
   const openLimitEditor = (model: AIModel) => {
@@ -262,200 +236,159 @@ function ModelSelector() {
     }
   };
 
-  const providerName = (providerId: string) => providers.find((p) => p.id === providerId)?.name || '';
-
-  const isCompact = containerWidth < 680;
-  const isNarrow = containerWidth < 520;
-  const isUltraNarrow = containerWidth < 380;
+  const trimmedSearch = search.trim();
 
   return (
-    <div ref={containerRef} className="relative max-w-[900px] mx-auto w-full px-4 pb-3">
-      <div className={`flex flex-wrap items-center gap-1.5 min-w-0`}>
-        <button onClick={toggleModelSelector}
-          aria-label={t('selectModel')}
-          aria-expanded={isOpen}
-          aria-haspopup="dialog"
-          className="flex items-center gap-2 px-3 py-1 min-h-8 rounded-full text-sm bg-[var(--glass-card)] hover:bg-[var(--bg-2)] border border-[var(--glass-border)] hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] shadow-2xs backdrop-blur-md transition-all flex-1 min-w-[90px] cursor-pointer overflow-hidden">
-          {selectedModel?.providerId === FREE_PROVIDER_ID && !isNarrow && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent)] border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] shrink-0 shadow-2xs">
-              <FiShield size={9} className="shrink-0" />
-              <span>{t('official')}</span>
-            </span>
-          )}
-          {selectedModel?.providerId === FREE_PROVIDER_ID && isNarrow && !isUltraNarrow && (
-            <span className="p-1 rounded-md text-[10px] font-semibold bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent)] border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] shrink-0 shadow-2xs" title={t('official')}>
-              <FiShield size={9} className="shrink-0" />
-            </span>
-          )}
-          <span className="truncate text-[var(--text-secondary)] text-[12.5px] font-medium min-w-0" title={selectedModel?.name || t('selectModel')}>
-            {selectedModel?.name || t('selectModel')}
-          </span>
-          {!isCompact && selectedModel && getCapIcons(selectedModel).map((c) => (
-            <span key={c} className="text-xs shrink-0">{c === 'reasoning' ? '🧠' : CAP_ICONS[c]}</span>
-          ))}
-          <FiChevronDown size={13} className="text-[var(--text-muted)] shrink-0 ml-auto" />
-        </button>
-
-        {showThinking && (
-          <ThinkingSlider
-            value={reasoningEffort}
-            onChange={setReasoningEffort}
-            levels={selectedModel?.reasoningEfforts}
-            compact={isCompact}
-          />
-        )}
-
-        <GovernanceIsland compact={isCompact} />
-
-        <ModeSwitch value={agentMode} onChange={setAgentMode} compact={isCompact} />
-
-        <ContextMeter />
-
-        {!isUltraNarrow && (
-          <button onClick={toggleTheme}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] bg-[var(--glass-card)] hover:bg-[var(--bg-2)] border border-[var(--glass-border)] shadow-2xs backdrop-blur-md transition-all shrink-0 cursor-pointer"
-            aria-label={t(resolved === 'dark' ? 'lightMode' : 'darkMode')}
-            title={t(resolved === 'dark' ? 'lightMode' : 'darkMode')}>
-            {resolved === 'dark' ? <FiSun size={14} /> : <FiMoon size={14} />}
-          </button>
-        )}
-      </div>
-
+    <div ref={containerRef} className="composer-model">
+      {showThinking && <ThinkingSlider value={reasoningEffort} onChange={setReasoningEffort} levels={selectedModel?.reasoningEfforts} />}
+      <button type="button" onClick={toggleModelSelector} aria-label={t('selectModel')} aria-expanded={isOpen}
+        aria-haspopup="dialog" title={selectedModel?.name || t('selectModel')} className="composer-model-trigger">
+        <span className="truncate">{selectedModel?.name || t('selectModel')}</span>
+        <FiChevronDown size={13} aria-hidden="true" className={`shrink-0 ${isOpen ? 'rotate-180' : ''}`} />
+      </button>
       {isOpen && (
-        <div role="dialog" aria-label={t('selectModel')} className={`absolute ${isNarrow ? 'left-2 right-2' : 'left-6 right-6'} bg-[var(--glass-surface)] backdrop-blur-2xl border border-[var(--glass-border)] rounded-2xl shadow-2xl overflow-hidden z-50 anim-menu ring-1 ring-black/5 dark:ring-white/10 ${
-          dropDirection === 'down' ? 'top-full mt-2' : 'bottom-full mb-2'
-        }`}
-          style={{ ['--menu-origin' as any]: dropDirection === 'down' ? 'top center' : 'bottom center', ['--menu-shift' as any]: '6px' }}
+        <div role="dialog" aria-label={t('selectModel')}
+          className={`model-selector-popover anim-menu absolute right-2 z-50 w-[min(340px,calc(100%-16px))] ${
+            dropDirection === 'down' ? 'top-full mt-2' : 'bottom-full mb-2'
+          }`}
+          style={{ ['--menu-origin' as any]: dropDirection === 'down' ? 'top right' : 'bottom right', ['--menu-shift' as any]: dropDirection === 'down' ? '-4px' : '4px' }}
           onKeyDown={handleKeyDown}>
-          <div className="p-2.5 border-b border-[var(--glass-border)] bg-[var(--glass-surface)]">
-            <div className="flex items-center gap-2 px-3 py-2 bg-[var(--glass-card)] border border-[var(--glass-border)] rounded-xl shadow-2xs focus-within:border-[var(--accent)] transition-colors">
-              <FiSearch size={14} className="text-[var(--text-muted)]" />
+          <div className="p-2">
+            <div className="model-selector-search">
+              <FiSearch size={14} className="shrink-0 text-[var(--text-muted)]" />
               <input ref={searchRef} value={search} onChange={(e) => { setSearch(e.target.value); setSelectedIndex(0); }}
                 aria-label={t('searchModels')}
-                placeholder={t('searchModels')} className="search-input flex-1 min-w-0 bg-transparent text-sm outline-none placeholder:text-[var(--text-muted)]" />
-              <button onClick={() => fetchAllModels()} disabled={modelsLoading}
-                className="p-1 rounded-lg hover:bg-[color-mix(in_srgb,var(--bg-3)_80%,transparent)] text-[var(--text-muted)] disabled:opacity-50 transition-colors"
+                placeholder={t('searchModels')} className="search-input flex-1 min-w-0 bg-transparent text-[13px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]" />
+              {search && (
+                <button type="button" onClick={() => { setSearch(''); setSelectedIndex(0); searchRef.current?.focus(); }}
+                  aria-label={t('clearSearch')} title={t('clearSearch')}
+                  className="model-selector-icon-btn">
+                  <FiX size={12} />
+                </button>
+              )}
+              <button type="button" onClick={() => { void fetchAllModels(); }} disabled={modelsLoading}
+                aria-label={t('refresh')}
+                className="model-selector-icon-btn disabled:opacity-50"
                 title={t('refresh')}>
                 <FiRefreshCw size={13} className={modelsLoading ? 'animate-spin' : ''} />
               </button>
             </div>
           </div>
 
-          <div className="max-h-80 overflow-y-auto py-1">
-            {grouped.map((group) => (
-              <div key={group.label}>
-                <div className="px-3.5 py-1.5 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider flex items-center gap-1.5">
-                  {group.isOfficial && <FiShield size={11} className="text-[var(--accent)] shrink-0" />}
-                  {group.label === t('favorites') && <FiStar size={10} className="inline mr-1 text-amber-500" />}
-                  <span>{group.label}</span>
-                </div>
+          <div className="max-h-[min(320px,46vh)] overflow-y-auto overscroll-contain px-2 pb-2">
+            {grouped.map((group, groupIndex) => (
+              <div key={group.id} className={groupIndex > 0 ? 'mt-2' : ''}>
+                <div className="flex h-6 items-center px-2 text-[11px] font-medium leading-none text-[var(--text-muted)]">{group.label}</div>
                 {group.models.map((model) => {
                   const idx = flatModels.indexOf(model);
-                  const isOfficial = model.providerId === FREE_PROVIDER_ID;
                   const hasReasoning = model.supportsReasoning || model.userEnabledReasoning;
                   const scopedLimitKey = modelLimitKey(model.providerId, model.id);
                   const hasLimitOverride = !!(limitOverrides[scopedLimitKey] ?? limitOverrides[model.id]);
                   const isEditing = editingLimits?.providerId === model.providerId && editingLimits.modelId === model.id;
                   const isSelected = selectedModel?.providerId === model.providerId && selectedModel.id === model.id;
+                  const isFavorite = favorites.includes(model.id);
                   return (
                     <div key={scopedLimitKey}>
                       <div
                         data-model-index={idx}
+                        data-active={idx === selectedIndex || undefined}
+                        data-selected={isSelected || undefined}
                         onClick={() => { selectModel(model.id, model.providerId); closeModelSelector(); }}
-                        onMouseEnter={() => { setSelectedIndex(idx); setTooltipKey({ providerId: model.providerId, modelId: model.id }); }}
-                        onMouseLeave={() => setTooltipKey(null)}
-                        className={`flex items-center gap-2 px-3.5 py-2.5 cursor-pointer text-sm transition-all rounded-xl mx-1.5 my-0.5 ${
-                          idx === selectedIndex ? 'bg-[var(--glass-card)] shadow-xs' : 'hover:bg-[color-mix(in_srgb,var(--bg-3)_50%,transparent)]'
-                        } ${isSelected ? 'text-[var(--accent)] font-medium' : 'text-[var(--text-primary)]'}`}>
-                        <button onClick={(e) => { e.stopPropagation(); toggleFavorite(model.id); }}
-                          aria-label={`${t('favorites')} · ${model.name}`}
-                          aria-pressed={favorites.includes(model.id)}
-                          className={`text-xs ${favorites.includes(model.id) ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}>
-                          <FiStar size={12} fill={favorites.includes(model.id) ? 'currentColor' : 'none'} />
+                        onMouseEnter={() => setSelectedIndex(idx)}
+                        className="model-selector-item group flex min-h-[36px] cursor-pointer items-center gap-2 rounded-[10px] px-2 text-[13px] transition-colors">
+                        <button type="button" title={model.name} aria-pressed={isSelected}
+                          onClick={(e) => { e.stopPropagation(); selectModel(model.id, model.providerId); closeModelSelector(); }}
+                          className={`min-w-0 flex-1 truncate text-left leading-5 ${isSelected ? 'font-medium text-[var(--accent)]' : 'font-normal text-[var(--text-primary)]'}`}>
+                          {model.name}
                         </button>
-                        {isOfficial && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent)] border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] shrink-0 shadow-2xs">
-                            <FiShield size={10} className="shrink-0" />
-                            <span>{t('official')}</span>
-                          </span>
-                        )}
-                        <button className="flex-1 min-w-0 truncate text-left" title={model.name} aria-pressed={isSelected}>{model.name}</button>
-                        {model.pricing && !isNarrow && (
-                          <span className="text-[10.5px] tabular-nums text-[var(--text-muted)] shrink-0"
-                            title={`${t('costTokensIn')} $${model.pricing.input} · ${t('costTokensOut')} $${model.pricing.output} / 1M`}>
-                            ${formatPrice(model.pricing.input)}/${formatPrice(model.pricing.output)}/1M
-                          </span>
-                        )}
-                        <span className="flex gap-1 items-center text-xs shrink-0">
-                          <button onClick={(e) => { e.stopPropagation(); openLimitEditor(model); }}
-                            className={`p-0.5 rounded ${isEditing || hasLimitOverride ? 'text-[var(--accent)] bg-[var(--accent-soft)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                        <span className="min-w-[34px] shrink-0 text-right text-[11px] leading-none tabular-nums text-[var(--text-muted)]"
+                          title={`${t('context')}: ${formatLimitTokens(model.contextWindow)}`}>
+                          {formatLimitTokens(model.contextWindow)}
+                        </span>
+                        <div className="model-selector-actions shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+                          <button type="button" onClick={() => { void toggleFavorite(model.id); }}
+                            aria-label={`${t('favorites')} · ${model.name}`}
+                            aria-pressed={isFavorite}
+                            data-on={isFavorite || undefined}
+                            className="model-selector-icon-btn"
+                            title={t('favorites')}>
+                            <FiStar size={12} fill={isFavorite ? 'currentColor' : 'none'} />
+                          </button>
+                          <button type="button" onClick={() => openLimitEditor(model)}
+                            aria-label={`${t('editLimits')} · ${model.name}`}
+                            aria-expanded={isEditing}
+                            data-on={isEditing || hasLimitOverride || undefined}
+                            className="model-selector-icon-btn"
                             title={t('editLimits')}>
                             <FiSliders size={12} />
                           </button>
-                          <button onClick={(e) => { e.stopPropagation(); useModelStore.getState().toggleReasoning(model.providerId, model.id); }}
-                            className={`p-0.5 rounded ${hasReasoning ? 'text-[var(--accent)] bg-[var(--accent-soft)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                          <button type="button" onClick={() => useModelStore.getState().toggleReasoning(model.providerId, model.id)}
+                            aria-label={`${hasReasoning ? t('disableReasoning') : t('enableReasoning')} · ${model.name}`}
+                            aria-pressed={!!hasReasoning}
+                            data-on={hasReasoning || undefined}
+                            className="model-selector-icon-btn"
                             title={hasReasoning ? t('disableReasoning') : t('enableReasoning')}>
                             <FiCpu size={12} />
                           </button>
-                          {getCapIcons(model).map((c) => <span key={c}>{CAP_ICONS[c]}</span>)}
+                        </div>
+                        <span className="flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">
+                          {isSelected && <FiCheck size={13} className="text-[var(--accent)]" />}
                         </span>
                       </div>
                       {isEditing && (
-                        <div className="px-3 pb-2 pt-1 bg-[var(--bg-3)] text-xs"
+                        <div className="mb-1.5 mt-0.5 rounded-xl bg-[var(--bg-1)] p-2.5 text-xs"
                           onClick={(e) => e.stopPropagation()}>
-                          <div className="flex gap-2">
-                            <label className="flex flex-col gap-0.5 flex-1 min-w-0">
-                              <span className="text-[var(--text-muted)]">{t('contextWindow')}</span>
+                          <div className="flex items-start gap-2">
+                            <label className="flex min-w-0 flex-1 flex-col gap-1">
+                              <span className="text-[11px] leading-4 text-[var(--text-secondary)]">{t('contextWindow')}</span>
                               <input type="text" value={limitDraft.context} autoFocus
                                 disabled={refreshingLimits}
                                 aria-invalid={!!limitDraft.context.trim() && !parseModelLimitDraft(limitDraft)}
                                 onChange={(e) => setLimitDraft((d) => ({ ...d, context: e.target.value }))}
                                 onKeyDown={handleLimitKey}
                                 placeholder="128k / 20万 / 200000"
-                                className="w-full bg-[var(--bg-0)] border border-[var(--border)] rounded-lg px-2 py-1 outline-none focus:border-[var(--accent)]" />
+                                className="h-8 w-full rounded-lg bg-[var(--bg-2)] px-2.5 text-xs leading-none outline-none ring-1 ring-[var(--border)] focus:ring-[var(--accent)]" />
                               <LimitInputHint raw={limitDraft.context} invalidLabel={t('limitInputInvalid')} />
                             </label>
-                            {model.providerId !== FREE_PROVIDER_ID && <div className="flex flex-col gap-0.5 flex-1 min-w-0">
-                              <span className="text-[var(--text-muted)]">{t('maxOutput')}</span>
+                            {model.providerId !== FREE_PROVIDER_ID && <div className="flex min-w-0 flex-1 flex-col gap-1">
+                              <span className="text-[11px] leading-4 text-[var(--text-secondary)]">{t('maxOutput')}</span>
                               <div
                                 aria-readonly="true"
-                                className="w-full bg-[var(--bg-1)] border border-[var(--border)] rounded-lg px-2 py-1 text-[var(--text-secondary)] tabular-nums"
+                                title={t('maxOutputFromApi')}
+                                className="flex h-8 w-full items-center rounded-lg bg-[var(--bg-2)] px-2.5 text-xs leading-none tabular-nums text-[var(--text-secondary)] ring-1 ring-[var(--border)]"
                               >
                                 {formatLimitTokens(model.autoMaxOutputTokens ?? model.maxOutputTokens)}
                               </div>
-                              <span className="text-[10px] leading-tight text-[var(--text-muted)]">{t('maxOutputFromApi')}</span>
                             </div>}
                           </div>
-                          {/* Common context windows, tap-to-fill — most users
-                              never need to type a number at all. */}
-                          <div className="flex flex-wrap gap-1 mt-1.5">
+                          <div className="mt-2 flex flex-wrap gap-1">
                             {CONTEXT_PRESETS.map((preset) => {
                               const active = parseLimitInput(limitDraft.context) === preset.value;
                               return (
-                                <button key={preset.label}
+                                <button type="button" key={preset.label}
                                   disabled={refreshingLimits}
                                   onClick={() => setLimitDraft((d) => ({ ...d, context: String(preset.value) }))}
-                                  className={`px-1.5 py-0.5 rounded-md text-[10.5px] border tabular-nums transition-colors ${
+                                  className={`inline-flex h-5 items-center rounded-md px-1.5 text-[10.5px] leading-none tabular-nums transition-colors ${
                                     active
-                                      ? 'bg-[var(--accent)] text-on-solid border-[var(--accent)]'
-                                      : 'bg-[var(--bg-1)] text-[var(--text-secondary)] border-[var(--border)] hover:border-[color-mix(in_srgb,var(--accent)_50%,transparent)] hover:text-[var(--text-primary)]'
+                                      ? 'bg-[var(--accent)] text-[var(--on-solid)]'
+                                      : 'bg-[var(--bg-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                                   }`}>
                                   {preset.label}
                                 </button>
                               );
                             })}
                           </div>
-                          <div className="flex flex-wrap justify-end gap-2 mt-2">
-                            <button onClick={readLimitsFromApi} disabled={refreshingLimits}
-                              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-4)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 shrink-0">
-                              <FiRefreshCw size={11} className={refreshingLimits ? 'animate-spin' : ''} />
-                              {t('readFromApi')}
+                          <div className="mt-2 flex items-center justify-end gap-1.5">
+                            <button type="button" onClick={readLimitsFromApi} disabled={refreshingLimits}
+                              aria-label={t('readFromApi')} title={t('readFromApi')}
+                              className="model-selector-icon-btn mr-auto !h-7 !w-7 disabled:opacity-50">
+                              <FiRefreshCw size={12} className={refreshingLimits ? 'animate-spin' : ''} />
                             </button>
-                            <button onClick={resetLimits}
-                              className="px-2.5 py-1 rounded-lg bg-[var(--bg-4)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0">{t('reset')}</button>
-                            <button onClick={saveLimits}
+                            <button type="button" onClick={resetLimits}
+                              className="inline-flex h-7 items-center rounded-md px-2.5 text-[11px] leading-none text-[var(--text-secondary)] hover:bg-[var(--bg-2)] hover:text-[var(--text-primary)]">{t('reset')}</button>
+                            <button type="button" onClick={saveLimits}
                               disabled={refreshingLimits || !parseModelLimitDraft(limitDraft)}
-                              className="px-2.5 py-1 rounded-lg bg-[var(--accent)] text-on-solid hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed shrink-0">{t('save')}</button>
+                              className="inline-flex h-7 items-center rounded-md bg-[var(--accent)] px-3 text-[11px] font-medium leading-none text-[var(--on-solid)] hover:bg-[var(--accent-hover)] disabled:opacity-40">{t('save')}</button>
                           </div>
                         </div>
                       )}
@@ -464,29 +397,33 @@ function ModelSelector() {
                 })}
               </div>
             ))}
-            {grouped.length === 0 && (
-              <div className="p-4 text-center text-sm text-[var(--text-muted)]">{t('noModels')}</div>
-            )}
-          </div>
-        </div>
-      )}
 
-      {tooltipModel && isOpen && (
-        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 p-3 bg-[var(--bg-3)] border border-[var(--border)] rounded-xl shadow-xl text-xs space-y-1 z-50 w-56 pointer-events-none">
-          <div className="font-semibold text-sm text-[var(--text-primary)]">{tooltipModel.name}</div>
-          <div className="text-[var(--text-muted)]">{providerName(tooltipModel.providerId)}</div>
-          <div className="border-t border-[var(--border)] pt-1 space-y-0.5">
-            <div>{t('textChat')}: {tooltipModel.supportsText ? '✅' : '❌'}</div>
-            <div>{t('vision')}: {tooltipModel.supportsVision ? '✅' : '❌'}</div>
-            <div>{t('imageGen')}: {tooltipModel.supportsImageGeneration ? '✅' : '❌'}</div>
-            <div>{t('audioIn')}: {tooltipModel.supportsAudioInput ? '✅' : '❌'}</div>
-            <div>{t('audioOut')}: {tooltipModel.supportsAudioOutput ? '✅' : '❌'}</div>
-            <div>{t('functions')}: {tooltipModel.supportsFunctionCalling ? '✅' : '❌'}</div>
-            <div>{t('reasoning')}: {tooltipModel.supportsReasoning || tooltipModel.userEnabledReasoning ? '✅' : '❌'}</div>
-          </div>
-          <div className="border-t border-[var(--border)] pt-1">
-            <div>{t('context')}: {formatLimitTokens(tooltipModel.contextWindow)} tokens</div>
-            {tooltipModel.providerId !== FREE_PROVIDER_ID && <div>{t('maxOutput')}: {formatLimitTokens(tooltipModel.maxOutputTokens)} tokens</div>}
+            {grouped.length === 0 && (modelsLoading ? (
+              <div className="space-y-2.5 px-3 py-4" aria-label={t('loadingModels')}>
+                {[0, 1, 2].map((row) => <div key={row} className="h-4 animate-pulse rounded bg-[var(--bg-3)]" />)}
+              </div>
+            ) : (
+              <div className="model-selector-empty px-4 py-9 text-center">
+                <FiSearch size={20} className="mx-auto block text-[var(--text-muted)]" aria-hidden="true" />
+                <p className="mt-2 text-[13px] font-medium leading-5 text-[var(--text-primary)]">{t('noModels')}</p>
+                <div className="mt-3 flex items-center justify-center gap-1.5">
+                  {trimmedSearch && (
+                    <button type="button" onClick={() => { setSearch(''); setSelectedIndex(0); searchRef.current?.focus(); }}
+                      className="inline-flex h-7 items-center rounded-lg bg-[var(--accent-soft)] px-3 text-xs font-medium leading-none text-[var(--accent)] transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_20%,transparent)]">
+                      {t('clearSearch')}
+                    </button>
+                  )}
+                  <button type="button" onClick={() => { void fetchAllModels(); }} disabled={modelsLoading}
+                    className={trimmedSearch
+                      ? 'model-selector-icon-btn !h-7 !w-7'
+                      : 'inline-flex h-7 items-center gap-1.5 rounded-lg bg-[var(--accent-soft)] px-3 text-xs font-medium leading-none text-[var(--accent)] transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_20%,transparent)]'}
+                    aria-label={t('refresh')} title={t('refresh')}>
+                    <FiRefreshCw size={12} />
+                    {!trimmedSearch && t('refresh')}
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}

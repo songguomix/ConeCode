@@ -187,7 +187,7 @@ async function applyWorkspaceCommand(cmd: WorkspaceCommand, action: string, repl
       try {
         await currentChat.sendMessage(reviewPrompt(scope, result), model.providerId, model.id, { keepComposerImages: true });
       } catch (error) {
-        if (stillCurrent()) useChatStore.setState({ error: error instanceof Error ? error.message : String(error) });
+        if (stillCurrent()) useChatStore.setState((s) => ({ error: error instanceof Error ? error.message : String(error), errorConversationId: s.activeConversationId }));
       } finally {
         useChatStore.getState().setReviewMode(previousReviewMode);
       }

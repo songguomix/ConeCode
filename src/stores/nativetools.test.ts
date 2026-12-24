@@ -252,6 +252,20 @@ describe('buildApiMessages', () => {
     expect(out[0].content).toContain('![art]');
   });
 
+  it('keeps the prompt edit prefix intact after another tool step', () => {
+    const history = [
+      msg({ role: 'user', content: 'edit' }),
+      msg({ role: 'assistant', content: '```json\n{"action":"edit_file","path":"/a","old":"a","new":"b"}\n```',
+        reasoning_content: 'edit step', thinkingBlocks: [{ thinking: 'edit step', signature: 'signed' }] }),
+      msg({ role: 'user', isToolResult: true, content: 'edited' }),
+    ];
+    const first = buildApiMessages(history);
+    const next = buildApiMessages([...history, msg({ role: 'assistant', content: 'done' })]);
+    expect(next.slice(0, first.length)).toEqual(first);
+    expect(next[1].reasoning_content).toBe('edit step');
+    expect(next[1].thinking_blocks).toEqual(history[1].thinkingBlocks);
+  });
+
   it('keeps reasoning on the newest assistant turn and tool-call turns, drops it on older plain turns', () => {
     const out = buildApiMessages([
       msg({ role: 'user', content: 'q1' }),

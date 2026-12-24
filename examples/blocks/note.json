@@ -1,0 +1,1 @@
+{"protocol":1,"id":"sample.note","name":"提醒","description":"静态文字","version":"1.0.0","zone":"top","permissions":[],"controls":[{"type":"text","label":"提交前检查测试结果"}]}

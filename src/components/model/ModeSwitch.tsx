@@ -7,7 +7,6 @@ import { useLanguageStore, useUIStore } from '../../stores';
 interface ModeSwitchProps {
   value: AgentMode;
   onChange: (mode: AgentMode) => void;
-  compact?: boolean;
 }
 
 const MODE_META: Record<AgentMode, { shortKey: string; labelKey: string; hintKey: string; Icon: IconType }> = {
@@ -25,7 +24,7 @@ const ORDER: AgentMode[] = ['standard', 'goal'];
  * row that opens a small upward popup with the four modes. Replaces the old
  * mode rows buried in the + menu — one tap, no menu diving.
  */
-export default function ModeSwitch({ value, onChange, compact = false }: ModeSwitchProps) {
+export default function ModeSwitch({ value, onChange }: ModeSwitchProps) {
   const { t } = useLanguageStore();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -47,7 +46,6 @@ export default function ModeSwitch({ value, onChange, compact = false }: ModeSwi
 
   const effectiveMode: AgentMode = (value === 'orchestrate' || value === 'rsi') ? 'standard' : value;
   const Meta = MODE_META[effectiveMode] || MODE_META.standard;
-  const active = effectiveMode !== 'standard';
 
   return (
     <div
@@ -64,28 +62,16 @@ export default function ModeSwitch({ value, onChange, compact = false }: ModeSwi
         aria-label={t('modeMenu')}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className={`flex items-center h-8 ${compact ? 'w-8 justify-center px-0' : 'pl-1.5 pr-2.5'} rounded-full border transition-all backdrop-blur-md shadow-2xs cursor-pointer ${
-          open || active
-            ? 'bg-[var(--accent-soft)] border-[color-mix(in_srgb,var(--accent)_50%,transparent)] text-[var(--accent)] font-medium shadow-xs'
-            : 'bg-[var(--glass-card)] hover:bg-[var(--bg-2)] border-[var(--glass-border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-        }`}
+        className="composer-choice"
       >
-        {/* keyed remount → the label pops on every mode change */}
-        <span key={effectiveMode} className={`flex items-center ${compact ? 'justify-center' : 'gap-2'} anim-pop`}>
-          <span className={`w-5 h-5 rounded-full ${compact ? '' : 'bg-[var(--accent-soft)] text-[var(--accent)]'} flex items-center justify-center shrink-0`}>
-            <Meta.Icon size={compact ? 13 : 11} className={compact ? (active ? 'text-[var(--accent)]' : 'text-[var(--text-secondary)]') : ''} />
-          </span>
-          {!compact && (
-            <span className="text-[11px] font-semibold whitespace-nowrap">{t(Meta.shortKey)}</span>
-          )}
-        </span>
+        {t(Meta.shortKey)}
       </button>
 
       {open && (
         <div
           role="dialog"
           aria-label={t('modeMenu')}
-          className="absolute bottom-full right-0 mb-2.5 w-[210px] p-1.5 rounded-2xl bg-[var(--glass-surface)] backdrop-blur-2xl border border-[var(--glass-border)] shadow-2xl z-50 anim-effort-pop ring-1 ring-black/5 dark:ring-white/10"
+          className="absolute bottom-full left-0 mb-2.5 w-[210px] p-1.5 rounded-2xl bg-[var(--glass-surface)] backdrop-blur-2xl border border-[var(--glass-border)] shadow-2xl z-50 anim-effort-pop ring-1 ring-black/5 dark:ring-white/10"
         >
           <div className="px-2 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             {t('modeMenu')}

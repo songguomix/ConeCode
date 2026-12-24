@@ -32,7 +32,7 @@ export const BUILTIN_PLUGINS: PluginDef[] = [
   {
     id: 'github-sync',
     name: 'GitHub 同步',
-    description: '把当前项目一键提交并推送到 GitHub 仓库。',
+    description: '对话内确认后推送仓库、发布 Release（进度条显示在对话区），并支持 PR 自动回复与全自动跟进。',
     kind: 'builtin',
     icon: 'github',
     view: 'sync',

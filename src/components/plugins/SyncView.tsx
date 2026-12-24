@@ -3,9 +3,8 @@ import GithubReleaseView from './GithubReleaseView';
 import ReplyAssistantView from './ReplyAssistantView';
 import { useEffect, useState } from 'react';
 import { FiGitBranch, FiRefreshCw, FiUpload } from 'react-icons/fi';
-import { useGithubPushStore } from '../../stores/githubPush.store';
 import { useMarketStore } from '../../stores/market.store';
-import { useLanguageStore, useWorkspaceStore } from '../../stores';
+import { useLanguageStore, useWorkspaceStore, useChatStore, useModelStore, useUIStore } from '../../stores';
 
 const inputClass = 'min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg-2)] px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent)]';
 const buttonClass = 'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs transition-colors hover:bg-[var(--bg-3)] disabled:cursor-not-allowed disabled:opacity-50';
@@ -98,16 +97,37 @@ export default function SyncView() {
   const result = useMarketStore((s) => s.result);
   const lastPushAt = useMarketStore((s) => s.lastPushAt);
   const refresh = useMarketStore((s) => s.refresh);
-  const pendingPush = useGithubPushStore((s) => s.pending);
-  const requestPush = useGithubPushStore((s) => s.request);
   const rootPath = useWorkspaceStore((s) => s.rootPath);
+  const model = useModelStore((s) => s.getSelectedModel());
   const { t } = useLanguageStore();
   const [repoDraft, setRepoDraft] = useState('');
   const [repoError, setRepoError] = useState(false);
+  const [askedHint, setAskedHint] = useState<string | null>(null);
   const [tab, setTab] = useState<'push' | 'reply'>('push');
   const repoOptions = repo && !repos.includes(repo) ? [repo, ...repos] : repos;
 
   useEffect(() => { void refresh(); }, [refresh, rootPath]);
+
+  // No modal dialog: hand the push request to the AI chat, which confirms repo/branches in chat.
+  const askAiToPush = () => {
+    if (!rootPath) return;
+    if (!model) {
+      setAskedHint(t('githubPushAskInChatNoModel'));
+      return;
+    }
+    const targetLabel = repo || t('githubRepoOrigin');
+    const content = `请通过 GitHub 插件推送当前项目（配置目标：${targetLabel}）。请先在对话里询问我仓库对不对、是否上传（不要弹任何弹窗），等我确认后再调用 github_push(confirmed: true) 推送。`;
+    useUIStore.getState().setViewMode('chat');
+    useUIStore.setState({ settingsOpen: false });
+    const chat = useChatStore.getState();
+    const activeId = chat.activeConversationId;
+    if (activeId && chat.streamingRuns[activeId]) {
+      chat.enqueueMessage(activeId, content, model.providerId, model.id);
+    } else {
+      void chat.sendMessage(content, model.providerId, model.id);
+    }
+    setAskedHint(null);
+  };
 
   return (
     <div className="min-w-0 px-2 py-1">
@@ -169,12 +189,14 @@ export default function SyncView() {
 
           {rootPath && status?.isRepo && <LocalBranchForm key={rootPath} root={rootPath} />}
 
-          <button type="button" onClick={() => { if (rootPath) void requestPush(undefined, { root: rootPath, repo }); }}
-            disabled={!rootPath || refreshing || !status?.isRepo || pushing || !!pendingPush}
+          <button type="button" onClick={askAiToPush}
+            disabled={!rootPath || refreshing || !status?.isRepo || pushing}
+            title={t('githubPushAskInChatHint')}
             className="mb-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-2 text-[13px] font-medium text-on-solid transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50">
             <FiUpload size={13} aria-hidden="true" />
             {t(pushing ? 'pluginPushing' : 'githubPushReview')}
           </button>
+          <p className="mb-2 px-1 text-[11px] text-[var(--text-muted)]">{askedHint || t('githubPushAskInChatHint')}</p>
           {result && <p role="status" className={'mb-2 break-words rounded-xl px-3 py-2 text-xs [overflow-wrap:anywhere] ' + (
             result.ok ? 'bg-[color-mix(in_srgb,var(--success)_10%,transparent)] text-[var(--success)]' : 'bg-[color-mix(in_srgb,var(--error)_10%,transparent)] text-[var(--error)]'
           )}>{result.message}</p>}

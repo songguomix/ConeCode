@@ -21,4 +21,16 @@ describe('response evidence', () => {
     expect(result.missingReasoning).toBe(false);
     expect(result.repeatedInterruptions).toBe(true);
   });
+  it('compares actual fingerprints within the same route and never fills in missing values', () => {
+    const first = message('1', { responseEvidence: { fingerprint: 'fp_A' } });
+    const other = message('2', { modelId: 'other', responseEvidence: { fingerprint: 'fp_B' } });
+    const latest = message('3', { responseEvidence: { fingerprint: 'fp_C' } });
+    const check = (...rows: Message[]) => responseHealth(rows, 'p', 'm', false);
+    expect(check(other, latest).fingerprintChanged).toBe(false);
+    expect(check(first, other, latest)).toMatchObject({ fingerprintChanged: true, previous: first.responseEvidence });
+    expect(check(first, message('4')).latest).toBeUndefined();
+    expect(check(first, message('4')).fingerprintChanged).toBe(false);
+    expect(check(first, message('5', { responseEvidence: first.responseEvidence })).fingerprintChanged).toBe(false);
+    expect(check(first, ...Array.from({ length: 9 }, (_, i) => message(String(i))), latest).fingerprintChanged).toBe(false);
+  });
 });

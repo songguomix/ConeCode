@@ -121,16 +121,14 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   exitCode: number;
-  /** Whether the command actually ran confined (false on non-macOS or when off). */
+  /** Whether the command actually ran confined. */
   sandboxed?: boolean;
 }
 
 export interface SandboxRequest {
-  mode: 'off' | 'workspaceWrite';
+  mode: 'workspaceWrite';
   allowNetwork?: boolean;
-  extraWritableRoots?: string[];
-  /** Required for hdiutil to create, attach, or detach a disk image on macOS. */
-  allowDiskImages?: boolean;
+  workspaceRoots?: string[];
 }
 
 export interface SearchMatch {
@@ -199,6 +197,8 @@ export interface ChatStreamParams {
  * call site is an error the build silently tolerated.
  */
 export interface ElectronAPI {
+  /** Resolve a dropped File to its absolute disk path (Electron webUtils). Optional for non-Electron stubs. */
+  getPathForFile?: (file: File) => string;
   aegis: {
     testKey: (key: string) => Promise<'connected' | 'invalid' | 'forbidden' | 'limited' | 'unavailable'>;
     hasKey: () => Promise<boolean>;
@@ -276,7 +276,8 @@ export interface ElectronAPI {
   };
   dialog: {
     openFolder: () => Promise<string | null>;
-    openFile: () => Promise<string[]>;
+    openFolders: () => Promise<string[]>;
+    openFile: (options?: { filters?: { name: string; extensions: string[] }[] }) => Promise<string[]>;
     saveFile: (defaultPath?: string) => Promise<string | null>;
   };
   fs: {
@@ -302,7 +303,6 @@ export interface ElectronAPI {
     spawn: (command: string, args: string[], cwd?: string) => Promise<ExecResult>;
   };
   app: {
-    confirmGptConstraints: (modelName: string) => Promise<'enable' | 'decline' | 'cancel'>;
     open: (appName: string) => Promise<boolean>;
     openPath: (path: string) => Promise<boolean>;
     getSystemInfo: () => Promise<Record<string, any>>;
@@ -318,6 +318,7 @@ export interface ElectronAPI {
   };
   git: {
     publishRelease: (options: { repo: string; token?: string; tag: string; name?: string; body?: string; target: string; files: string[]; draft?: boolean; prerelease?: boolean }) => Promise<{ ok: boolean; message: string; url?: string }>;
+    onReleaseProgress?: (callback: (progress: { percent: number; stage: string; status: 'running' | 'done' | 'error'; message: string; fileName?: string; fileIndex?: number; fileCount?: number; doneFiles?: number }) => void) => () => void;
     info: (cwd?: string) => Promise<{ isRepo: boolean; branch: string | null; dirty: number }>;
     status: (cwd?: string) => Promise<string>;
     diff: (cwd?: string, file?: string) => Promise<string>;

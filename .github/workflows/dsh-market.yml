@@ -121,23 +121,22 @@ jobs:
         if: matrix.platform == 'mac'
         shell: bash
         env:
-          # Store the same base64-encoded signing .p12 and its password as release secrets.
+          # Base64-encoded signing .p12 (Apple Developer ID, or the project's persistent
+          # self-signed "ConeCode" code-signing certificate) and its password.
+          # A stable certificate keeps the Designated Requirement constant so macOS
+          # Screen Recording / Accessibility grants survive updates; ad-hoc signing
+          # binds TCC to the per-build cdhash and revokes permissions every release.
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ -n "$CSC_LINK" ]]; then
-            # Override the local "ConeCode" identity filter so the imported certificate can be selected.
-            npx --no-install electron-builder $BUILDER_TARGET -c.mac.identity= -c.forceCodeSigning=true --publish=never
-            codesign -dvv "$PACKAGED_RESOURCES/../.." 2>&1 | grep -E '^Signature size=[1-9][0-9]*$'
-          else
-            if [[ -n "$CSC_KEY_PASSWORD" ]]; then
-              echo "MAC_CSC_KEY_PASSWORD requires MAC_CSC_LINK." >&2
-              exit 1
-            fi
-            unset CSC_LINK CSC_KEY_PASSWORD
-            npx --no-install electron-builder $BUILDER_TARGET -c.mac.identity=- --publish=never
+          if [[ -z "$CSC_LINK" ]]; then
+            echo "MAC_CSC_LINK is required for macOS releases; refusing ad-hoc fallback that resets TCC permissions." >&2
+            exit 1
           fi
+          # Select the CSC_LINK-imported identity rather than the local keychain name filter.
+          npx --no-install electron-builder $BUILDER_TARGET -c.mac.identity= -c.forceCodeSigning=true --publish=never
+          node scripts/verify-macos-signature.mjs "$PACKAGED_RESOURCES/../.." com.conecode.app
       - name: Check installer metadata, checksums and resources
         shell: bash
         run: node scripts/verify-release-package.mjs "$PLATFORM" "$VERSION" "$PACKAGED_RESOURCES"
@@ -151,7 +150,7 @@ jobs:
           mountpoint=$(mktemp -d)
           hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "$dmg"
           trap 'hdiutil detach "$mountpoint"' EXIT
-          codesign --verify --deep --strict "$mountpoint/ConeCode.app"
+          node scripts/verify-macos-signature.mjs "$mountpoint/ConeCode.app" com.conecode.app
           cmp "$mountpoint/ConeCode.app/Contents/Resources/app.asar" "$PACKAGED_RESOURCES/app.asar"
       - name: Run the Windows installer silently
         if: matrix.platform == 'win'

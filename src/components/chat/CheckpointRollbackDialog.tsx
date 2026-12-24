@@ -96,7 +96,7 @@ export default function CheckpointRollbackDialog({ messageId, onDismiss }: { mes
               <ul className={`mt-2 space-y-1.5 ${revertFiles ? '' : 'opacity-50'}`}>
                 {files.map(({ path, renamedFrom, hasCounts, added, removed, approximate }) => (
                   <li key={path} className="flex min-w-0 items-center gap-2 py-0.5" title={renamedFrom ? `${renamedFrom} → ${path}` : path}>
-                    <span aria-hidden="true" className="flex w-4 shrink-0 justify-center text-blue-600 dark:text-blue-400"><FileIcon name={path} /></span>
+                    <span aria-hidden="true" className="flex w-4 shrink-0 justify-center text-[var(--accent)]"><FileIcon name={path} /></span>
                     <span className="min-w-0 truncate">
                       {renamedFrom && `${basename(renamedFrom)} → `}{duplicates.has(basename(path)) ? path : basename(path)}
                     </span>

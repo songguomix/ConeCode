@@ -24,7 +24,7 @@ export default function TodoList() {
           title={expanded ? t('collapseTodos') : t('expandTodos')}
           className="flex items-center gap-1.5 min-w-0 flex-1 hover:text-[var(--text-primary)] transition-colors text-left cursor-pointer"
         >
-          {expanded ? <FiChevronDown size={11} /> : <FiChevronRight size={11} />}
+          {expanded ? <FiChevronDown size={11} className="shrink-0" aria-hidden="true" /> : <FiChevronRight size={11} className="shrink-0" aria-hidden="true" />}
           <FiCheckSquare size={12} className="text-[var(--accent)]" />
           <span className="font-medium shrink-0">{t('todos')}</span>
           <span className="text-[var(--border)] shrink-0">·</span>

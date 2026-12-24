@@ -9,7 +9,7 @@ export function estimateTokens(text: string | null | undefined): number {
   let ascii = 0;
   let dense = 0;
   // Tight loop over the whole string — keep it allocation-free. Called from
-  // ContextMeter on streaming buffers, so O(n) per unique content is the budget.
+  // streaming buffers, so O(n) per unique content is the budget.
   const len = text.length;
   for (let i = 0; i < len; i++) {
     if (text.charCodeAt(i) < 128) ascii++;

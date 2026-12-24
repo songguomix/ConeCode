@@ -8,7 +8,7 @@ export function rsiSidebarLayout({ agentMode, viewMode }: {
   const isRsi = agentMode === 'rsi';
   return {
     isRsi,
-    showFolderHint: isRsi || viewMode === 'work',
+    showProjects: isRsi || viewMode === 'work',
   };
 }
 

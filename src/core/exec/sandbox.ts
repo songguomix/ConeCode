@@ -130,6 +130,29 @@ export function buildSandboxShellCommand(command: string, profilePath: string): 
   return `/usr/bin/sandbox-exec -f ${shellQuote(profilePath)} /bin/sh -c ${shellQuote(command)}`;
 }
 
+// Treat arbitrary shell text as potentially mutating, including scripts and
+// substitutions. The execution directory is never a grant of write access.
+export function resolveAgentCommand(opts: {
+  command: string;
+  profileDir: string;
+  platform?: string;
+  request?: { workspaceRoots?: string[]; allowNetwork?: boolean };
+}): { command: string; sandboxed: boolean } | null {
+  const { command, profileDir, request, platform } = opts;
+  if (!sandboxAvailable(platform)) {
+    // Only shell builtins with no arguments can run without confinement.
+    return /^(?:pwd|true|false)$/.test(command) ? { command, sandboxed: false } : null;
+  }
+  const resolved = resolveSandboxCommand({
+    command, profileDir, platform,
+    request: {
+      mode: 'workspaceWrite', allowNetwork: request?.allowNetwork ?? true,
+      extraWritableRoots: request?.workspaceRoots ?? [],
+    },
+  });
+  return resolved.sandboxed ? resolved : null;
+}
+
 /**
  * The whole decision, in one place: resolve the writable roots, write the policy,
  * and return the command to run plus whether it ended up confined.
@@ -189,11 +212,10 @@ export function resolveSandboxCommand(opts: {
     // IPC/API change just for sandbox metadata. The EXIT trap removes both
     // per-run files after sandbox-exec exits, including ordinary command errors.
     const tmpPrefix = `TMPDIR=${shellQuote(commandScratch)}; export TMPDIR; `;
-    const cleanup = `trap 'rm -f ${shellQuote(profilePath)}; rm -rf ${shellQuote(commandScratch)}' EXIT; `;
+    const cleanup = `trap ${shellQuote(`rm -f ${shellQuote(profilePath)}; rm -rf ${shellQuote(commandScratch)}`)} EXIT; `;
     return { command: `${tmpPrefix}${cleanup}${wrapped}`, sandboxed: true };
   } catch {
-    // A sandbox problem must never block the command outright; run it unconfined
-    // and let the caller report that it was not confined.
+    // resolveAgentCommand rejects unconfined results.
     return { command, sandboxed: false };
   }
 }
@@ -218,7 +240,4 @@ export function looksLikeSandboxDenial(output: string): boolean {
 }
 
 export const SANDBOX_DENIAL_HINT =
-  'This command was blocked by the sandbox, which only allows writes inside the workspace' +
-  ' (and no network access when that is disabled). Disk-image commands also need the' +
-  ' explicit allowDiskImages permission. If the command legitimately needs wider access,' +
-  ' tell the user what it needs and why — do not try to work around the sandbox.';
+  'Blocked by the workspace sandbox. Only project and scratch writes are allowed. Report the limitation and continue independent work.';

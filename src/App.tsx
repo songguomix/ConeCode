@@ -1,6 +1,5 @@
-import { needsApproval } from './stores/codeChanges.store';
 import { useEffect, useRef } from 'react';
-import { useProviderStore, useModelStore, useChatStore, useSettingsStore, useMemoryStore, useSkillsStore, usePreviewStore, useWorkspaceStore, useCodeChangesStore, useLanguageStore } from './stores';
+import { useProviderStore, useModelStore, useChatStore, useSettingsStore, useMemoryStore, useSkillsStore, usePreviewStore, useWorkspaceStore, useLanguageStore } from './stores';
 import { useMemoryV2Store } from './stores/memoryV2.store';
 import { useScreenshotStore } from './stores/screenshot.store';
 import { useBackgroundStore } from './stores/background.store';
@@ -23,13 +22,7 @@ export default function App() {
   const isStreaming = useChatStore((s) => s.isStreaming);
   const foregroundStreaming = useChatStore((s) => Object.keys(s.streamingRuns).some((id) =>
     !s.conversations.find((conversation) => conversation.id === id)?.backgroundTask));
-  const pendingApprovalIds = useCodeChangesStore((s) => s.changes
-    .filter(needsApproval)
-    .map((change) => change.id)
-    .sort()
-    .join(','));
   const notificationMode = useSettingsStore((s) => s.notificationMode);
-  const notifyApprovals = useSettingsStore((s) => s.notifyApprovals);
   const preventSleepWhileRunning = useSettingsStore((s) => s.preventSleepWhileRunning);
   const { locale, t } = useLanguageStore();
   useEffect(() => {
@@ -38,7 +31,6 @@ export default function App() {
   const bootstrapped = useRef(false);
   const backgroundReady = useRef<Promise<unknown>>();
   const previousForegroundStreaming = useRef(false);
-  const knownApprovals = useRef<Set<string> | null>(null);
   const initScreenshot = useScreenshotStore((s) => s.init);
 
   useEffect(() => useComputerStore.getState().subscribeStatus(), []);
@@ -172,7 +164,7 @@ export default function App() {
   }, [isStreaming, preventSleepWhileRunning]);
 
   useEffect(() => {
-    if (previousForegroundStreaming.current && !foregroundStreaming && !pendingApprovalIds) {
+    if (previousForegroundStreaming.current && !foregroundStreaming) {
       void window.electronAPI.notification.show({
         title: t('taskReadyTitle'),
         body: t('taskReadyBody'),
@@ -180,24 +172,7 @@ export default function App() {
       });
     }
     previousForegroundStreaming.current = foregroundStreaming;
-  }, [foregroundStreaming, notificationMode, pendingApprovalIds, t]);
-
-  useEffect(() => {
-    const current = new Set(pendingApprovalIds ? pendingApprovalIds.split(',') : []);
-    if (knownApprovals.current == null) {
-      knownApprovals.current = current;
-      return;
-    }
-    const hasNewApproval = Array.from(current).some((id) => !knownApprovals.current!.has(id));
-    knownApprovals.current = current;
-    if (hasNewApproval && notifyApprovals) {
-      void window.electronAPI.notification.show({
-        title: t('approvalReadyTitle'),
-        body: t('approvalReadyBody'),
-        mode: notificationMode,
-      });
-    }
-  }, [notificationMode, notifyApprovals, pendingApprovalIds, t]);
+  }, [foregroundStreaming, notificationMode, t]);
 
   return <AppShell />;
 }

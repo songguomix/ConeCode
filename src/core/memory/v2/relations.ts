@@ -72,11 +72,11 @@ export interface RelatedHit {
 export function expandRelated(
   all: MemoryRecord[],
   seeds: MemoryRecord[],
-  opts: { depth?: number; max?: number; projectId?: string | null } = {},
+  opts: { depth?: number; max?: number; projectId?: string | null; byId?: ReadonlyMap<string, MemoryRecord> } = {},
 ): RelatedHit[] {
   const maxDepth = Math.max(1, Math.min(3, opts.depth ?? 2));
   const cap = Math.max(1, opts.max ?? 20);
-  const byId = new Map(all.map((r) => [r.id, r]));
+  const byId = opts.byId ?? new Map(all.map((r) => [r.id, r]));
   const seedIds = new Set(seeds.map((s) => s.id));
   const visited = new Set(seedIds);
   const out: RelatedHit[] = [];

@@ -349,6 +349,7 @@ npm run dist:all          # 一次性构建 macOS arm64 + Windows x64 + Linux x6
 npm run catalog:sync      # 同步 DSH 插件市场目录索引
 ```
 
+- **macOS 权限跨更新保留**：发布构建与默认 `npm run dist` 必须使用固定的 `ConeCode` 证书签名（`forceCodeSigning: true`，并由 `scripts/verify-macos-signature.mjs` 校验），禁止 ad-hoc 签名——ad-hoc 会让 TCC 绑定每次构建变化的 `cdhash`，导致每次更新后录屏、辅助功能权限失效。CI 从 `MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD` secrets 读取证书；仅本机调试命令 `dist:mac:unsigned` 例外。
 - **Linux AppImage 增量更新**：打包机需安装 `zsyncmake`（Ubuntu 下为 `zsync` 包），构建会自动生成 `.AppImage.zsync`，发布 Release 时与 `.AppImage` 一并上传即可。
 - **可选 `cloudflared` 隧道二进制**：仓库不提交 `cloudflared` 二进制文件。如需随安装包捆绑，请从 [Cloudflare 官方发布页](https://github.com/cloudflare/cloudflared/releases) 下载对应平台文件并放入：
   - macOS Apple Silicon：`resources/bin/cloudflared-darwin-arm64`

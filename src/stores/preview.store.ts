@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { PreviewPlan, PreviewStatus, PreviewLog } from '../types/ipc.types';
+import type { AnnotatePin, PreviewElementDraft } from '../core/preview/annotate';
 
 // Renderer-side state for the built-in browser: the dev server main is running
 // (see electron/preview/devserver.ts) plus the browser's own tabs. It lives in a
@@ -76,6 +77,18 @@ interface PreviewStore {
   activeTabId: string;
   /** Element picker armed — the next click in the page is captured, not delivered. */
   picking: boolean;
+  /** Preview coordinate pins & picked elements waiting in the composer (collapsed to an icon). */
+  draftPins: AnnotatePin[];
+  draftElements: PreviewElementDraft[];
+  draftDetailOpen: boolean;
+
+  addDraftPin: (pin: AnnotatePin) => void;
+  removeDraftPin: (id: string) => void;
+  clearDraftPins: () => void;
+  addDraftElement: (el: PreviewElementDraft) => void;
+  removeDraftElement: (id: string) => void;
+  clearDraftAnnotations: () => void;
+  setDraftDetailOpen: (open: boolean) => void;
 
   detect: (cwd: string) => Promise<PreviewPlan | null>;
   start: (cwd: string, command?: string | null) => Promise<void>;
@@ -119,6 +132,17 @@ export const usePreviewStore = create<PreviewStore>((set, get) => ({
   tabs: [firstTab],
   activeTabId: firstTab.id,
   picking: false,
+  draftPins: [],
+  draftElements: [],
+  draftDetailOpen: false,
+
+  addDraftPin: (pin) => set((s) => ({ draftPins: [...s.draftPins, pin] })),
+  removeDraftPin: (id) => set((s) => ({ draftPins: s.draftPins.filter((p) => p.id !== id) })),
+  clearDraftPins: () => set({ draftPins: [] }),
+  addDraftElement: (el) => set((s) => ({ draftElements: [...s.draftElements, el] })),
+  removeDraftElement: (id) => set((s) => ({ draftElements: s.draftElements.filter((e) => e.id !== id) })),
+  clearDraftAnnotations: () => set({ draftPins: [], draftElements: [], draftDetailOpen: false }),
+  setDraftDetailOpen: (open) => set({ draftDetailOpen: open }),
 
   detect: async (cwd: string) => {
     const plan = (await api()?.detect(cwd)) ?? null;

@@ -91,11 +91,15 @@ export interface Message {
   summaryKind?: 'auto' | 'manual';
   /** Id of the last message this summary covers. */
   summaryUpToId?: string;
-  // Time in milliseconds the model spent thinking/generating this response.
+  // Time in milliseconds the whole agent turn took (including tool runs).
   thinkingTime?: number;
+  /** Model streaming time for this reply only (excludes tool execution), used for TPS. */
+  generationTime?: number;
   // The turn ended by interruption (network drop) or by hitting the output
   // limit rather than finishing — the UI offers one-click continuation for it.
   interrupted?: boolean;
+  /** Provider metadata from the final stream segment, never inferred from the request. */
+  responseEvidence?: { model?: string; fingerprint?: string };
   /** A complete background reply, committed in the same write as its text. */
   backgroundFinal?: boolean;
   /** Records an interaction boundary before the separate task-state write. */

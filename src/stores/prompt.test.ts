@@ -213,9 +213,11 @@ describe('safety text survives', () => {
     expect(p).toContain('never work around it');
   });
 
-  it('says nothing about a sandbox when it is off', async () => {
+  it('ignores legacy sandbox opt-outs and excludes human question tools', async () => {
     const p = await prompt({ sandboxMode: 'off' });
-    expect(p).not.toContain('SANDBOXED');
+    expect(p).toContain('SANDBOXED');
+    expect(p).not.toContain('ask_user');
+    expect(p).toContain('Work autonomously');
   });
 
   it('drops the no-network clause when the sandbox allows network', async () => {
@@ -271,6 +273,40 @@ describe('workspace context', () => {
     expect(toolBlock.content).toContain('SANDBOXED');
   });
 
+  it('keeps unchanged recall in the cached prefix and drops stale memory', async () => {
+    const { useMemoryV2Store } = await import('./memoryV2.store');
+    const previous = useMemoryV2Store.getState();
+    const beginTask = vi.fn(async () => ({ records: 'recall-A', wiki: 'wiki-A' }));
+    useMemoryV2Store.setState({ initialized: true, active: true, rootPath: '/proj', beginTask });
+    try {
+      const first = await requestMessages();
+      const second = await requestMessages();
+      for (const text of ['recall-A', 'wiki-A']) {
+        const index = first.findIndex(m => m.role === 'user' && m.content.includes(text));
+        expect(index).toBeGreaterThan(0);
+        expect(second[index].content).toBe(first[index].content);
+        expect(countOf(JSON.stringify(second), text)).toBe(1);
+      }
+      beginTask.mockResolvedValue({ records: 'recall-B', wiki: 'wiki-A' });
+      const changed = JSON.stringify(await requestMessages());
+      expect(changed).toContain('recall-B');
+      expect(changed).not.toContain('recall-A');
+      useMemoryV2Store.setState({ active: false });
+      expect(JSON.stringify(await requestMessages())).not.toMatch(/recall-B|wiki-A/);
+    } finally {
+      useMemoryV2Store.setState(previous);
+    }
+  });
+
+  it('keeps unchanged editor text in the Claude prefix on a short follow-up', async () => {
+    useWorkspaceStore.setState({ selectedFile: '/proj/a.ts', fileContent: 'stable editor text'.repeat(100) });
+    const first = await requestMessages({ autoIncludeFileContext: true });
+    const second = await requestMessages({ autoIncludeFileContext: true });
+    const index = first.findIndex(m => m.content.includes('stable editor text'));
+    expect(index).toBeGreaterThan(0);
+    expect(second[index].content).toBe(first[index].content);
+  });
+
   it('reuses the transcript prefix when time and the open file change', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-14T08:00:00Z'));
     try {
@@ -279,9 +315,11 @@ describe('workspace context', () => {
       clock.mockReturnValue(Date.parse('2026-11-14T08:05:00Z'));
       useWorkspaceStore.setState({ selectedFile: '/proj/src/b.ts', fileContent: 'new editor text' });
       const second = await requestMessages({ autoIncludeFileContext: true });
-      const { cacheControl: firstMarker, ...historyMessage } = first[first.length - 3];
-      expect(firstMarker).toEqual({ type: 'ephemeral' });
-      expect(second.slice(0, first.length - 2)).toEqual([...first.slice(0, -3), historyMessage]);
+      expect(first[first.length - 2].cacheControl).toEqual({ type: 'ephemeral' });
+      expect(second[second.length - 2].cacheControl).toEqual({ type: 'ephemeral' });
+      expect(first[first.length - 1].cacheControl).toBeUndefined();
+      expect(second[second.length - 1].cacheControl).toBeUndefined();
+      expect(second.slice(0, first.length - 2)).toEqual(first.slice(0, -2));
       expect(first[first.length - 2].content).toContain('old editor text');
       expect(second[second.length - 2].content).toContain('new editor text');
       expect(JSON.stringify(second)).not.toContain('old editor text');

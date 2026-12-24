@@ -5,8 +5,7 @@ import {
   FiActivity,
   FiAlertTriangle,
   FiCheck,
-  FiChevronDown,
-  FiChevronUp,
+  FiChevronRight,
   FiCpu,
   FiGitBranch,
   FiLayers,
@@ -28,12 +27,9 @@ import { usePluginStore } from '../../stores/plugin.store';
 import { useCodeChangesStore } from '../../stores/codeChanges.store';
 import { useUIStore } from '../../stores/ui.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
-import { orderForDisplay } from '../../stores/chat.store';
+import { orderForDisplay, selectConversationError } from '../../stores/chat.store';
 import { REMOTE_RSI_ACTION, type RemoteRsiAction } from '../../core/remote/rsiControl';
 import { bootstrapRsiWorkspace, electronAsyncFs } from '../../core/agents/rsiBridge';
-import { commandsForConversation } from '../chat/approvalPresentation';
-import CommandApprovalCard from '../chat/CommandApprovalCard';
-import QuestionPromptCard from '../chat/QuestionPromptCard';
 import MessageBubble from '../chat/MessageBubble';
 import ActivityDisclosure from '../chat/ActivityDisclosure';
 import StreamingReply from '../chat/StreamingReply';
@@ -53,7 +49,7 @@ const isAiSide = (m: Message) => m.role === 'assistant' || m.role === 'tool';
 
 const ignoreStreamUpdate = () => {};
 
-const TranscriptHistory = memo(function TranscriptHistory({ messages, running, pendingSummary, pinnedQuestionId }: { messages: Message[]; running: boolean; pendingSummary?: Message; pinnedQuestionId?: string }) {
+const TranscriptHistory = memo(function TranscriptHistory({ messages, running, pendingSummary }: { messages: Message[]; running: boolean; pendingSummary?: Message }) {
   const changes = useCodeChangesStore((state) => state.changes);
   const groups = useMemo(() => {
     const pending = new Set<string>();
@@ -65,30 +61,23 @@ const TranscriptHistory = memo(function TranscriptHistory({ messages, running, p
     }
     return transcriptProcesses(messages, running, pending, false, executing);
   }, [messages, running, changes]);
-  const [visibleHistory, setVisibleHistory] = useState<string | null>(null);
-  const lastSummary = messages.map((m) => !!m.isSummary).lastIndexOf(true);
-  const summaryId = messages[lastSummary]?.id;
   const [expanded, setExpanded] = useState<string[]>([]);
   const byMessage = useMemo(() => new Map(groups.flatMap((group) =>
     [...group.messageIds].map((id) => [id, group] as const))), [groups]);
   return messages.map((message, index) => {
-    if (message.id === pinnedQuestionId) return null;
-    if (index < lastSummary && visibleHistory !== summaryId && !changes.some((change) =>
-      change.messageId === message.id && (needsApproval(change) || change.executing))) return null;
-    if (message.isSummary) return <ContextSummary key={message.id} message={message} pending={message === pendingSummary} historyOpen={visibleHistory === summaryId}
-      toggleHistory={index === lastSummary && index > 0 ? () => setVisibleHistory((id) => id === summaryId ? null : summaryId) : undefined} />;
+    if (message.isSummary) return <ContextSummary key={message.id} message={message} pending={message === pendingSummary} />;
     const group = byMessage.get(message.id);
-    const open = group && expanded.includes(group.startId);
-    const bubble = <MessageBubble key={message.id} message={message}
+    if (!group) return <MessageBubble key={message.id} message={message}
       isContinuation={index > 0 && isAiSide(messages[index - 1]) === isAiSide(message)} />;
-    if (!group) return bubble;
-    if (message.id !== group.startId) return open ? bubble : null;
-    return <div key={message.id}>
-      <ActivityDisclosure process={group} open={!!open} content={message.content}
-        onToggle={() => setExpanded((ids) => ids.includes(message.id)
-          ? ids.filter((id) => id !== message.id) : [...ids, message.id])} />
-      {open && bubble}
-    </div>;
+    if (message.id !== group.startId) return null;
+    const open = expanded.includes(group.startId);
+    return <ActivityDisclosure key={group.startId} process={group} open={open}
+      content={group.kinds ? message.content : ''} showContentWhenOpen
+      onToggle={() => setExpanded((ids) => ids.includes(group.startId)
+        ? ids.filter((id) => id !== group.startId) : [...ids, group.startId])}>
+      {group.kinds ? undefined : <div className="px-1 pb-1">{messages.filter((item) => group.messageIds.has(item.id)).map((item) =>
+        <MessageBubble key={item.id} message={item} nested />)}</div>}
+    </ActivityDisclosure>;
   });
 });
 
@@ -106,7 +95,7 @@ function RsiView() {
   const stopGeneration = useChatStore((s) => s.stopGeneration);
   const canContinue = useChatStore((s) => s.activeConversationId !== null && s.continuableConvId === s.activeConversationId);
   const continueGeneration = useChatStore((s) => s.continueGeneration);
-  const chatError = useChatStore((s) => s.error);
+  const chatError = useChatStore((s) => selectConversationError(s, s.activeConversationId));
   const clearChatError = useChatStore((s) => s.clearError);
   const activeConversationId = useChatStore((s) => s.activeConversationId);
   const activeRun = useChatStore((s) => s.activeConversationId ? s.streamingRuns[s.activeConversationId] : undefined);
@@ -295,23 +284,6 @@ function RsiView() {
     }
     return list;
   }, [modelsMap, providers, modelSearch]);
-
-  const changes = useCodeChangesStore((s) => s.changes);
-  const pendingCommands = useMemo(() => {
-    const ids = new Set(rawMessages.map((m) => m.id));
-    return commandsForConversation(changes, activeConversationId, ids)
-      .filter(needsApproval);
-  }, [changes, activeConversationId, rawMessages]);
-  const pendingCommand = pendingCommands[0] ?? null;
-
-  const latestQuestionMessage = useMemo(() => {
-    const lastQuestionIndex = rawMessages.map((m) => !!m.isQuestion).lastIndexOf(true);
-    if (lastQuestionIndex === -1) return null;
-    const msg = rawMessages[lastQuestionIndex];
-    const hasUserReply = rawMessages.slice(lastQuestionIndex + 1).some((m) => m.role === 'user' && !m.isToolResult);
-    if (!hasUserReply) return msg;
-    return null;
-  }, [rawMessages]);
 
   const start = async () => {
     const targetId = activeConversationId;
@@ -558,7 +530,7 @@ function RsiView() {
                   accessibilityStatus={!isMac ? t('rsiAccessibilityNotRequired') : t(accessibility ? 'rsiGranted' : 'rsiPermissionOptional')}
                   onTabChange={setActiveTab}
                 />
-              ) : <TranscriptHistory key={activeConversationId} messages={orderedMessages} running={running} pendingSummary={pendingSummary} pinnedQuestionId={latestQuestionMessage?.id} />}
+              ) : <TranscriptHistory key={activeConversationId} messages={orderedMessages} running={running} pendingSummary={pendingSummary} />}
 
               {running && activeConversationId && (
                 <StreamingReply conversationId={activeConversationId} continues onUpdate={ignoreStreamUpdate} />
@@ -676,7 +648,7 @@ function RsiView() {
                   className="flex items-center gap-1 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0 cursor-pointer"
                 >
                   <span>{t(showLogs ? 'rsiCollapseLogs' : 'rsiExpandLogs')}</span>
-                  {showLogs ? <FiChevronUp size={13} /> : <FiChevronDown size={13} />}
+                  <FiChevronRight size={13} aria-hidden="true" className={`shrink-0 transition-transform duration-200 ${showLogs ? 'rotate-90' : ''}`} />
                 </button>
               </div>
 
@@ -932,32 +904,8 @@ function RsiView() {
           </div>
         )}
 
-        {/* Pending Command Approval Card */}
-        {pendingCommand && (
-          <div className="rsi-column">
-            <CommandApprovalCard
-              key={pendingCommand.id}
-              change={pendingCommand}
-              onClose={() => {}}
-              onComplete={() => {}}
-              pendingIndex={0}
-              totalPending={pendingCommands.length}
-            />
-          </div>
-        )}
-
-        {/* Latest Question Prompt Card */}
-        {latestQuestionMessage && (
-          <div className="rsi-column">
-            <QuestionPromptCard
-              key={latestQuestionMessage.id}
-              message={latestQuestionMessage}
-            />
-          </div>
-        )}
-
         {/* Compact RSI Progress & Direction Row (Identical to GoalProgressRow in Goal mode) */}
-        {(orderedMessages.length > 0 || running || pendingCommand || latestQuestionMessage) && (
+        {(orderedMessages.length > 0 || running) && (
         <div className="rsi-column">
           <div className="rsi-progress flex items-center gap-2.5 px-3.5 py-2 rounded-xl border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[color-mix(in_srgb,var(--glass-surface)_85%,transparent)] backdrop-blur-xl">
             <FiZap size={14} className={`text-[var(--accent)] shrink-0 ${running ? 'animate-pulse' : ''}`} />

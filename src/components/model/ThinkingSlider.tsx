@@ -1,6 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FiCpu, FiZap, FiCircle, FiLayers } from 'react-icons/fi';
-import type { IconType } from 'react-icons';
 import type { ReasoningEffort } from '../../types';
 import { useLanguageStore, useUIStore } from '../../stores';
 import { clampEffort } from '../../core/model/resolveEffort';
@@ -10,16 +8,15 @@ interface ThinkingSliderProps {
   onChange: (value: ReasoningEffort) => void;
   /** Effort levels the selected model declares. undefined → show the full ladder. */
   levels?: ReasoningEffort[];
-  compact?: boolean;
 }
 
 const FULL_LADDER: readonly ReasoningEffort[] = ['low', 'medium', 'high'];
 
-const LEVEL_META: Record<ReasoningEffort, { shortKey: string; descKey: string; Icon: IconType }> = {
-  auto: { shortKey: 'effortAutoShort', descKey: 'effortAuto', Icon: FiCpu },
-  low: { shortKey: 'effortFast', descKey: 'effortFast', Icon: FiZap },
-  medium: { shortKey: 'effortBalanced', descKey: 'effortBalanced', Icon: FiCircle },
-  high: { shortKey: 'effortDeep', descKey: 'effortDeep', Icon: FiLayers },
+const LEVEL_META: Record<ReasoningEffort, { shortKey: string; descKey: string }> = {
+  auto: { shortKey: 'effortAutoShort', descKey: 'effortAuto' },
+  low: { shortKey: 'effortFast', descKey: 'effortFast' },
+  medium: { shortKey: 'effortBalanced', descKey: 'effortBalanced' },
+  high: { shortKey: 'effortDeep', descKey: 'effortDeep' },
 };
 
 // Fixed pixel geometry so drag math stays exact. The knob is deliberately
@@ -41,7 +38,7 @@ const SPAN = TRACK_W - THUMB;
  * model — a level it doesn't declare is never shown, and a stored value that
  * no longer exists is corrected to the nearest declared one.
  */
-export default function ThinkingSlider({ value, onChange, levels, compact = false }: ThinkingSliderProps) {
+export default function ThinkingSlider({ value, onChange, levels }: ThinkingSliderProps) {
   const { t } = useLanguageStore();
   const [open, setOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -141,39 +138,17 @@ export default function ThinkingSlider({ value, onChange, levels, compact = fals
         aria-label={t('thinkingEffort')}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className={`flex items-center h-8 ${compact ? 'w-8 justify-center px-0' : 'pl-1.5 pr-2.5'} rounded-full border transition-all backdrop-blur-md shadow-2xs cursor-pointer ${
-          open
-            ? 'bg-[var(--accent-soft)] border-[color-mix(in_srgb,var(--accent)_50%,transparent)] text-[var(--accent)] font-medium shadow-xs'
-            : 'bg-[var(--glass-card)] hover:bg-[var(--bg-2)] border-[var(--glass-border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-        }`}
+        className="composer-choice"
       >
-        {/* keyed remount → the label pops on every level change (calm while dragging) */}
-        <span key={shown} className={`flex items-center ${compact ? 'justify-center' : 'gap-2'} ${dragging ? '' : 'anim-pop'}`}>
-          <span className={`w-5 h-5 rounded-full ${compact ? '' : 'bg-[var(--accent-soft)] text-[var(--accent)]'} flex items-center justify-center shrink-0`}>
-            <Meta.Icon size={compact ? 13 : 11} className={compact ? 'text-[var(--accent)]' : ''} />
-          </span>
-          {!compact && (
-            <span className="text-[11px] font-semibold whitespace-nowrap">{t(Meta.shortKey)}</span>
-          )}
-        </span>
+        <span key={shown}>{t(Meta.shortKey)}</span>
       </button>
 
       {open && (
         <div
           role="dialog"
           aria-label={t('thinkingEffort')}
-          className="absolute bottom-full right-0 mb-2.5 w-[260px] p-3.5 rounded-2xl bg-[var(--glass-surface)] backdrop-blur-2xl border border-[var(--glass-border)] shadow-2xl z-50 anim-effort-pop ring-1 ring-black/5 dark:ring-white/10"
+          className="absolute bottom-full right-0 mb-2.5 w-[min(260px,92cqw)] p-3.5 rounded-2xl bg-[var(--glass-surface)] backdrop-blur-2xl border border-[var(--glass-border)] shadow-2xl z-50 anim-effort-pop ring-1 ring-black/5 dark:ring-white/10"
         >
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              {t('thinkingEffort')}
-            </span>
-            <span className="flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)]">
-              <Meta.Icon size={11} />
-              {t(Meta.shortKey)}
-            </span>
-          </div>
-
           <div className="w-[216px] mx-auto">
             <div
               ref={trackRef}
@@ -262,7 +237,6 @@ export default function ThinkingSlider({ value, onChange, levels, compact = fals
               ))}
             </div>
           </div>
-          <p className="mt-3 text-[11px] leading-4 text-[var(--text-muted)]">{t('effortCompatibility')}</p>
         </div>
       )}
     </div>

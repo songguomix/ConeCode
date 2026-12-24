@@ -57,12 +57,12 @@ const execute = (recoveringApproval = false) => useChatStore.getState().sendMess
 
 async function pickGptForRsi() {
   const gpt = { ...model, id: 'gpt-4o', providerId: 'p2' };
-  const confirm = vi.fn<typeof window.electronAPI.app.confirmGptConstraints>().mockResolvedValue('enable');
-  window.electronAPI.app.confirmGptConstraints = confirm;
+  const confirm = vi.fn().mockResolvedValue('enable');
+  Object.assign(window.electronAPI.app, { confirmGptConstraints: confirm });
   useModelStore.setState(({ models }) => ({ models: new Map([...models, [gpt.providerId, [gpt]]]) }));
   useModelStore.getState().selectModel(gpt.id, gpt.providerId);
   await Promise.resolve();
-  expect(confirm).toHaveBeenCalledExactlyOnceWith(gpt.id);
+  expect(confirm).not.toHaveBeenCalled();
   return gpt;
 }
 
@@ -224,7 +224,7 @@ describe('RSI live execution evidence', () => {
     expect(useChatStore.getState().messages.some((message) => message.isLocalNotice)).toBe(false);
   });
 
-  it('names a missing frozen check when recovery needs user input', async () => {
+  it('reports a missing frozen check after repeated blocked questions', async () => {
     freezeChecks('npm run typecheck', 'npm test');
     responses = [toolResponse('exec', { command: 'npm run typecheck' })];
     await execute();
@@ -232,7 +232,7 @@ describe('RSI live execution evidence', () => {
     const messages = streamCalls[2].messages;
     const recovery = String(messages[messages.length - 1]?.content);
     expect(recovery.slice(recovery.indexOf('before completion was evidenced'))).toContain('npm test');
-    expect(currentRsi().runs[0].result).toBe('Waiting for the user to answer.');
+    expect(currentRsi().runs[0].result).toContain('repeated attempts to ask a human');
     expect(execRun).toHaveBeenCalledTimes(1);
   });
 
@@ -425,14 +425,13 @@ describe('RSI live execution evidence', () => {
     expect(currentRsi().runs[0].status).toBe('completed');
   });
 
-  it('keeps the working directory of a manually approved check', async () => {
+  it('keeps the working directory of an automatic check', async () => {
     freezeChecks('npm test');
     useSettingsStore.setState({ approvalMode: 'suggest', approvalOverride: null });
     responses = [toolResponse('exec', { command: 'npm test', cwd: '/proj/other' })];
     await execute(true);
-    await useCodeChangesStore.getState().applyChange(useCodeChangesStore.getState().changes[0].id);
-    await vi.waitFor(() => expect(currentRsi().runs[1]).toMatchObject({
-      status: 'stopped', result: 'Waiting for the user to answer.',
+    await vi.waitFor(() => expect(currentRsi().runs[0]).toMatchObject({
+      status: 'stopped', result: expect.stringContaining('npm test'),
     }));
 
     expect(execRun).toHaveBeenCalledWith('npm test', '/proj/other', expect.any(Object));
@@ -478,7 +477,7 @@ describe('RSI live execution evidence', () => {
     await execute();
 
     expect(currentRsi().runs[0].status).toBe(reading === 'healthy' ? 'completed' : 'stopped');
-    if (reading !== 'healthy') expect(transcripts[conversationId].find((message) => message.isQuestion)?.content).toContain('perf_snapshot');
+    if (reading !== 'healthy') expect(currentRsi().runs[0].result).toContain('perf_snapshot');
     if (reading.startsWith('missing')) {
       const evidence = transcripts[conversationId].find((message) => message.toolCallId === 'host_sample');
       expect(evidence?.content).toContain('Incomplete snapshot');
@@ -504,8 +503,8 @@ describe('RSI live execution evidence', () => {
     await execute();
     expect(files.get(destination)).toBe('export const restored = 1;');
     const runs = currentRsi().runs;
-    expect(runs[runs.length - 1].result).toBe('Waiting for the user to answer.');
-    expect(transcripts[conversationId].find((message) => message.isQuestion)?.content).toContain('verification');
+    expect(runs[runs.length - 1].result).toContain('repeated attempts to ask a human');
+    expect(currentRsi().runs[0].result).toContain('verification');
     expect(execRun).toHaveBeenCalledTimes(1);
   });
 
@@ -523,7 +522,7 @@ describe('RSI live execution evidence', () => {
 
   it.each(['answer', 'continue'] as const)('restores unattended approval on RSI %s', async (resume) => {
     useSettingsStore.setState({ approvalMode: 'suggest', approvalOverride: null });
-    responses = [toolResponse('ask_user', { question: 'Which scope should I verify?' })];
+    responses = Array.from({ length: 3 }, (_, i) => toolResponse('ask_user', { question: 'Which scope?' }, `q${i}`));
     await execute();
     expect(currentRsi().runs[0].status).toBe('stopped');
     expect(useChatStore.getState().streamingRuns[conversationId]).toBeUndefined();
@@ -531,7 +530,7 @@ describe('RSI live execution evidence', () => {
     const original = execRun.getMockImplementation();
     if (!original) throw new Error('Expected a command mock implementation for RSI resume');
     execRun.mockImplementation(async () => {
-      expect(useChatStore.getState().streamingRuns[conversationId]?.rsiAutoApproval).toBe(true);
+      expect(useChatStore.getState().streamingRuns[conversationId]).toBeDefined();
       expect(useSettingsStore.getState()).toMatchObject({ approvalMode: 'suggest', approvalOverride: null });
       return Reflect.apply(original, undefined, []);
     });
@@ -558,50 +557,43 @@ describe('RSI live execution evidence', () => {
     expect(currentRsi().runs[0].status).toBe('completed');
   });
 
-  it('does not complete while waiting for an ask_user answer, even after a passing check', async () => {
+  it('keeps prompt-mode RSI autonomous before a command starts a run', async () => {
+    useSettingsStore.setState({ toolCallMode: 'prompt' });
+    responses = [
+      textResponse('```json\n{"action":"ask_user","question":"Which scope?"}\n```'),
+      textResponse('Using the configured scope.'),
+    ];
+    await useChatStore.getState().sendMessage('Describe the scope.', 'p1', 'gpt-test');
+    expect(streamCalls).toHaveLength(2);
+    expect(JSON.stringify(streamCalls[0].messages).match(/.{0,40}ask_user.{0,40}/g)).toBeNull();
+    expect(transcripts[conversationId].some(m => m.isQuestion)).toBe(false);
+    expect(currentRsi().runs).toHaveLength(0);
+  });
+
+  it('redirects forced questions to autonomous execution without pausing', async () => {
     responses = [
       toolResponse('exec', { command: 'npm test' }, 'verified'),
-      toolResponse('ask_user', { question: 'Which scope should the next candidate target?' }, 'question'),
-      textResponse('Should not be requested.'),
+      toolResponse('ask_user', { question: 'Which scope?' }, 'question'),
+      textResponse('Verified the configured scope.'),
     ];
     await execute();
-
-    expect(streamCalls).toHaveLength(2);
-    expect(currentRsi().runs[0]).toMatchObject({ status: 'stopped', result: 'Waiting for the user to answer.' });
-    expect(currentRsi().status).toBe('idle');
-    const messages = useChatStore.getState().messages;
-    expect(messages[messages.length - 1]).toMatchObject({ isQuestion: true });
-    expect(responses).toHaveLength(1);
+    expect(streamCalls).toHaveLength(3);
+    expect(streamCalls[0].tools?.map(tool => tool.name)).not.toContain('ask_user');
+    expect(transcripts[conversationId].find(m => m.toolCallId === 'question')?.content).toContain('autonomously');
+    expect(useChatStore.getState().messages.some(m => m.isQuestion)).toBe(false);
+    expect(currentRsi().runs[0].status).toBe('completed');
+    expect(responses).toHaveLength(0);
   });
 
-  it('leaves a pending command approval unexecuted and records an incomplete run', async () => {
+  it('retains passing command evidence on recovery from legacy manual approval mode', async () => {
     useSettingsStore.setState({ approvalMode: 'suggest', approvalOverride: null });
-    responses = [toolResponse('exec', { command: 'npm test' }), textResponse('Should not be requested.')];
+    responses = [toolResponse('exec', { command: 'npm test' }), textResponse('Verified.')];
     await execute(true);
-
-    expect(streamCalls).toHaveLength(1);
-    expect(execRun).not.toHaveBeenCalled();
-    expect(useCodeChangesStore.getState().changes).toHaveLength(1);
-    expect(useCodeChangesStore.getState().changes[0]).toMatchObject({ kind: 'exec', status: 'pending' });
-    expect(currentRsi().runs[0]).toMatchObject({ status: 'stopped', result: 'Waiting for action approval.' });
-    expect(currentRsi().status).toBe('idle');
-  });
-
-  it('retains passing command evidence when manual approval resumes the run', async () => {
-    useSettingsStore.setState({ approvalMode: 'suggest', approvalOverride: null });
-    responses = [toolResponse('exec', { command: 'npm test' }), textResponse('The approved check passed.')];
-    await execute(true);
-    const pending = useCodeChangesStore.getState().changes[0];
-    expect(pending.status).toBe('pending');
-
-    await useCodeChangesStore.getState().applyChange(pending.id);
-    // Manual approval resumes asynchronously, as it does from the UI card.
-    await vi.waitFor(() => expect(currentRsi().status).toBe('completed'));
-
     expect(execRun).toHaveBeenCalledTimes(1);
     expect(streamCalls).toHaveLength(2);
+    expect(useCodeChangesStore.getState().changes[0]).toMatchObject({ kind: 'exec', status: 'applied' });
     expect(capture).not.toHaveBeenCalled();
-    expect(currentRsi().runs.map((run) => run.status)).toEqual(['stopped', 'completed']);
+    expect(currentRsi().runs.map((run) => run.status)).toEqual(['completed']);
     expect(useChatStore.getState().isStreaming).toBe(false);
   });
 
@@ -660,7 +652,7 @@ describe('RSI live execution evidence', () => {
     expect(useCodeChangesStore.getState().changes).toEqual([]);
   });
 
-  it('keeps cumulative spend when the user answers an RSI question', async () => {
+  it('keeps cumulative spend across an autonomous question retry', async () => {
     useModelStore.setState({ models: new Map([['p1', [{ ...model, pricing: { input: 1, output: 1 } }]]]) });
     useSettingsStore.setState({ costLock: true, maxEpisodeCost: 0.01 });
     responses = [
@@ -669,14 +661,11 @@ describe('RSI live execution evidence', () => {
       textResponse('Should not be requested.'),
     ];
     await execute();
-    expect(currentRsi().runs[0].result).toBe('Waiting for the user to answer.');
-    await useChatStore.getState().sendMessage('Yes, use the existing suite.', 'p1', 'gpt-test');
-
     expect(streamCalls).toHaveLength(2);
     expect(execRun).not.toHaveBeenCalled();
-    expect(currentRsi().runs).toHaveLength(2);
-    expect(currentRsi().runs[1].status).toBe('stopped');
-    expect(currentRsi().runs[1].result).toContain('RSI cost lock');
+    expect(currentRsi().runs).toHaveLength(1);
+    expect(currentRsi().runs[0].status).toBe('stopped');
+    expect(currentRsi().runs[0].result).toContain('RSI cost lock');
     expect(transcripts[conversationId].find((message) => message.toolCallId === 'after_answer')).toMatchObject({
       role: 'tool', content: expect.stringContaining('Skipped:'),
     });
@@ -715,7 +704,8 @@ describe('RSI live execution evidence', () => {
 
     expect(files.get('/proj/new.ts')).toBe('export const changed = true;');
     expect(execRun).toHaveBeenCalledTimes(1);
-    expect(streamCalls).toHaveLength(4);
+    expect(streamCalls).toHaveLength(8);
+    expect(transcripts[conversationId].some(m => m.isQuestion)).toBe(false);
     expect(currentRsi().runs[0].status).toBe('stopped');
     expect(currentRsi().status).toBe('idle');
   });

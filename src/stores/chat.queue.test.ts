@@ -268,7 +268,7 @@ describe('mid-run message queue', () => {
     expect(created.filter((m) => m.role === 'user').map((m) => m.content)).toEqual(['first', 'second']);
   });
 
-  it('holds the queue while approval or an answer is owed', async () => {
+  it('holds the queue during a pending change but passes legacy questions', async () => {
     useChatStore.setState({ streamingRuns: { conv1: fakeRun() } });
     useChatStore.getState().enqueueMessage('conv1', 'wait for it', 'p1', 'gpt-test');
     useChatStore.getState().steerQueuedMessage('conv1', useChatStore.getState().queuedMessages.conv1[0].id);
@@ -286,8 +286,8 @@ describe('mid-run message queue', () => {
     useCodeChangesStore.setState({ changes: [] });
     transcripts.conv1 = [{ id: 'q', conversationId: 'conv1', role: 'assistant', content: 'pick one', isQuestion: true, createdAt: 2 }];
     await useChatStore.getState().flushQueue('conv1');
-    expect(streamCalls).toHaveLength(0);
-    expect(useChatStore.getState().queuedMessages.conv1).toHaveLength(1);
+    expect(streamCalls).toHaveLength(1);
+    expect(useChatStore.getState().queuedMessages.conv1 ?? []).toHaveLength(0);
   });
 
   it('leaves queued messages intact when it cannot check for an unanswered question', async () => {
@@ -425,5 +425,40 @@ describe('mid-run message queue', () => {
     const dropId = useChatStore.getState().queuedMessages.conv1[1].id;
     useChatStore.getState().dequeueMessage('conv1', dropId);
     expect(useChatStore.getState().queuedMessages.conv1.map((m) => m.content)).toEqual(['keep']);
+  });
+
+  it('carries previewContext to the model as reference data without polluting the user bubble or later turns', async () => {
+    const ref = '[预览选中的坐标与元素]\n- 点1：20% × 30%';
+    queued = [textResponse('applied')];
+    await useChatStore.getState().sendMessage('改这里颜色', 'p1', 'gpt-test', { previewContext: ref });
+    await vi.waitFor(() => expect(streamCalls.length).toBeGreaterThanOrEqual(1));
+
+    const firstModelTexts = JSON.stringify(streamCalls[0].messages);
+    expect(firstModelTexts).toContain('点1：20% × 30%');
+    const userBubbles = created.filter((m) => m.role === 'user');
+    expect(userBubbles.some((m) => m.content === '改这里颜色')).toBe(true);
+    expect(userBubbles.every((m) => !String(m.content).includes('点1：20% × 30%'))).toBe(true);
+
+    // A later turn without pins must not repeat the previous reference.
+    queued = [textResponse('second done')];
+    await useChatStore.getState().sendMessage('继续下一件事', 'p1', 'gpt-test');
+    await vi.waitFor(() => expect(streamCalls.length).toBeGreaterThanOrEqual(2));
+    expect(JSON.stringify(streamCalls[streamCalls.length - 1].messages)).not.toContain('点1：20% × 30%');
+  });
+
+  it('stores previewContext on queued messages and delivers it when the queue flushes', async () => {
+    const ref = '[预览选中的坐标与元素]\n- 点1：40% × 60%';
+    useChatStore.setState({ streamingRuns: { conv1: fakeRun() } });
+    const verdict = useChatStore.getState().enqueueMessage('conv1', '排队调整', 'p1', 'gpt-test', undefined, ref);
+    expect(verdict).toBe('queued');
+    expect(useChatStore.getState().queuedMessages.conv1[0].previewContext).toBe(ref);
+
+    queued = [textResponse('done queued')];
+    useChatStore.setState({ streamingRuns: {} });
+    await useChatStore.getState().flushQueue('conv1');
+    expect(streamCalls).toHaveLength(1);
+    expect(JSON.stringify(streamCalls[0].messages)).toContain('点1：40% × 60%');
+    expect(created.find((m) => m.role === 'user' && m.content === '排队调整')).toBeTruthy();
+    expect(useChatStore.getState().queuedMessages.conv1).toHaveLength(0);
   });
 });

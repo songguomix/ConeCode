@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatPinPrompt, nextPinLabel, pinFromPointer } from './annotate';
+import { formatPinPrompt, formatPinCoords, formatPreviewReference, nextPinLabel, pinFromPointer } from './annotate';
 
 describe('annotate helpers', () => {
   it('normalizes pointer coords inside the frame', () => {
@@ -35,5 +35,20 @@ describe('annotate helpers', () => {
   it('numbers labels', () => {
     expect(nextPinLabel(0)).toBe('点1');
     expect(nextPinLabel(2)).toBe('点3');
+  });
+
+  it('formats compact coords and a combined reference block for pins and elements', () => {
+    expect(formatPinCoords({ id: '1', x: 0.255, y: 0.5, label: '点1' })).toBe('25.5% × 50%');
+    const ref = formatPreviewReference(
+      [{ id: 'p1', x: 0.25, y: 0.75, label: '点1' }],
+      [{ id: 'e1', selector: 'div.composer button.composer-choice', tag: 'button', text: '标准', html: '<button class="composer-choice">标准</button>' }],
+      '关于这个元素：',
+    );
+    expect(ref).toContain('坐标钉选');
+    expect(ref).toContain('点1：25% × 75%');
+    expect(ref).toContain('div.composer button.composer-choice');
+    expect(ref).toContain('标签 button');
+    expect(ref).toContain('<button class="composer-choice">标准</button>');
+    expect(ref).toContain('关于这个元素：');
   });
 });

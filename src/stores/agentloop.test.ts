@@ -1,5 +1,4 @@
 import { useGoalStore } from './goal.store';
-import { useGithubPushStore } from './githubPush.store';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { orderForDisplay, useChatStore } from './chat.store';
 import { useModelStore } from './model.store';
@@ -134,9 +133,29 @@ describe('runAgentLoop with native tool calling', () => {
     useComputerStore.setState({ enabled: false, target: null, targetRevision: 0, frameId: null, lastShot: null, activity: [] });
   });
 
+  it('uses the public AI component catalog and waits for local approval without sending layout values', async () => {
+    const { useBlocks, approve, undo } = await import('./blocks.store');
+    const { catalog } = await import('../core/blocks/protocol');
+    const { empty } = await import('../core/blocks/storage');
+    const data = empty();
+    data.layout.blocks[0].size = 347.12345;
+    useBlocks.setState({ data, raw: null });
+    queued = [toolCallResponse('ui_catalog', {}), toolCallResponse('ui_propose', { changes: JSON.stringify(catalog.example) }, 'call_ui'), textResponse('Applied')];
+    const task = useChatStore.getState().sendMessage('Customize the ConeCode sidebar', 'p1', model.id);
+    await vi.waitFor(() => expect(useBlocks.getState().proposal).toBeTruthy());
+    expect(useBlocks.getState().data.layout.manifests).toHaveLength(0);
+    await approve(useBlocks.getState().proposal!);
+    await task;
+    expect(useBlocks.getState().data.layout.manifests[0].id).toBe('ai.focus');
+    expect(JSON.stringify(streamCalls)).not.toContain('347.12345');
+    expect(created.find(m => m.toolCallId === 'call_ui')).toMatchObject({ role: 'tool', content: 'Result for ui_propose:\napplied' });
+    await undo();
+    expect(useBlocks.getState().data.layout.manifests).toHaveLength(0);
+  });
+
   it('sends the original request on a restored GPT selection without inheriting legacy chat consent', async () => {
-    const confirm = vi.fn<typeof window.electronAPI.app.confirmGptConstraints>().mockResolvedValue('enable');
-    window.electronAPI.app.confirmGptConstraints = confirm;
+    const confirm = vi.fn().mockResolvedValue('enable');
+    Object.assign(window.electronAPI.app, { confirmGptConstraints: confirm });
     const restored = { ...model, id: 'gpt-4o' };
     useModelStore.setState({ models: new Map([['p1', [restored]]]) });
     useModelStore.getState().selectModel(restored.id, 'p1', false);
@@ -152,9 +171,19 @@ describe('runAgentLoop with native tool calling', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  it('saves response evidence locally without replaying it into the next request', async () => {
+    const evidence = { model: 'reported-model', fingerprint: 'fp_local123' };
+    queued = [{ ...textResponse('Ready'), _responseEvidence: evidence }, textResponse('Done')];
+    await useChatStore.getState().sendMessage('First', 'p1', model.id);
+    expect(created.find((row) => row.content === 'Ready')?.responseEvidence).toEqual(evidence);
+    await useChatStore.getState().sendMessage('Next', 'p1', model.id);
+    expect(streamCalls).toHaveLength(2);
+    expect(JSON.stringify(streamCalls[1].messages)).not.toContain(evidence.fingerprint);
+  });
+
   it('learns a selected alias from the IPC response and stops applying its choice after a switch', async () => {
-    const confirm = vi.fn<typeof window.electronAPI.app.confirmGptConstraints>().mockResolvedValue('enable');
-    window.electronAPI.app.confirmGptConstraints = confirm;
+    const confirm = vi.fn().mockResolvedValue('enable');
+    Object.assign(window.electronAPI.app, { confirmGptConstraints: confirm });
     const alias = { ...model, id: 'team-reasoning-test' };
     const other = { ...model, id: 'other-model-test' };
     useModelStore.setState({ models: new Map([['p1', [alias, other]]]) });
@@ -166,7 +195,7 @@ describe('runAgentLoop with native tool calling', () => {
     }];
 
     await useChatStore.getState().sendMessage('First request', 'p1', alias.id);
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).not.toHaveBeenCalled();
     expect(JSON.stringify(streamCalls[0].messages)).not.toContain('GPT_MODEL_DETECTED');
     await useChatStore.getState().sendMessage('Second request', 'p1', alias.id);
     expect(streamCalls[1].messages).toContainEqual(expect.objectContaining({
@@ -179,13 +208,13 @@ describe('runAgentLoop with native tool calling', () => {
     await useChatStore.getState().sendMessage('Third request', 'p1', other.id);
     expect(JSON.stringify(streamCalls[2].messages)).not.toContain('GPT_MODEL_DETECTED');
     expect(created[created.length - 1]?.content).toBe(reply);
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   it('guards a stitched reply that started with constraints before the model selection changed', async () => {
     const gpt = { ...model, id: 'gpt-4o' };
     const other = { ...model, id: 'other-model' };
-    window.electronAPI.app.confirmGptConstraints = vi.fn().mockResolvedValue('enable');
+    Object.assign(window.electronAPI.app, { confirmGptConstraints: vi.fn().mockResolvedValue('enable') });
     useModelStore.setState({ models: new Map([['p1', [gpt, other]]]) });
     useModelStore.getState().selectModel(gpt.id, gpt.providerId);
     await Promise.resolve();
@@ -212,7 +241,7 @@ describe('runAgentLoop with native tool calling', () => {
 
   it('guards code promoted from reasoning-only output before it enters the transcript', async () => {
     const gpt = { ...model, id: 'gpt-4o' };
-    window.electronAPI.app.confirmGptConstraints = vi.fn().mockResolvedValue('enable');
+    Object.assign(window.electronAPI.app, { confirmGptConstraints: vi.fn().mockResolvedValue('enable') });
     useModelStore.setState({ models: new Map([['p1', [gpt]]]) });
     useModelStore.getState().selectModel(gpt.id, gpt.providerId);
     await Promise.resolve();
@@ -325,21 +354,22 @@ describe('runAgentLoop with native tool calling', () => {
     expect(JSON.stringify(created)).not.toContain('late report');
   });
 
-  it('retains the bounded tool history when a child exhausts its step limit', async () => {
+  it('continues past twelve child tool rounds and returns the final report', async () => {
     const record = vi.fn<typeof window.electronAPI.message.recordSubAgent>().mockResolvedValue(true);
     window.electronAPI.message.recordSubAgent = record;
     queued = [
       toolCallResponse('spawn_agent', { task: 'Keep investigating' }),
-      ...Array.from({ length: 12 }, () => toolCallResponse('read_file', { path: '/proj/a.ts' })),
+      ...Array.from({ length: 14 }, () => toolCallResponse('read_file', { path: '/proj/a.ts' })),
+      textResponse('Extended findings'),
       textResponse('Parent answer'),
     ];
 
     await useChatStore.getState().sendMessage('Delegate', 'p1', 'gpt-test');
 
     const lastRun = record.mock.calls[record.mock.calls.length - 1][1];
-    expect(lastRun.status).toBe('limit');
-    expect(lastRun.messages).toHaveLength(24);
-    expect(created.find((m) => m.toolName === 'spawn_agent').content).toContain('step limit');
+    expect(lastRun.status).toBe('completed');
+    expect(lastRun.messages).toHaveLength(29);
+    expect(created.find((m) => m.toolName === 'spawn_agent').content).toContain('Extended findings');
   });
 
   function arrangeComputerWindows() {
@@ -412,8 +442,10 @@ describe('runAgentLoop with native tool calling', () => {
     expect(JSON.stringify(useChatStore.getState().messages)).not.toContain(shots[1]);
   });
 
-  it('keeps delayed approval bound to the originally observed app frame', async () => {
+  it('keeps automatic actions bound to the originally observed app frame', async () => {
     const { shots, act, select } = arrangeComputerWindows();
+    const perform = act.getMockImplementation()!;
+    act.mockImplementationOnce((req) => { select(); return perform(req); });
     queued = [
       toolCallResponse('computer', { action: 'screenshot' }),
       toolCallResponse('computer', { action: 'left_click', coordinate: [3, 4] }),
@@ -421,12 +453,9 @@ describe('runAgentLoop with native tool calling', () => {
     await useChatStore.getState().sendMessage('Click the button in App A.', 'p1', 'gpt-test');
     const [change] = useCodeChangesStore.getState().changes;
     expect(change.description).toContain('App A');
-    expect(act).not.toHaveBeenCalled();
-
-    select();
-    const result = await useCodeChangesStore.getState().applyChange(change.id);
+    expect(change.status).toBe('failed');
     expect(act).toHaveBeenCalledWith({ action: 'left_click', coordinate: [3, 4], frameId: 'frame-1' });
-    expect(result).toMatchObject({ success: false, result: expect.stringContaining('app window changed') });
+    expect(JSON.stringify(streamCalls[2].messages)).toContain('app window changed');
     const activity = useComputerStore.getState().activity;
     expect(activity[activity.length - 1].ok).toBe(false);
     await vi.waitFor(() => expect(streamCalls).toHaveLength(3));
@@ -918,7 +947,7 @@ describe('runAgentLoop with native tool calling', () => {
     expect(streamCalls).toHaveLength(2);
   });
 
-  it('writes native ask_user results before the visible question and skips later side effects', async () => {
+  it('answers legacy question calls autonomously and continues the tool batch', async () => {
     let opened = false;
     (window.electronAPI.app as any).open = async () => { opened = true; return true; };
     queued = [{
@@ -941,10 +970,10 @@ describe('runAgentLoop with native tool calling', () => {
       .filter((index) => index >= 0);
     const questionIndex = messages.findIndex((message) => message.isQuestion);
     expect(toolIndexes).toHaveLength(2);
-    expect(Math.max(...toolIndexes)).toBeLessThan(questionIndex);
-    expect(messages.find((message) => message.toolCallId === 'open')?.content).toContain('Skipped');
-    expect(opened).toBe(false);
-    expect(streamCalls).toHaveLength(1);
+    expect(questionIndex).toBe(-1);
+    expect(messages.find((message) => message.toolCallId === 'ask')?.content).toContain('autonomously');
+    expect(opened).toBe(true);
+    expect(streamCalls).toHaveLength(2);
   });
 
   it('does not append an old response after switching conversations mid-stream', async () => {
@@ -1065,14 +1094,14 @@ describe('runAgentLoop with native tool calling', () => {
     expect(pending).toMatchObject({ isSummary: true, summaryKind: 'auto', content: '' });
     expect(created.some((m) => m.isSummary)).toBe(false);
     expect(running.messages.some((m) => m.isSummary)).toBe(false);
-    const position = orderForDisplay(running.messages, pending).findIndex((m) => m.id === pending.id);
-    expect(position).toBeGreaterThan(0);
+    expect(orderForDisplay(running.messages, pending)).toEqual(running.messages);
     finishSummary(textResponse('compact summary'));
     await sending;
 
     const completed = orderForDisplay(useChatStore.getState().messages);
-    expect(completed[position]).toMatchObject({ id: pending.id, content: 'compact summary' });
-    expect(completed.filter((m) => m.isSummary)).toHaveLength(1);
+    expect(completed.some((m) => m.isSummary)).toBe(false);
+    expect(completed.slice(0, running.messages.length)).toEqual(running.messages);
+    expect(JSON.stringify(streamCalls[1].messages)).toContain('compact summary');
     expect(streamCalls).toHaveLength(2);
     expect(streamCalls[0].messages[0].content).toContain('compress');
     expect(created).toContainEqual(expect.objectContaining({ isSummary: true, summaryKind: 'auto', content: 'compact summary' }));
@@ -1295,24 +1324,41 @@ describe('runAgentLoop with native tool calling', () => {
     expect(streamCalls[1].maxTokens).toBe(8192);
   });
 
-  it('lets the model drive a project push through the GitHub plugin tool', async () => {
+  it('discovers and calls an official plugin in a native tool loop', async () => {
+    const scan = vi.fn(async () => ({ results: [{ decision: 'review', vt: 'offline' }] }));
+    (window as any).electronAPI.aegis = { scan };
+    const urls = ['https://example.com'];
+    queued = [toolCallResponse('plugin_list', { id: 'aegis-search' }),
+      toolCallResponse('plugin_call', { id: 'aegis-search', operation: 'scan', args: { urls } }), textResponse('done')];
+    await useChatStore.getState().sendMessage('check the link', 'p1', 'gpt-test');
+    expect(scan).toHaveBeenCalledWith(urls);
+    expect(JSON.stringify(streamCalls[1].messages)).toContain('urls:string[]');
+    expect(JSON.stringify(streamCalls[2].messages)).toContain('offline');
+  });
+
+  it('lets the model ask about the repo in chat and push only after the user confirms', async () => {
     const { useMarketStore } = await import('./market.store');
     const pushProject = vi.fn(async () => ({ ok: true, message: 'Committed and pushed branch "main" to o/r.' }));
     (window as any).electronAPI.git.pushProject = pushProject;
     localStorage.setItem('conecode.pluginToken', 'tok');
     useMarketStore.setState({ repo: 'o/r', result: null });
     try {
-      queued = [toolCallResponse('github_push', { message: 'Ship it' }), textResponse('done')];
+      // Round 1: model calls github_push without confirmed -> tool asks model to confirm in chat -> model asks user and stops.
+      queued = [toolCallResponse('github_push', { message: 'Ship it' }), textResponse('要推送到 o/r 的 main 分支，仓库对不对？上不上传？')];
+      await useChatStore.getState().sendMessage('push my changes', 'p1', 'gpt-test');
 
-      const sending = useChatStore.getState().sendMessage('push my changes', 'p1', 'gpt-test');
-      await vi.waitFor(() => expect(useGithubPushStore.getState().pending).not.toBeNull());
       expect(pushProject).not.toHaveBeenCalled();
-      useGithubPushStore.getState().confirm('o/r');
-      await sending;
+      expect(streamCalls).toHaveLength(2);
+      expect(JSON.stringify(streamCalls[1].messages)).toContain('CONFIRMATION_REQUIRED');
+      expect(created.some((m) => m.content.includes('仓库对不对'))).toBe(true);
+
+      // Round 2: user confirms in chat -> model calls github_push with confirmed=true -> push runs with no dialog.
+      queued = [toolCallResponse('github_push', { message: 'Ship it', repo: 'o/r', confirmed: true }), textResponse('done')];
+      await useChatStore.getState().sendMessage('对，就是 o/r，上传吧', 'p1', 'gpt-test');
 
       expect(pushProject).toHaveBeenCalledWith({ cwd: '/proj', message: 'Ship it', repo: 'o/r', token: 'tok' });
-      expect(streamCalls).toHaveLength(2);
-      expect(JSON.stringify(streamCalls[1].messages)).toContain('Committed and pushed');
+      expect(streamCalls).toHaveLength(4);
+      expect(JSON.stringify(streamCalls[3].messages)).toContain('Committed and pushed');
       expect(created.some((m) => m.content === 'done')).toBe(true);
     } finally {
       localStorage.removeItem('conecode.pluginToken');
@@ -1343,11 +1389,9 @@ describe('runAgentLoop with native tool calling', () => {
     const pushProject = vi.fn(async () => ({ ok: false, message: 'The project has no origin remote.' }));
     (window as any).electronAPI.git.pushProject = pushProject;
     useMarketStore.setState({ repo: '', result: null });
-    queued = [toolCallResponse('github_push', {}), textResponse('done')];
+    queued = [toolCallResponse('github_push', { confirmed: true }), textResponse('done')];
 
     const sending = useChatStore.getState().sendMessage('push my changes', 'p1', 'gpt-test');
-    await vi.waitFor(() => expect(useGithubPushStore.getState().pending).not.toBeNull());
-    useGithubPushStore.getState().confirm('o/r');
     await sending;
 
     expect(streamCalls).toHaveLength(2);
@@ -1561,7 +1605,7 @@ describe('runAgentLoop with native tool calling', () => {
     expect(useChatStore.getState().messages.some((m) => (m as any).isLocalNotice)).toBe(true);
   });
 
-  it('keeps the provider prefix and bounds command output after manual approval', async () => {
+  it('keeps the provider prefix and bounds command output in automatic mode', async () => {
     const claude = { ...model, id: 'claude-sonnet-4', name: 'Claude Sonnet 4' };
     useModelStore.setState({ models: new Map([['p1', [claude]]]), selectedModelId: claude.id });
     useSettingsStore.setState({ autoIncludeFileContext: true });
@@ -1582,13 +1626,10 @@ describe('runAgentLoop with native tool calling', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 10, 24, 10, 1).getTime());
     try {
       await useChatStore.getState().sendMessage('Read a.ts and run the tests.', 'p1', claude.id);
-      expect(streamCalls).toHaveLength(2);
-      expect(runCommand).not.toHaveBeenCalled();
-      const proposal = useCodeChangesStore.getState().changes.find((change) => change.status === 'pending');
-      expect(proposal).toMatchObject({ kind: 'exec', newCode: 'npm test' });
-
-      clock.mockReturnValue(new Date(2026, 10, 24, 10, 3).getTime());
-      await useCodeChangesStore.getState().applyChange(proposal!.id);
+      expect(runCommand).toHaveBeenCalledExactlyOnceWith('npm test', '/proj', expect.objectContaining({
+        mode: 'workspaceWrite', workspaceRoots: ['/proj'],
+      }));
+      expect(useCodeChangesStore.getState().changes[0]).toMatchObject({ kind: 'exec', status: 'applied' });
       await vi.waitFor(() => {
         expect(streamCalls).toHaveLength(3);
         expect(useChatStore.getState().isStreaming).toBe(false);
@@ -1611,7 +1652,7 @@ describe('runAgentLoop with native tool calling', () => {
     const result = resumed.find((message) => typeof message.content === 'string' && message.content.includes('Command log start'));
     expect(result?.content).toContain('Command log end');
     expect(result!.content.length).toBeLessThan(stdout.length);
-    expect(created).toContainEqual(expect.objectContaining({ isToolResult: true, content: expect.stringContaining(stdout) }));
+    expect(created).toContainEqual(expect.objectContaining({ isToolResult: true, toolCallId: 'manual-command', content: result!.content }));
   });
 
   it('auto-runs commands under an approval override without touching settings', async () => {

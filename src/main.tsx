@@ -19,6 +19,19 @@ async function mount() {
   const { default: Component } = isScreenshotWindowHash(window.location.hash)
     ? await import('./components/screenshot/ScreenshotWindowRoot')
     : await import('./App');
+  if (!isScreenshotWindowHash(window.location.hash)) {
+    // Resolve startup-only changes before the composer acquires focus.
+    const { startup, classicMode } = await import('./stores/blocks.store');
+    window.addEventListener('keydown', event => {
+      if (event.isTrusted && (event.metaKey || event.ctrlKey) && event.shiftKey && event.code === 'F10') {
+        event.preventDefault();
+        classicMode(true);
+        // A render failure may have already unmounted the shell.
+        if (!document.getElementById('root')?.firstElementChild) window.location.reload();
+      }
+    }, true);
+    await startup(() => !document.querySelector('dialog[open],[aria-modal=true],:active') && document.activeElement === document.body);
+  }
   root.render(<React.StrictMode><Component /></React.StrictMode>);
 }
 

@@ -62,9 +62,11 @@ describe('runGithubReleaseText', () => {
     expect(text).toContain('release tag is required');
   });
 
-  it('auto-detects installers in the build output and opens the review dialog', async () => {
+  it('asks in chat to confirm repo and upload before publishing, then publishes after confirmed=true', async () => {
+    const publishRelease = vi.fn().mockResolvedValue({ ok: true, message: 'published', url: 'https://github.com/owner/repo/releases/tag/v1.0.0' });
     (globalThis as any).window = {
       electronAPI: {
+        git: { publishRelease },
         fs: {
           readDir: vi.fn().mockImplementation((dir: string) =>
             dir.endsWith('/dist')
@@ -76,17 +78,47 @@ describe('runGithubReleaseText', () => {
         },
       },
     };
-    const done = runGithubReleaseText({ tag: 'v1.0.0', notes: 'changes' });
-    await vi.waitFor(() => expect(useGithubReleaseStore.getState().pending).not.toBeNull());
-    expect(useGithubReleaseStore.getState().pending).toMatchObject({
+    // First pass: no upload, just a chat confirmation prompt for the model.
+    const askText = await runGithubReleaseText({ tag: 'v1.0.0', notes: 'changes' });
+    expect(askText).toContain('CONFIRMATION_REQUIRED');
+    expect(askText).toContain('owner/repo');
+    expect(askText).toContain('/proj/release/app-1.0.0.dmg');
+    expect(publishRelease).not.toHaveBeenCalled();
+
+    const done = runGithubReleaseText({ tag: 'v1.0.0', notes: 'changes', confirmed: true }, '/proj', { conversationId: 'conv-1' });
+    expect(await done).toContain('published');
+    expect(publishRelease.mock.calls[0][0]).toMatchObject({
       repo: 'owner/repo',
       tag: 'v1.0.0',
       name: 'v1.0.0',
       target: 'main',
       files: ['/proj/release/app-1.0.0.dmg'],
     });
-    useGithubReleaseStore.getState().cancel();
-    expect(await done).toContain('cancelled');
+    expect(useGithubReleaseStore.getState().pending).toBeNull();
+    expect(useGithubReleaseStore.getState().progress).toMatchObject({
+      percent: 100, status: 'done', conversationId: 'conv-1', repo: 'owner/repo', tag: 'v1.0.0',
+    });
+  });
+
+  it('publishes progress events from main into release progress state for the chat bar', async () => {
+    let emit: ((event: any) => void) | undefined;
+    const unsubscribe = vi.fn();
+    (globalThis as any).window = {
+      electronAPI: {
+        git: {
+          onReleaseProgress: (cb: (event: any) => void) => { emit = cb; return unsubscribe; },
+          publishRelease: vi.fn().mockImplementation(async () => {
+            emit?.({ percent: 45, stage: 'upload', status: 'running', message: 'Uploading app.dmg', fileName: 'app.dmg', fileIndex: 1, fileCount: 2, doneFiles: 0 });
+            expect(useGithubReleaseStore.getState().progress).toMatchObject({ percent: 45, fileName: 'app.dmg', status: 'running' });
+            return { ok: true, message: 'published', url: 'https://x' };
+          }),
+        },
+      },
+    };
+    const outcome = await useGithubReleaseStore.getState().publish({ repo: 'owner/repo', tag: 'v2.0.0', files: ['/p/app.dmg'] });
+    expect(outcome.ok).toBe(true);
+    expect(useGithubReleaseStore.getState().progress).toMatchObject({ percent: 100, status: 'done', stage: 'done', message: 'published', url: 'https://x' });
+    expect(unsubscribe).toHaveBeenCalled();
   });
 
   it('reports when no installer can be found', async () => {

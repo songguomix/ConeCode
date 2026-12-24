@@ -2,7 +2,7 @@
 // step, no deps) so it is always present inside the packaged main bundle. It
 // mirrors the desktop ConeCode chat (Codex dark theme) but at mobile
 // proportions: full-width bubbles, an off-canvas conversation drawer, a sticky
-// approvals/todos strip, and a bottom composer with safe-area insets.
+// todos strip, and a bottom composer with safe-area insets.
 //
 // IMPORTANT: this whole document is returned from a template literal, so the
 // embedded JS/CSS must contain NO raw backtick characters. Triple-backtick code
@@ -59,7 +59,7 @@ export function getMobileClientHtml(): string {
   .cursor{display:inline-block;width:7px;height:15px;background:var(--accent);
     margin-left:2px;vertical-align:-2px;animation:blink 1s steps(2) infinite}
   @keyframes blink{50%{opacity:0}}
-  /* Sticky panels (todos + approvals) */
+  /* Sticky panels (todos) */
   #panels{flex:none}
   #panels:empty{display:none}
   .todos{background:var(--bg-1);border-top:1px solid var(--border);padding:8px 14px;max-height:30vh;overflow-y:auto}
@@ -157,7 +157,7 @@ export function getMobileClientHtml(): string {
     edit_file:'Edit', create_file:'Create', create_dir:'Make dir', delete:'Delete',
     rename:'Rename', copy:'Copy', exec:'Run', open_app:'Open app', open_path:'Open',
     system_info:'System', web_fetch:'Fetch', web_search:'Web search', mcp_call:'MCP',
-    update_todos:'Plan', ask_user:'Question', spawn_agent:'Sub-agent', git_status:'Git status', git_diff:'Git diff'
+    update_todos:'Plan', spawn_agent:'Sub-agent', git_status:'Git status', git_diff:'Git diff'
   };
 
   function esc(s){
@@ -280,22 +280,6 @@ export function getMobileClientHtml(): string {
       }
       html += '</div>';
     }
-    var pending = (state.changes || []).filter(function(c){ return c.status === 'pending'; });
-    var bulk = pending.filter(function(c){ return c.kind !== 'exec'; });
-    if (pending.length){
-      html += '<div class="changes">';
-      if (bulk.length > 1)
-        html += '<div class="chg-all"><button class="btn ok" onclick="approveAll()">Approve files (' + bulk.length + ')</button><button class="btn no" onclick="rejectAll()">Reject files</button></div>';
-      for (var j=0;j<pending.length;j++){
-        var c = pending[j];
-        var label = c.filePath === '[Command]' ? c.newCode : fileName(c.filePath);
-        var kind = c.kind === 'exec' ? 'Run' : (c.kind || 'edit');
-        html += '<div class="chg"><div class="chg-h"><span class="chg-kind">' + esc(kind) + '</span><span class="chg-name">' + esc(String(label)) + '</span></div>'
-              + '<div class="chg-btns"><button class="btn ok" onclick="approve(\\'' + c.id + '\\')">Approve</button>'
-              + '<button class="btn no" onclick="reject(\\'' + c.id + '\\')">Reject</button></div></div>';
-      }
-      html += '</div>';
-    }
     return html;
   }
 
@@ -336,10 +320,6 @@ export function getMobileClientHtml(): string {
   };
   window.switchConv = function(id){ cmd({type:'switchConversation', id:id}); window.toggleDrawer(false); };
   window.newChat = function(){ cmd({type:'newConversation'}); window.toggleDrawer(false); };
-  window.approve = function(id){ cmd({type:'approve', id:id}); };
-  window.reject = function(id){ cmd({type:'reject', id:id}); };
-  window.approveAll = function(){ cmd({type:'approveAll'}); };
-  window.rejectAll = function(){ cmd({type:'rejectAll'}); };
   window.onSend = function(){
     if (state && state.isStreaming){ cmd({type:'stop'}); return; }
     var text = taEl.value.trim();
