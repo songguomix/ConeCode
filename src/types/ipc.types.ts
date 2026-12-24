@@ -216,6 +216,8 @@ export interface ElectronAPI {
     githubStatus?: (repo?: string) => Promise<{ state: import('./github.types').GithubAccountStatus['state']; login?: string; repo?: string }>;
     githubPull?: (options: { repo: string; path: string; branch?: string }) => Promise<{ ok: boolean; error?: string; content?: string; sha?: string; url?: string; branch?: string }>;
     githubPush?: (options: { repo: string; path: string; branch?: string; content: string; message?: string; sha?: string }) => Promise<{ ok: boolean; error?: string; sha?: string; url?: string; branch?: string }>;
+    onBeforeClose?: (callback: () => void) => () => void;
+    autoSaveComplete?: () => void;
   };
   free: {
     status: () => Promise<import('../core/providers/free.adapter').FreeCatalog>;
