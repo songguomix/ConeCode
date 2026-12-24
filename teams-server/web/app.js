@@ -170,8 +170,7 @@
   function accountRailHtml() {
     return `
       <aside class="account-rail">
-        <div class="account-rail-brand">${brandMarkHtml()}<span class="serif-brand">Teams</span></div>
-        <div class="account-rail-mark">TEAMS</div>
+        <div class="account-rail-brand">${brandMarkHtml()}</div>
       </aside>`;
   }
 
@@ -194,7 +193,6 @@
           <header class="account-topbar"><span aria-hidden="true"></span><button type="button" class="icon-btn account-theme-btn" data-action="toggle-theme" aria-label="切换深浅色主题" title="切换主题">${ICONS.sun}</button></header>
           <div class="account-simple-content">
             <section class="account-simple-copy">
-              <div class="account-kicker"><span class="kicker-dot"></span>TEAMS</div>
               <h1>登录你的工作区。</h1>
               <p>使用一个账号，进入桌面端继续工作。</p>
             </section>
@@ -346,7 +344,7 @@
       <div class="shell">
         <aside class="sidebar${state.mobileNavOpen ? ' open' : ''}" id="sidebar" aria-label="工作区导航">
           <div class="sidebar-head">
-            <div class="sidebar-brand">${brandMarkHtml()}<span class="serif-brand">Teams</span></div>
+            <div class="sidebar-brand">${brandMarkHtml()}</div>
             <button type="button" class="icon-btn sidebar-close" data-action="close-mobile-nav" aria-label="关闭侧栏">${ICONS.close}</button>
           </div>
           <nav class="sidebar-nav" id="sidebar-nav"></nav>
@@ -897,15 +895,14 @@
           <header class="account-topbar"><span aria-hidden="true"></span><button type="button" class="icon-btn account-theme-btn" data-action="toggle-theme" aria-label="切换深浅色主题" title="切换主题">${ICONS.sun}</button></header>
           <div class="account-simple-content">
             <section class="account-simple-copy">
-              <div class="account-kicker"><span class="kicker-dot success"></span>TEAMS</div>
               <h1>工作区已准备好。</h1>
-              <p>回到桌面端，继续处理你的 Teams 工作。</p>
+              <p>回到桌面端，继续处理你的工作。</p>
               <div class="signed-in-summary"><div class="signed-in-avatar">${esc(initials(user.name))}</div><div><strong>${esc(user.name)}</strong><span>${esc(user.email)}</span></div></div>
             </section>
             <section class="account-auth-column">
               <div class="auth-card account-card account-auth-card">
                 <h2>回到桌面端</h2>
-                <div class="account-check-list"><div><span>✓</span><span>账号授权有效</span></div><div><span>✓</span><span>Teams 控制台在桌面端使用</span></div></div>
+                <div class="account-check-list"><div><span>✓</span><span>账号授权有效</span></div><div><span>✓</span><span>控制台在桌面端使用</span></div></div>
                 <button type="button" class="btn btn-primary btn-lg btn-block" data-action="desktop-help">打开桌面端</button>
                 <button type="button" class="btn btn-ghost btn-block" data-action="logout">退出登录</button>
               </div>
@@ -972,7 +969,7 @@
         void logout();
         break;
       case 'desktop-help':
-        toast('请切回已安装的桌面软件继续使用 Teams');
+        toast('请切回已安装的桌面软件继续使用');
         break;
       case 'select-ws':
         state.activeWsId = target.dataset.wsId || 'all';
