@@ -9,7 +9,6 @@ import { initRemoteBridge } from './core/remote/bridge';
 import { useFreeStore } from './stores/free.store';
 import { useUpdateStore } from './stores/update.store';
 import { useComputerStore } from './stores/computer.store';
-import { autoSaveEnterpriseWorkspace } from './components/home/enterpriseAutoSave';
 
 export default function App() {
   const fetchProviders = useProviderStore((s) => s.fetchProviders);
@@ -121,15 +120,6 @@ export default function App() {
       window.removeEventListener('unhandledrejection', onUnhandledRejection);
       stopShotResult?.();
     };
-  }, []);
-
-  useEffect(() => {
-    const register = window.electronAPI.enterprise?.onBeforeClose;
-    const complete = window.electronAPI.enterprise?.autoSaveComplete;
-    if (!register || !complete) return undefined;
-    return register(() => {
-      void autoSaveEnterpriseWorkspace().catch(() => {}).finally(() => complete());
-    });
   }, []);
 
   useEffect(() => useBackgroundStore.getState().init(backgroundReady.current), []);

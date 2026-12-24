@@ -12,12 +12,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     githubStatus: (repo?: string) => ipcRenderer.invoke('enterprise:github-status', repo),
     githubPull: (options: { repo: string; path: string; branch?: string }) => ipcRenderer.invoke('enterprise:github-pull', options),
     githubPush: (options: { repo: string; path: string; branch?: string; content: string; message?: string; sha?: string }) => ipcRenderer.invoke('enterprise:github-push', options),
-    onBeforeClose: (callback: () => void) => {
-      const listener = () => callback();
-      ipcRenderer.on('enterprise:auto-save-before-close', listener);
-      return () => ipcRenderer.removeListener('enterprise:auto-save-before-close', listener);
-    },
-    autoSaveComplete: () => ipcRenderer.send('enterprise:auto-save-complete'),
   },
   aegis: { testKey: (key: string) => ipcRenderer.invoke('aegis:test-key', key), hasKey: () => ipcRenderer.invoke('aegis:has-key'), setKey: (key: string) => ipcRenderer.invoke('aegis:set-key', key), scan: (urls: string[]) => ipcRenderer.invoke('aegis:scan', urls) },
   free: {

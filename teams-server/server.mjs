@@ -13,13 +13,6 @@ const DATA_FILE = process.env.TEAMS_DATA_FILE || '/var/lib/conecode-teams/data.j
 const ADMIN_EMAIL = (process.env.TEAMS_ADMIN_EMAIL || '').trim().toLowerCase();
 const ADMIN_PASSWORD = process.env.TEAMS_ADMIN_PASSWORD || '';
 const TOKEN_TTL_MS = Number(process.env.TEAMS_TOKEN_TTL_SECONDS || 30 * 24 * 3600) * 1000;
-const GITHUB_CLIENT_ID = (process.env.GITHUB_CLIENT_ID || '').trim();
-const GITHUB_CLIENT_SECRET = (process.env.GITHUB_CLIENT_SECRET || '').trim();
-const GITHUB_REDIRECT_URI = (process.env.GITHUB_OAUTH_REDIRECT_URI || `${PUBLIC_URL}/api/auth/github/callback`).trim();
-const GITHUB_TOKEN_KEY = crypto.createHash('sha256')
-  .update(process.env.TEAMS_GITHUB_TOKEN_KEY || ADMIN_PASSWORD || `${PUBLIC_URL}:github-token-key`)
-  .digest();
-const githubOauthStates = new Map();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const STATUSES = new Set(['todo', 'doing', 'review', 'done']);
@@ -30,10 +23,9 @@ const emptyDb = () => ({
   sessions: {},
   workspaces: {},
   tasks: {},
-  models: {},
-  assignments: {},
-  // Connector records contain provider metadata. GitHub OAuth access tokens
-  // are stored separately on each user as encrypted ciphertext.
+  // Connector records contain only provider metadata. OAuth refresh tokens and
+  // GitHub PATs stay in the user's desktop safe-storage or a managed secret
+  // vault and are never persisted in this file.
   connectors: {},
   deletedTasks: {},
   deletedWorkspaces: {},
@@ -48,30 +40,6 @@ function loadDb() {
   } catch {
     return emptyDb();
   }
-}
-
-function encryptGithubToken(token) {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', GITHUB_TOKEN_KEY, iv);
-  const ciphertext = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
-  return [iv, cipher.getAuthTag(), ciphertext].map((part) => part.toString('base64url')).join('.');
-}
-
-function decryptGithubToken(value) {
-  if (typeof value !== 'string') return '';
-  const [ivRaw, tagRaw, ciphertextRaw] = value.split('.');
-  if (!ivRaw || !tagRaw || !ciphertextRaw) return '';
-  try {
-    const decipher = crypto.createDecipheriv('aes-256-gcm', GITHUB_TOKEN_KEY, Buffer.from(ivRaw, 'base64url'));
-    decipher.setAuthTag(Buffer.from(tagRaw, 'base64url'));
-    return Buffer.concat([decipher.update(Buffer.from(ciphertextRaw, 'base64url')), decipher.final()]).toString('utf8');
-  } catch {
-    return '';
-  }
-}
-
-function githubTokenForUser(user) {
-  return decryptGithubToken(user.githubTokenEncrypted);
 }
 
 let db = loadDb();
@@ -100,26 +68,7 @@ function verifyPassword(user, password) {
 }
 
 function publicUser(u) {
-  return {
-    id: u.id,
-    email: u.email,
-    name: u.name,
-    role: u.role || 'member',
-    ...(u.githubLogin ? { githubLogin: u.githubLogin } : {}),
-  };
-}
-
-function publicModel(model) {
-  return {
-    id: model.id,
-    name: model.name,
-    provider: model.provider,
-    model: model.model,
-    endpoint: model.endpoint || '',
-    enabled: model.enabled !== false,
-    assignedUserIds: Array.isArray(model.assignedUserIds) ? model.assignedUserIds : [],
-    updatedAt: model.updatedAt || 0,
-  };
+  return { id: u.id, email: u.email, name: u.name, role: u.role || 'member' };
 }
 
 function publicWorkspace(ws, uid) {
@@ -291,9 +240,6 @@ function snapshotFor(user) {
     connectors: Object.values(db.connectors || {})
       .filter((connector) => connector && connector.ownerId === user.id)
       .map(publicConnector),
-    models: Object.values(db.models || {})
-      .filter((model) => model && model.enabled !== false && (!Array.isArray(model.assignedUserIds) || !model.assignedUserIds.length || model.assignedUserIds.includes(user.id)))
-      .map(publicModel),
     deletedIds,
     deletedWorkspaceIds,
     revision: db.revision,
@@ -371,122 +317,12 @@ function sanitizeTask(raw, fallbackWorkspaceId, now) {
     title,
     prompt: typeof raw.prompt === 'string' ? raw.prompt.slice(0, 50000) : title,
     assignee: typeof raw.assignee === 'string' ? raw.assignee.slice(0, 80) : '',
-    assigneeId: typeof raw.assigneeId === 'string' ? raw.assigneeId.slice(0, 120) : '',
-    assignmentPrompt: typeof raw.assignmentPrompt === 'string' ? raw.assignmentPrompt.slice(0, 50000) : '',
     functionName: typeof raw.functionName === 'string' ? raw.functionName.slice(0, 80) : '',
     status,
     priority,
     workspaceId: fallbackWorkspaceId,
     updatedAt: ts,
   };
-}
-
-function githubConfigured() {
-  return Boolean(GITHUB_CLIENT_ID && GITHUB_CLIENT_SECRET);
-}
-
-function safeReturnPath(raw) {
-  if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return '/';
-  return raw.slice(0, 300);
-}
-
-function githubRepoPath(repo, filePath) {
-  const cleanRepo = typeof repo === 'string' ? repo.trim() : '';
-  const cleanPath = typeof filePath === 'string' ? filePath.trim().replace(/^\/+/, '') : '';
-  if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(cleanRepo)) return null;
-  if (!cleanPath || cleanPath.length > 400 || cleanPath.split('/').some((part) => !part || part === '.' || part === '..')) return null;
-  return { repo: cleanRepo, path: cleanPath };
-}
-
-function githubApiHeaders(token, json = false) {
-  return {
-    Accept: 'application/vnd.github+json',
-    Authorization: `Bearer ${token}`,
-    'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'ConeCode-Teams',
-    ...(json ? { 'Content-Type': 'application/json' } : {}),
-  };
-}
-
-async function githubApi(user, endpoint, init = {}) {
-  const token = githubTokenForUser(user);
-  if (!token) throw Object.assign(new Error('请先连接 GitHub 账号'), { status: 401 });
-  const response = await fetch(`https://api.github.com${endpoint}`, {
-    ...init,
-    headers: { ...githubApiHeaders(token, Boolean(init.body)), ...(init.headers || {}) },
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(typeof data?.message === 'string' ? data.message : `GitHub 请求失败（HTTP ${response.status}）`);
-    error.status = response.status === 404 ? 404 : response.status === 401 ? 401 : response.status === 403 ? 403 : 502;
-    throw error;
-  }
-  return data;
-}
-
-async function exchangeGithubCode(code) {
-  const response = await fetch('https://github.com/login/oauth/access_token', {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ client_id: GITHUB_CLIENT_ID, client_secret: GITHUB_CLIENT_SECRET, code, redirect_uri: GITHUB_REDIRECT_URI }),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || typeof data.access_token !== 'string') throw new Error(data.error_description || 'GitHub 登录授权失败');
-  return data.access_token;
-}
-
-async function githubIdentity(token) {
-  const headers = githubApiHeaders(token);
-  const profileResponse = await fetch('https://api.github.com/user', { headers });
-  const profile = await profileResponse.json().catch(() => ({}));
-  if (!profileResponse.ok || !profile?.id || !profile?.login) throw new Error('无法读取 GitHub 账号信息');
-  let email = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : '';
-  if (!EMAIL_RE.test(email)) {
-    const emailsResponse = await fetch('https://api.github.com/user/emails', { headers });
-    const emails = await emailsResponse.json().catch(() => []);
-    if (emailsResponse.ok && Array.isArray(emails)) {
-      const primary = emails.find((entry) => entry && entry.primary && entry.verified && EMAIL_RE.test(entry.email || ''));
-      email = primary?.email?.trim().toLowerCase() || '';
-    }
-  }
-  if (!EMAIL_RE.test(email)) email = `${profile.login}@users.noreply.github.com`;
-  return { id: String(profile.id), login: String(profile.login), name: String(profile.name || profile.login).slice(0, 50), email };
-}
-
-function upsertGithubUser(identity, token) {
-  const existing = Object.values(db.users).find((entry) => entry && entry.githubId === identity.id) || db.users[identity.email];
-  const ts = nowMs();
-  if (existing) {
-    const oldEmail = existing.email;
-    existing.email = identity.email;
-    existing.name = identity.name || existing.name;
-    existing.githubId = identity.id;
-    existing.githubLogin = identity.login;
-    existing.githubTokenEncrypted = encryptGithubToken(token);
-    if (oldEmail !== existing.email && db.users[oldEmail] === existing) delete db.users[oldEmail];
-    db.users[existing.email] = existing;
-    return existing;
-  }
-  const user = {
-    id: userIdForEmail(identity.email),
-    email: identity.email,
-    name: identity.name,
-    role: ADMIN_EMAIL && identity.email === ADMIN_EMAIL ? 'admin' : 'member',
-    githubId: identity.id,
-    githubLogin: identity.login,
-    githubTokenEncrypted: encryptGithubToken(token),
-    createdAt: ts,
-  };
-  db.users[user.email] = user;
-  return user;
-}
-
-function requireAdmin(user, res, origin) {
-  if (user.role !== 'admin') {
-    sendJson(res, 403, { ok: false, error: '只有团队管理员可以执行此操作' }, origin);
-    return false;
-  }
-  return true;
 }
 
 async function handleApi(req, res, url) {
@@ -550,43 +386,6 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true, token, email, user: publicUser(user) }, origin, { 'Set-Cookie': sessionCookieHeader(req, token, Math.floor(TOKEN_TTL_MS / 1000)) });
   }
 
-  if (method === 'GET' && url.pathname === '/api/auth/github/start') {
-    if (!githubConfigured()) return sendJson(res, 503, { ok: false, error: '服务端尚未配置 GitHub OAuth' }, origin);
-    const state = crypto.randomBytes(24).toString('hex');
-    githubOauthStates.set(state, { returnTo: safeReturnPath(url.searchParams.get('return_to') || '/'), expiresAt: nowMs() + 10 * 60_000 });
-    const query = new URLSearchParams({ client_id: GITHUB_CLIENT_ID, redirect_uri: GITHUB_REDIRECT_URI, scope: 'read:user user:email repo', state });
-    res.writeHead(302, { Location: `https://github.com/login/oauth/authorize?${query}` });
-    return res.end();
-  }
-
-  if (method === 'GET' && url.pathname === '/api/auth/github/callback') {
-    const state = url.searchParams.get('state') || '';
-    const stateEntry = githubOauthStates.get(state);
-    githubOauthStates.delete(state);
-    if (!stateEntry || stateEntry.expiresAt < nowMs()) return sendJson(res, 400, { ok: false, error: 'GitHub 登录状态已过期，请重新开始登录' }, origin);
-    if (url.searchParams.get('error')) return sendJson(res, 401, { ok: false, error: 'GitHub 登录被取消' }, origin);
-    try {
-      const token = await exchangeGithubCode(url.searchParams.get('code') || '');
-      const identity = await githubIdentity(token);
-      const user = upsertGithubUser(identity, token);
-      createPersonalWorkspace(user);
-      resolvePendingInvites(user);
-      db.revision++;
-      const session = createSession(user);
-      await persistSoon();
-      const target = stateEntry.returnTo || '/';
-      res.writeHead(302, {
-        Location: `${target}${target.includes('?') ? '&' : '?'}github=connected`,
-        'Set-Cookie': sessionCookieHeader(req, session, Math.floor(TOKEN_TTL_MS / 1000)),
-      });
-      return res.end();
-    } catch (error) {
-      const target = stateEntry.returnTo || '/';
-      res.writeHead(302, { Location: `${target}${target.includes('?') ? '&' : '?'}github=error` });
-      return res.end();
-    }
-  }
-
   // Everything below requires a valid Bearer token.
   const user = getAuthUser(req);
   if (!user) return sendJson(res, 401, { ok: false, error: '未授权或登录已过期，请重新登录' }, origin);
@@ -606,118 +405,8 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true }, origin, { 'Set-Cookie': sessionCookieHeader(req, '', 0) });
   }
 
-  if (method === 'GET' && url.pathname === '/api/github/status') {
-    return sendJson(res, 200, { ok: true, connected: Boolean(githubTokenForUser(user)), login: user.githubLogin || '' }, origin);
-  }
-
-  if (method === 'GET' && url.pathname === '/api/github/repos') {
-    try {
-      const repos = await githubApi(user, '/user/repos?per_page=100&sort=updated&direction=desc');
-      return sendJson(res, 200, {
-        ok: true,
-        repos: Array.isArray(repos) ? repos.map((repo) => ({ fullName: repo.full_name, name: repo.name, private: !!repo.private, defaultBranch: repo.default_branch || 'main', updatedAt: repo.updated_at || 0 })).filter((repo) => typeof repo.fullName === 'string') : [],
-      }, origin);
-    } catch (error) {
-      return sendJson(res, Number(error?.status) || 502, { ok: false, error: error?.message || '无法读取 GitHub 仓库' }, origin);
-    }
-  }
-
-  if ((method === 'GET' || method === 'POST') && url.pathname === '/api/github/workspace') {
-    let body = {};
-    if (method === 'POST') body = await readJsonBody(req, 8 * 1024 * 1024);
-    const repo = method === 'GET' ? url.searchParams.get('repo') : body.repo;
-    const filePath = method === 'GET' ? url.searchParams.get('path') : body.path;
-    const ref = method === 'GET' ? url.searchParams.get('branch') : body.branch;
-    const target = githubRepoPath(repo, filePath || '.conecode/workspace.json');
-    if (!target) return sendJson(res, 400, { ok: false, error: '请输入有效的 GitHub 仓库和文件路径' }, origin);
-    const endpoint = `/repos/${target.repo}/contents/${target.path.split('/').map(encodeURIComponent).join('/')}${ref ? `?ref=${encodeURIComponent(String(ref).slice(0, 120))}` : ''}`;
-    try {
-      if (method === 'GET') {
-        const file = await githubApi(user, endpoint);
-        if (file?.type !== 'file' || typeof file.content !== 'string') return sendJson(res, 400, { ok: false, error: 'GitHub 工作区文件不是普通文件' }, origin);
-        return sendJson(res, 200, { ok: true, repo: target.repo, path: target.path, branch: ref || '', sha: file.sha, url: file.html_url, content: Buffer.from(file.content.replace(/\s/g, ''), 'base64').toString('utf8') }, origin);
-      }
-      if (typeof body.content !== 'string' || body.content.length > 8 * 1024 * 1024) return sendJson(res, 413, { ok: false, error: '工作区文件为空或超过 GitHub 8 MB 限制' }, origin);
-      let sha = typeof body.sha === 'string' ? body.sha : '';
-      if (!sha) {
-        try {
-          const existing = await githubApi(user, endpoint);
-          sha = typeof existing?.sha === 'string' ? existing.sha : '';
-        } catch (error) {
-          if (error?.status !== 404) throw error;
-        }
-      }
-      const result = await githubApi(user, `/repos/${target.repo}/contents/${target.path.split('/').map(encodeURIComponent).join('/')}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          message: typeof body.message === 'string' && body.message.trim() ? body.message.trim().slice(0, 200) : 'Update ConeCode Teams workspace',
-          content: Buffer.from(body.content, 'utf8').toString('base64'),
-          ...(ref ? { branch: String(ref).slice(0, 120) } : {}),
-          ...(sha ? { sha } : {}),
-        }),
-      });
-      return sendJson(res, 200, { ok: true, repo: target.repo, path: target.path, branch: ref || '', sha: result?.content?.sha, url: result?.content?.html_url }, origin);
-    } catch (error) {
-      return sendJson(res, Number(error?.status) || 502, { ok: false, error: error?.message || 'GitHub 工作区同步失败' }, origin);
-    }
-  }
-
   if (method === 'GET' && url.pathname === '/api/sync') {
     return sendJson(res, 200, snapshotFor(user), origin);
-  }
-
-  if (method === 'GET' && url.pathname === '/api/team/models') {
-    return sendJson(res, 200, { ok: true, models: snapshotFor(user).models || [] }, origin);
-  }
-
-  if (url.pathname === '/api/admin/models') {
-    if (!requireAdmin(user, res, origin)) return;
-    if (method === 'GET') {
-      return sendJson(res, 200, { ok: true, models: Object.values(db.models || {}).map(publicModel) }, origin);
-    }
-    if (method === 'POST') {
-      const body = await readJsonBody(req, 64 * 1024);
-      const id = typeof body.id === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(body.id) ? body.id : `model-${crypto.randomBytes(6).toString('hex')}`;
-      const name = typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '';
-      const provider = typeof body.provider === 'string' ? body.provider.trim().slice(0, 80) : '';
-      const modelName = typeof body.model === 'string' ? body.model.trim().slice(0, 160) : '';
-      if (!name || !provider || !modelName) return sendJson(res, 400, { ok: false, error: '模型需要名称、Provider 和模型标识' }, origin);
-      const previous = db.models[id] || { id, createdAt: nowMs() };
-      const assignedUserIds = Array.isArray(body.assignedUserIds) ? body.assignedUserIds.filter((entry) => typeof entry === 'string' && Object.values(db.users).some((candidate) => candidate.id === entry)).slice(0, 500) : (previous.assignedUserIds || []);
-      db.models[id] = {
-        ...previous,
-        id,
-        name,
-        provider,
-        model: modelName,
-        endpoint: typeof body.endpoint === 'string' ? body.endpoint.trim().slice(0, 500) : '',
-        enabled: body.enabled !== false,
-        assignedUserIds,
-        updatedAt: nowMs(),
-      };
-      db.revision++;
-      await persistSoon();
-      return sendJson(res, 200, { ok: true, model: publicModel(db.models[id]) }, origin);
-    }
-  }
-
-  if (method === 'POST' && url.pathname === '/api/admin/tasks/assign') {
-    if (!requireAdmin(user, res, origin)) return;
-    const body = await readJsonBody(req, 64 * 1024);
-    const taskId = typeof body.taskId === 'string' ? body.taskId : '';
-    const assigneeId = typeof body.assigneeId === 'string' ? body.assigneeId : '';
-    const task = db.tasks[taskId];
-    const assignee = Object.values(db.users).find((entry) => entry.id === assigneeId);
-    if (!task || !assignee) return sendJson(res, 404, { ok: false, error: '待办或成员不存在' }, origin);
-    const before = task.assignee;
-    task.assignee = assignee.name;
-    task.assigneeId = assignee.id;
-    task.assignmentPrompt = typeof body.assignmentPrompt === 'string' ? body.assignmentPrompt.slice(0, 50000) : task.assignmentPrompt || '';
-    task.updatedAt = nowMs();
-    db.assignments[`${taskId}:${nowMs()}`] = { taskId, from: before, to: assignee.id, prompt: task.assignmentPrompt, at: nowMs(), by: user.id };
-    db.revision++;
-    await persistSoon();
-    return sendJson(res, 200, { ok: true, task }, origin);
   }
 
   if (method === 'GET' && url.pathname === '/api/connectors') {
@@ -867,11 +556,7 @@ async function handleApi(req, res, url) {
           // Never let a non-member write into someone else's workspace; keep their own task in their personal space.
           targetWsId = personal.id;
         }
-        const existingBeforeSync = typeof raw?.id === 'string' ? db.tasks[raw.id] : null;
-        const safeRaw = user.role === 'admin'
-          ? raw
-          : { ...raw, assignee: existingBeforeSync?.assignee || user.name, assigneeId: existingBeforeSync?.assigneeId || user.id, assignmentPrompt: existingBeforeSync?.assignmentPrompt || '' };
-        const clean = sanitizeTask(safeRaw, targetWsId, now);
+        const clean = sanitizeTask(raw, targetWsId, now);
         if (!clean) continue;
         const existing = db.tasks[clean.id];
         if (existing) {

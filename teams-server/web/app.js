@@ -200,9 +200,6 @@
               </div>
               <button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-submit"${state.authBusy ? ' disabled' : ''}>${state.authBusy ? '请稍候…' : (isReg ? '注册并进入个人空间' : '登录并同步工作区')}</button>
             </form>
-            <div class="auth-divider"><span>或</span></div>
-            <button type="button" class="btn btn-secondary btn-lg btn-block github-login-btn" data-action="github-login">使用 GitHub 登录</button>
-            <p class="field-hint auth-github-hint">登录后可把工作区保存到你有权限的 GitHub 仓库，并在其他设备拉取。</p>
           </div>
 
           <div class="auth-foot">
@@ -364,11 +361,7 @@
       ${state.workspaces.map((ws) => {
         const count = state.tasks.filter((t) => t.workspaceId === ws.id).length;
         return item(ws.id, ws.isPersonal ? ICONS.user : ICONS.users, ws.name, count, `<span class="ws-kind-mini">${ws.isPersonal ? '个人' : '团队'}</span>`);
-      }).join('')}
-      <div class="nav-tools">
-        <button type="button" class="nav-item" data-action="github-workspace"><span class="nav-item-icon">↕</span><span class="nav-item-label">GitHub 工作区</span></button>
-        ${state.user?.role === 'admin' ? '<button type="button" class="nav-item" data-action="admin-models"><span class="nav-item-icon">◆</span><span class="nav-item-label">模型分发</span></button>' : ''}
-      </div>`;
+      }).join('')}`;
   }
 
   function renderTopbarCrumb() {
@@ -839,103 +832,6 @@
     });
   }
 
-  function workspacePackage() {
-    return JSON.stringify({ schema: 1, savedAt: Date.now(), workspaces: state.workspaces, tasks: state.tasks });
-  }
-
-  async function openGithubWorkspaceModal() {
-    let repos = [];
-    try {
-      const res = await api('/api/github/repos', 'GET');
-      if (!res.ok) throw new Error(res.data.error || '无法读取 GitHub 仓库');
-      repos = Array.isArray(res.data.repos) ? res.data.repos : [];
-    } catch (err) {
-      toast(err.message || '无法读取 GitHub 仓库', true);
-      return;
-    }
-    openModal({
-      title: 'GitHub 工作区',
-      bodyHtml: `
-        <p class="modal-note">工作区数据会保存为仓库中的 JSON 文件。每次推送都会生成 GitHub 提交，其他设备可以从同一文件拉取。</p>
-        <form id="github-ws-form" class="modal-body">
-          <div class="field"><label for="gh-repo">GitHub 仓库</label><select id="gh-repo" required>${repos.map((repo) => `<option value="${esc(repo.fullName)}">${esc(repo.fullName)}${repo.private ? ' · 私有' : ''}</option>`).join('')}</select></div>
-          <div class="field"><label for="gh-path">工作区文件路径</label><input id="gh-path" value=".conecode/workspace.json" maxlength="400" required /></div>
-          <div class="field"><label for="gh-branch">分支（可选）</label><input id="gh-branch" placeholder="默认分支" maxlength="120" /></div>
-          <div id="gh-feedback" hidden></div>
-          <div class="modal-foot"><button type="button" class="btn btn-secondary" data-action="close-modal">取消</button><button type="button" class="btn btn-secondary" id="gh-pull">从 GitHub 拉取</button><button type="submit" class="btn btn-primary" id="gh-push">上传并提交</button></div>
-        </form>`,
-      onMount(modalEl) {
-        const form = modalEl.querySelector('#github-ws-form');
-        const feedback = modalEl.querySelector('#gh-feedback');
-        const payload = () => ({ repo: modalEl.querySelector('#gh-repo').value, path: modalEl.querySelector('#gh-path').value.trim(), branch: modalEl.querySelector('#gh-branch').value.trim() || undefined });
-        const showFeedback = (message, error = false) => { feedback.hidden = false; feedback.className = error ? 'notice error' : 'notice'; feedback.textContent = message; };
-        modalEl.querySelector('#gh-pull')?.addEventListener('click', async (event) => {
-          event.target.disabled = true;
-          try {
-            const target = payload();
-            const query = new URLSearchParams({ repo: target.repo, path: target.path, ...(target.branch ? { branch: target.branch } : {}) });
-            const res = await api(`/api/github/workspace?${query.toString()}`, 'GET');
-            if (!res.ok) throw new Error(res.data.error || '拉取失败');
-            const incoming = JSON.parse(res.data.content || '{}');
-            if (!Array.isArray(incoming.tasks) || !Array.isArray(incoming.workspaces)) throw new Error('GitHub 工作区文件格式无效');
-            state.tasks = incoming.tasks;
-            state.workspaces = incoming.workspaces;
-            closeModal();
-            renderShell();
-            toast('已从 GitHub 拉取工作区');
-          } catch (err) { showFeedback(err.message || '拉取失败', true); }
-          finally { event.target.disabled = false; }
-        });
-        form?.addEventListener('submit', async (event) => {
-          event.preventDefault();
-          const button = modalEl.querySelector('#gh-push');
-          button.disabled = true;
-          try {
-            const target = payload();
-            const res = await api('/api/github/workspace', 'POST', { ...target, content: workspacePackage(), message: 'Update ConeCode Teams workspace' });
-            if (!res.ok) throw new Error(res.data.error || '上传失败');
-            closeModal();
-            toast('工作区已上传并提交到 GitHub');
-          } catch (err) { showFeedback(err.message || '上传失败', true); }
-          finally { button.disabled = false; }
-        });
-      },
-    });
-  }
-
-  async function openAdminModal() {
-    try {
-      const res = await api('/api/admin/models', 'GET');
-      if (!res.ok) throw new Error(res.data.error || '无法读取模型配置');
-      const models = Array.isArray(res.data.models) ? res.data.models : [];
-      openModal({
-        title: '团队管理员 · 模型分发',
-        bodyHtml: `<p class="modal-note">管理员在这里维护团队可用模型，并把待办和分工提示词分发给成员。</p><div class="admin-model-list">${models.map((model) => `<div class="admin-model-row"><strong>${esc(model.name)}</strong><span>${esc(model.provider)} · ${esc(model.model)}</span><em>${model.enabled ? '已启用' : '已停用'}</em></div>`).join('') || '<div class="field-hint">还没有模型配置。</div>'}</div><form id="admin-model-form" class="modal-body"><div class="field-grid-2"><div class="field"><label for="model-name">显示名称</label><input id="model-name" required /></div><div class="field"><label for="model-provider">Provider</label><input id="model-provider" placeholder="openai" required /></div></div><div class="field"><label for="model-id">模型标识</label><input id="model-id" placeholder="gpt-4.1" required /></div><div class="field"><label for="model-endpoint">Endpoint（可选）</label><input id="model-endpoint" placeholder="https://api.example.com/v1" /></div><div class="modal-foot"><button type="button" class="btn btn-secondary" data-action="close-modal">关闭</button><button type="submit" class="btn btn-primary">保存模型</button></div></form><div class="admin-assignment"><h4>分配待办</h4><div class="field"><label for="assignment-task">待办</label><select id="assignment-task">${state.tasks.map((task) => `<option value="${esc(task.id)}">${esc(task.title)}</option>`).join('')}</select></div><div class="field"><label for="assignment-user">成员</label><select id="assignment-user">${Array.from(new Map(state.workspaces.flatMap((ws) => ws.members || []).map((member) => [member.id, member])).values()).map((member) => `<option value="${esc(member.id)}">${esc(member.name)} · ${esc(member.email)}</option>`).join('')}</select></div><div class="field"><label for="assignment-prompt">分工提示词</label><textarea id="assignment-prompt" placeholder="给成员的执行要求、验收条件和上下文"></textarea></div><button type="button" class="btn btn-secondary" id="assignment-save">保存分配</button></div>`,
-        onMount(modalEl) {
-          modalEl.querySelector('#admin-model-form')?.addEventListener('submit', async (event) => {
-            event.preventDefault();
-            const body = { name: modalEl.querySelector('#model-name').value.trim(), provider: modalEl.querySelector('#model-provider').value.trim(), model: modalEl.querySelector('#model-id').value.trim(), endpoint: modalEl.querySelector('#model-endpoint').value.trim() };
-            const res = await api('/api/admin/models', 'POST', body);
-            if (!res.ok) { toast(res.data.error || '模型保存失败', true); return; }
-            closeModal();
-            toast('模型配置已保存并分发给团队');
-          });
-          modalEl.querySelector('#assignment-save')?.addEventListener('click', async (event) => {
-            const button = event.target;
-            button.disabled = true;
-            try {
-              const res = await api('/api/admin/tasks/assign', 'POST', { taskId: modalEl.querySelector('#assignment-task').value, assigneeId: modalEl.querySelector('#assignment-user').value, assignmentPrompt: modalEl.querySelector('#assignment-prompt').value.trim() });
-              if (!res.ok) throw new Error(res.data.error || '分配失败');
-              await loadSync({ silent: true });
-              toast('待办和分工提示词已分发');
-            } catch (err) { toast(err.message || '分配失败', true); }
-            finally { button.disabled = false; }
-          });
-        },
-      });
-    } catch (err) { toast(err.message || '管理员配置不可用', true); }
-  }
-
   // ---------- Events ----------
   async function changeTaskStatus(taskId, status) {
     const task = state.tasks.find((t) => t.id === taskId);
@@ -969,9 +865,6 @@
         state.authError = '';
         state.authInfo = '';
         renderAuth();
-        break;
-      case 'github-login':
-        window.location.assign('/api/auth/github/start?return_to=/');
         break;
       case 'logout':
         void logout();
@@ -1039,12 +932,6 @@
       case 'open-members':
         openMembersModal(target.dataset.wsId);
         break;
-      case 'github-workspace':
-        void openGithubWorkspaceModal();
-        break;
-      case 'admin-models':
-        void openAdminModal();
-        break;
       default:
         break;
     }
@@ -1084,24 +971,6 @@
       const h = await fetch('/api/health', { headers: { Accept: 'application/json' } });
       state.serviceOnline = h.ok;
     } catch { state.serviceOnline = false; }
-
-    const githubResult = new URLSearchParams(window.location.search).get('github');
-    if (githubResult === 'error') state.authError = 'GitHub 登录失败或被取消，请重试';
-
-    // GitHub OAuth returns an HttpOnly session cookie. Resolve that cookie
-    // before asking the user to type an email and password.
-    if (!state.token) {
-      try {
-        const me = await api('/api/auth/me', 'GET');
-        if (me.ok && me.data?.user) {
-          state.user = me.data.user;
-          state.authInfo = githubResult === 'connected' ? 'GitHub 登录成功' : '';
-          renderShell();
-          await loadSync({ silent: true });
-          return;
-        }
-      } catch {}
-    }
 
     if (!state.token) {
       renderAuth();
