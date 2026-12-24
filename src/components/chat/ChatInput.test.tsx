@@ -92,6 +92,22 @@ describe('composer send availability', () => {
     expect(markup).toContain('aria-label="Cancel"');
   });
 
+  it('allows a dropped text file, folder, or binary reference without typed text', () => {
+    useWorkspaceStore.setState({ contextFiles: [{ path: '/tmp/readme.md', content: 'hello' }] });
+    expect(sendButton()).not.toContain('disabled=""');
+    useWorkspaceStore.setState({ contextFiles: [{ path: '/tmp/folder', content: '2 entries', isDirectory: true }] });
+    expect(sendButton()).not.toContain('disabled=""');
+    useWorkspaceStore.setState({ contextFiles: [{ path: '/tmp/a.zip', content: 'Binary', isBinary: true }] });
+    expect(sendButton()).not.toContain('disabled=""');
+  });
+
+  it('offers a queue button for a file-only draft during a live run', () => {
+    useChatStore.setState({ streamingRuns: { test: { content: '', reasoningContent: '', status: 'thinking', toolName: null, retry: null } } });
+    useWorkspaceStore.setState({ contextFiles: [{ path: '/tmp/readme.md', content: 'hello' }] });
+    const markup = renderToStaticMarkup(<ChatInput />);
+    expect(markup).toContain('aria-label="Add to queue"');
+  });
+
   it('keeps an empty message or unloaded image disabled', () => {
     expect(sendButton()).toContain('disabled=""');
     useWorkspaceStore.setState({ contextFiles: [{ path: 'pending.png', content: '', isImage: true }] });

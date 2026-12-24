@@ -43,3 +43,6 @@ Thumbs.db
 # Optional vendor binaries are installed separately
 resources/bin/*
 !resources/bin/.gitkeep
+
+# Local build toolchain binaries (e.g. zsyncmake)
+.tools/

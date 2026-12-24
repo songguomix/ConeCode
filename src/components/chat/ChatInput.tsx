@@ -215,7 +215,9 @@ export default function ChatInput({ centered = false }: ChatInputProps) {
   const draftPins = usePreviewStore((s) => s.draftPins);
   const draftElements = usePreviewStore((s) => s.draftElements);
   const clearDraftAnnotations = usePreviewStore((s) => s.clearDraftAnnotations);
-  const hasSendableContent = !!input.trim() || contextFiles.some((file) => file.isImage && !!file.dataUrl) || draftPins.length + draftElements.length > 0;
+  // Non-image attachments (text, folders, binary references) live in
+  // contextFiles and are sent via referenceParts even with no typed text.
+  const hasSendableContent = !!input.trim() || contextFiles.some((file) => !file.isImage || !!file.dataUrl) || draftPins.length + draftElements.length > 0;
   // The prediction rides inside the composer as ghost text once the draft is
   // empty; any keystroke clears it (handleChange → clearPrediction).
   const showPredictionGhost = prediction.status === 'ready' && input.length === 0;
@@ -374,7 +376,11 @@ export default function ChatInput({ centered = false }: ChatInputProps) {
     // input bar and travel as model-only reference data with this send.
     const hasPreviewDraft = draftPins.length > 0 || draftElements.length > 0;
     const previewContext = hasPreviewDraft ? formatPreviewReference(draftPins, draftElements, t('previewPickedElement')) : undefined;
-    const baseText = text.trim() ? text : (hasPreviewDraft ? t('previewAnnotateDefaultPrompt') : text);
+    const baseText = text.trim()
+      ? text
+      : (hasPreviewDraft
+        ? t('previewAnnotateDefaultPrompt')
+        : contextFiles.some((file) => !file.isImage || !!file.dataUrl) ? 'Please review the attached files.' : text);
     let full = baseText;
     if (skill) {
       const body = skillBody(skill.id);
