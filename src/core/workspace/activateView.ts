@@ -36,3 +36,18 @@ export function activateWorkspaceView(view: WorkspaceView): Promise<void> {
   navigation = next;
   return next;
 }
+
+/**
+ * Creating a project also opens its conversation: `newConversation` reuses a
+ * blank Work chat already bound to this folder, or creates the first one.
+ * Rejects if the folder could not be mounted so the dialog stays open.
+ */
+export async function openCreatedProject(path: string): Promise<void> {
+  const model = useModelStore.getState().getSelectedModel();
+  const chat = useChatStore.getState();
+  const id = await chat.newConversation(model?.providerId || '', model?.id || '', path);
+  if (useChatStore.getState().activeConversationId !== id
+    || useWorkspaceStore.getState().rootPath !== path) {
+    throw new Error('Project conversation could not be opened');
+  }
+}

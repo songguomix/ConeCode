@@ -42,4 +42,5 @@
 10. 负载裁剪对照不是任务速度或模型 token/费用改善。完整控制器的确定性 full/projected 对照 4/4 成功、每次 3 请求/2 动作；真实模型比较仍需凭证，不能据此宣称速度改善。
 
 11. 桌面测试使用当前 macOS 上的专属测试文稿，键鼠和焦点仍是共享资源；全局执行锁不能阻止用户/其他进程干预。隔离 guest、额外显示器/实际缩放切换、原生 Save As、drag/double-click/scroll 全链路仍待额外环境验证。
-12. 单 app 观察依赖目标应用暴露的无障碍树：自绘画布/自定义控件不暴露，AX 节点可能被应用截断（maxNodes/maxDepth 有上限）；窗口被最小化或位于其他 Space 时不可解析，会显式失败而不是退回全屏。`scope: 'display'` 仍会读取主屏其他 app 的像素，仅作排障 opt-in。
+12. 单 app 观察依赖目标应用暴露的无障碍树：自绘画布/自定义控件不暴露，AX 节点可能被应用截断（maxNodes/maxDepth 有上限）；窗口被最小化或位于其他 Space 时不可解析，会显式失败而不是退回全屏。`scope: 'display'` 仍会读取主屏其他 app 的像素，仅作排障 opt-in。`scope: 'computer'` 额外要求 `authorization.allowComputer=true`，会读取所有显示器的像素（含菜单栏与显示器间隙），坐标以各显示器 `CGDisplayBounds` 的联合包围盒左上角为原点。桌面截图默认走 ScreenCaptureKit（`SCScreenshotManager`）按显示器/窗口的逻辑分辨率（1x）直采内存像素、以 JPEG(0.85) 编码写出（`planner` 按扩展名传 `image/jpeg`），多显示器并发抓取后按 Quartz 联合包围盒合成；保留 Screen Recording 失败/系统不可用时的 `screencapture` PNG 回退（`format: "png"` 与 `image/png` 保持一致）。坐标换算始终由 `scaleX/scaleY` 校准到真实像素尺寸；代价是不再保留 2x Retina 无损原图（模型 `detail: 'high'` 本身也会缩放到 768px 短边，因此影响很小）。多显示器排列下的合成与负坐标映射仅有单元测试，尚未做多显示器硬件实机回归。
+13. 控制电脑时的白色小尖头是原生点击穿透覆盖层，只标记合成输入位置，不读取也不拦截事件；驱动停止或 panic 时隐藏。覆盖层与真实系统指针同时可见。

@@ -134,6 +134,8 @@ export const AuthorizationScopeSchema = z
     allowedOrigins: z.array(z.string()).default([]),
     allowedTools: z.array(z.string()).default([]),
     allowDesktop: z.boolean().default(false),
+    /** Explicit consent for screenshots and input across the whole computer. */
+    allowComputer: z.boolean().default(false),
     allowCode: z.boolean().default(false),
     allowedFileRoots: z.array(z.string()).default([]),
     allowedRecipients: z.array(z.string()).default([]),
@@ -161,8 +163,10 @@ export const EnvironmentSchema = z.discriminatedUnion('kind', [
      * `app` (default) observes and operates exactly one window of one app.
      * `display` keeps the legacy whole-main-display behaviour and is opt-in
      * because it reads pixels and posts clicks outside the task's app.
+     * `computer` observes and operates every display; it is the broadest scope
+     * and additionally requires authorization.allowComputer.
      */
-    scope: z.enum(['app', 'display']).default('app'),
+    scope: z.enum(['app', 'display', 'computer']).default('app'),
     /** App name or bundle id to scope to. Defaults to the frontmost app. */
     appName: z.string().optional(),
     bundleId: z.string().optional(),
@@ -263,6 +267,8 @@ export const ObservationSchema = z.object({
     windowId: z.number().int().positive().optional(),
     /** Screen-space frame of the captured window; screenshot coordinates are local to it. */
     windowBounds: BBoxSchema.optional(),
+    /** Global Quartz coordinates of screenshot pixel 0,0 for display/computer captures. */
+    screenOrigin: z.object({ x: z.number(), y: z.number() }).optional(),
     displayId: z.string().optional(),
     tabs: z
       .array(z.object({ tabId: z.string(), url: z.string(), title: z.string(), active: z.boolean() }))

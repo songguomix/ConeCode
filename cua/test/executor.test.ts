@@ -257,6 +257,27 @@ describe('Executor preflight and result semantics', () => {
     expect(driver.executed).toHaveLength(1); store.close();
   });
 
+  it('requires whole-computer consent separately from desktop consent', async () => {
+    const store = new SessionStore(':memory:');
+    const t = task({
+      environment: { kind: 'desktop', scope: 'computer' },
+      authorization: { ...task().authorization, allowDesktop: true, allowComputer: false },
+    });
+    store.createTask(t);
+    store.createSession(session(t));
+    const executor = new Executor(store, new Verifier());
+    const driver = new FakeDriver();
+    Object.defineProperty(driver, 'kind', { value: 'desktop' });
+    await expect(
+      executor.execute({
+        task: t, observation: observation(t), proposal: proposal(t, { tool: 'desktop.click', x: 10, y: 10, button: 'left', clickCount: 1 }),
+        driver, budget: new BudgetTracker(t.budgets), cancellation: new CancellationToken(),
+      }),
+    ).rejects.toMatchObject({ code: 'AUTHORIZATION_DENIED' });
+    expect(driver.executed).toHaveLength(0);
+    store.close();
+  });
+
   it('checks desktop file roots for app-scripting writes', async () => {
     const store = new SessionStore(':memory:');
     const t = task({

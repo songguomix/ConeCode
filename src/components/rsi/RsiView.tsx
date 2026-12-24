@@ -1,6 +1,6 @@
 import ContextSummary from '../chat/ContextSummary';
 import { needsApproval } from '../../stores/codeChanges.store';
-import { memo, useCallback, useState, useEffect, useRef, useMemo } from 'react';
+import { Fragment, memo, useCallback, useState, useEffect, useRef, useMemo } from 'react';
 import {
   FiActivity,
   FiAlertTriangle,
@@ -33,7 +33,7 @@ import { bootstrapRsiWorkspace, electronAsyncFs } from '../../core/agents/rsiBri
 import MessageBubble from '../chat/MessageBubble';
 import ActivityDisclosure from '../chat/ActivityDisclosure';
 import StreamingReply from '../chat/StreamingReply';
-import { transcriptProcesses } from '../chat/workProcess';
+import { isVisibleAssistantProse, transcriptProcesses } from '../chat/workProcess';
 import SyncView from '../plugins/SyncView';
 import ScreenRecordingRecovery from '../screenshot/ScreenRecordingRecovery';
 import RsiDirectionPanel from './RsiDirectionPanel';
@@ -71,13 +71,18 @@ const TranscriptHistory = memo(function TranscriptHistory({ messages, running, p
       isContinuation={index > 0 && isAiSide(messages[index - 1]) === isAiSide(message)} />;
     if (message.id !== group.startId) return null;
     const open = expanded.includes(group.startId);
-    return <ActivityDisclosure key={group.startId} process={group} open={open}
-      content={group.kinds ? message.content : ''} showContentWhenOpen
-      onToggle={() => setExpanded((ids) => ids.includes(group.startId)
-        ? ids.filter((id) => id !== group.startId) : [...ids, group.startId])}>
-      {group.kinds ? undefined : <div className="px-1 pb-1">{messages.filter((item) => group.messageIds.has(item.id)).map((item) =>
-        <MessageBubble key={item.id} message={item} nested />)}</div>}
-    </ActivityDisclosure>;
+    // Keep every AI utterance in the group visible outside the collapsed steps.
+    const prose = messages.filter((item) => group.messageIds.has(item.id) && isVisibleAssistantProse(item));
+    return (
+      <Fragment key={group.startId}>
+        {prose.map((item, index) => (
+          <MessageBubble key={item.id} message={item} proseOnly isContinuation={index > 0} />
+        ))}
+        <ActivityDisclosure process={group} open={open} content=""
+          onToggle={() => setExpanded((ids) => ids.includes(group.startId)
+            ? ids.filter((id) => id !== group.startId) : [...ids, group.startId])} />
+      </Fragment>
+    );
   });
 });
 

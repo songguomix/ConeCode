@@ -19,6 +19,7 @@ Usage:
   cua task pause|resume|cancel|takeover|release|recover <taskId>
   cua task input <taskId> --kind approval|answer|freeform --text "..."
   cua task create --goal "..." --acceptance '<json array>' --url URL [--script file.json] [--model MODEL] [--api-key-env ENV] [--images]
+  cua task create --goal "..." --acceptance '<json array>' --scope app|display|computer [--app APP]
   cua demo browser [--headless] [--keep]
   cua demo desktop [--yes] [--text "..."] [--file PATH]
   cua eval [--json] [--filter NAME]
@@ -160,9 +161,13 @@ async function task(args: string[], values: Record<string, any>): Promise<void> 
         ? { kind: 'browser' as const, startUrl: values.url, headless: true, profile: 'default' }
         : {
             kind: 'desktop' as const,
-            // Desktop computer use reads exactly one app window unless the
-            // caller explicitly opts into whole-display capture.
-            scope: values.scope === 'display' ? ('display' as const) : ('app' as const),
+            // App scope is the default. Display and computer scopes are explicit
+            // because they read pixels outside a single application window.
+            scope: values.scope === 'computer'
+              ? ('computer' as const)
+              : values.scope === 'display'
+                ? ('display' as const)
+                : ('app' as const),
             ...(values.app ? { appName: values.app } : {}),
           };
       const input: CreateTaskInput = {
@@ -174,6 +179,7 @@ async function task(args: string[], values: Record<string, any>): Promise<void> 
           allowedOrigins: values.url ? [new URL(values.url).origin] : [],
           allowedTools: [],
           allowDesktop: environment.kind === 'desktop',
+          allowComputer: environment.kind === 'desktop' && environment.scope === 'computer',
           allowCode: true,
           allowedFileRoots: [],
           allowedRecipients: [],

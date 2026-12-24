@@ -123,9 +123,10 @@ export class Planner {
       try {
         const bytes = await readFile(shotPath!);
         if (bytes.length <= 4 * 1024 * 1024) {
+          const mime = /\.jpe?g$/i.test(shotPath!) ? 'image/jpeg' : 'image/png';
           content.push({
             type: 'image',
-            dataUrl: `data:image/png;base64,${bytes.toString('base64')}`,
+            dataUrl: `data:${mime};base64,${bytes.toString('base64')}`,
             detail: 'high',
           });
         }

@@ -173,6 +173,20 @@ end run
  * explicitly labelled app-scripting channel that does not rely on synthetic
  * input; it is still authorized and logged by the same executor.
  */
+/**
+ * Screenshot pixels -> global Quartz coordinates. `screenOrigin` is where
+ * screenshot pixel 0,0 sits in the global desktop; it is non-zero whenever a
+ * display sits left of or above the main display.
+ */
+export function screenshotToGlobal(
+  point: [number, number],
+  meta: ScreenshotMeta,
+  screenOrigin?: { x: number; y: number },
+): { x: number; y: number } {
+  const local = screenshotToViewport(point, meta);
+  return { x: local.x + (screenOrigin?.x ?? 0), y: local.y + (screenOrigin?.y ?? 0) };
+}
+
 export class MacDesktopDriver implements Driver {
   readonly kind = 'desktop' as const;
   private readonly helper: HelperClient;
@@ -192,7 +206,7 @@ export class MacDesktopDriver implements Driver {
     private readonly options: { helperPath?: string } = {},
   ) {
     this.helper = new HelperClient(options.helperPath ?? join(process.cwd(), 'native', 'bin', 'desktop-agent'));
-    if (!this.appScoped) this.surface = 'desktop_main';
+    if (!this.appScoped) this.surface = this.environment.scope === 'computer' ? 'desktop_computer' : 'desktop_main';
   }
 
   /** Single-app observation is the default; whole-display capture is opt-in. */
@@ -219,6 +233,7 @@ export class MacDesktopDriver implements Driver {
   }
 
   async close(): Promise<void> {
+    await this.helper.call('overlay_hide').catch(() => undefined);
     await this.helper.close();
     this.started = false;
   }
@@ -282,11 +297,13 @@ export class MacDesktopDriver implements Driver {
 
   /** Identity of what an action would touch: the one window, not the whole desktop. */
   private async observationIdentity(): Promise<string> {
-    const status = await this.status();
-    if (!this.appScoped) return JSON.stringify({ screens: status.screens, frontmost: status.frontmost });
-    const window = await this.resolveWindow();
+    if (!this.appScoped) {
+      const status = await this.status();
+      return JSON.stringify({ screens: status.screens, frontmost: status.frontmost });
+    }
+    const { window, frontmost } = await this.resolveWindowSnapshot();
     return JSON.stringify({
-      frontmost: status.frontmost,
+      frontmost,
       window: {
         windowId: window.windowId,
         bounds: window.bounds,
@@ -310,21 +327,27 @@ export class MacDesktopDriver implements Driver {
    * Without an explicit app, the scope is the frontmost application, never
    * "whatever window is on top of the display".
    */
-  private async resolveWindow(scope: WindowScope = this.windowScope): Promise<WindowInfo> {
+  private async resolveWindowSnapshot(
+    scope: WindowScope = this.windowScope,
+  ): Promise<{ window: WindowInfo; frontmost: HelperStatus['frontmost']; windows: WindowInfo[] }> {
     if (!this.started) throw new CuaError('DRIVER_UNAVAILABLE', 'Desktop driver is not started.');
     const listing = await this.helper.call('windows', {
       appName: this.environment.appName,
       bundleId: this.environment.bundleId,
     });
+    const frontmost = listing?.frontmost as HelperStatus['frontmost'];
     let windows = (Array.isArray(listing?.windows) ? listing.windows : []) as WindowInfo[];
     if (!scope.appName && !scope.bundleId && scope.windowId === undefined) {
-      const status = this.statusCache ?? (await this.status());
-      const pid = status.frontmost?.pid;
+      const pid = frontmost?.pid ?? this.statusCache?.frontmost?.pid;
       if (pid) windows = windows.filter((window) => window.pid === pid);
     }
     const selected = selectAppWindow(windows, scope);
     this.target = selected;
-    return selected;
+    return { window: selected, frontmost, windows };
+  }
+
+  private async resolveWindow(scope: WindowScope = this.windowScope): Promise<WindowInfo> {
+    return (await this.resolveWindowSnapshot(scope)).window;
   }
 
   /** Bring the scoped app and window forward so scoped input reaches it. */
@@ -341,24 +364,31 @@ export class MacDesktopDriver implements Driver {
     return live;
   }
 
-  async capture(window?: WindowInfo): Promise<{ meta: ScreenshotMeta; status: HelperStatus; window?: WindowInfo }> {
+  async capture(window?: WindowInfo, knownStatus?: HelperStatus): Promise<{ meta: ScreenshotMeta; status: HelperStatus; window?: WindowInfo; origin: { x: number; y: number } }> {
     if (!this.started) throw new CuaError('DRIVER_UNAVAILABLE', 'Desktop driver is not started.');
-    const permissions = await this.status();
+    const permissions = knownStatus ?? (await this.status());
     if (!permissions.screenRecording) throw new CuaError('DRIVER_UNAVAILABLE', 'Screen Recording permission is missing; no desktop screenshot was captured.');
     const target = this.appScoped ? window ?? (await this.resolveWindow()) : undefined;
     const temp = join(tmpdir(), `cua-desktop-${randomUUID()}.png`);
     try {
-      const result = await this.helper.call('screenshot', target ? { path: temp, windowId: target.windowId } : { path: temp });
-      const status = (await this.helper.call('status')) as HelperStatus;
-      this.statusCache = status;
+      const result = await this.helper.call(
+        'screenshot',
+        target
+          ? { path: temp, windowId: target.windowId }
+          : { path: temp, computer: this.environment.scope === 'computer' },
+      );
+      // status() above already cached the live helper status; a second round-trip
+      // per screenshot only added latency.
+      const status = permissions;
       const bytes = await readFile(temp);
       const originX = typeof result.origin?.x === 'number' ? result.origin.x : target?.bounds.x ?? 0;
       const originY = typeof result.origin?.y === 'number' ? result.origin.y : target?.bounds.y ?? 0;
+      const format = result.format === 'jpeg' ? 'jpeg' : 'png';
       const artifact = await this.artifacts.save({
         taskId: this.ctx.taskId,
         kind: 'desktop-screenshot',
         bytes,
-        extension: '.png',
+        extension: format === 'jpeg' ? '.jpg' : '.png',
         meta: {
           sessionId: this.ctx.sessionId,
           display: result.screenRecording,
@@ -366,7 +396,9 @@ export class MacDesktopDriver implements Driver {
           appName: target?.appName,
         },
       });
-      const dims = pngDimensions(bytes);
+      const dims = result.format === 'png' || !result.width || !result.height
+        ? pngDimensions(bytes)
+        : { width: result.width, height: result.height };
       const meta: ScreenshotMeta = {
         artifactId: artifact.id,
         path: artifact.path,
@@ -397,7 +429,7 @@ export class MacDesktopDriver implements Driver {
             },
           }
         : undefined;
-      return { meta, status, window: captured };
+      return { meta, status, window: captured, origin: { x: originX, y: originY } };
     } finally {
       await rm(temp, { force: true }).catch(() => undefined);
     }
@@ -410,7 +442,7 @@ export class MacDesktopDriver implements Driver {
       throw new CuaError('DRIVER_UNAVAILABLE', 'Screen Recording permission is missing; no app window was observed.');
     }
     const selected = await this.resolveWindow();
-    const { meta, window: captured } = await this.capture(selected);
+    const { meta, window: captured } = await this.capture(selected, status);
     const window = captured ?? selected;
     this.observedWindow = window;
     this.target = window;
@@ -513,15 +545,20 @@ export class MacDesktopDriver implements Driver {
     return observation;
   }
 
-  /** Legacy whole-display path, reachable only with `scope: 'display'`. */
+  /** Whole-display path; `computer` additionally covers every display. */
   private async observeDisplay(): Promise<Observation> {
-    const { meta, status } = await this.capture();
+    const wholeComputer = this.environment.scope === 'computer';
+    const { meta, status, origin } = await this.capture();
     this.observedEnvironment = JSON.stringify({ screens: status.screens, frontmost: status.frontmost });
     this.generationCounter += 1;
     const front = status.frontmost;
     const notes = [
-      'Desktop observations are visual: the display was captured, so pixels outside the task app were read as well.',
-      'A screenshot covers the main display; absence outside it is not evidence.',
+      wholeComputer
+        ? 'Whole-computer observation: every display was captured, so pixels of all visible applications were read.'
+        : 'Desktop observations are visual: the display was captured, so pixels outside the task app were read as well.',
+      wholeComputer
+        ? `A screenshot covers ${status.screens.length} display(s) including menu bars and gaps; image coordinates are offset from the top-left of the multi-display capture.`
+        : 'A screenshot covers the main display; absence outside it is not evidence.',
       ...(status.eventAccess
         ? []
         : ['Accessibility/Input Monitoring is not granted; pointer, keyboard and text input are unavailable until the user grants it and restarts the driver.']),
@@ -539,6 +576,7 @@ export class MacDesktopDriver implements Driver {
         kind: 'desktop',
         appName: front?.appName,
         windowTitle: front?.windowTitle,
+        screenOrigin: origin,
         displayId: status.screens[0]?.displayId ?? '0',
       },
       screenshot: meta,
@@ -595,8 +633,9 @@ export class MacDesktopDriver implements Driver {
               const local = this.toWindowPoint(action.x, action.y, observation ?? this.lastObservation, target.bounds, 'desktop.press');
               global = windowLocalToGlobal(local, target.bounds);
             } else {
-              const meta = (observation ?? this.lastObservation)?.screenshot;
-              global = meta ? screenshotToViewport([action.x, action.y], meta) : { x: action.x, y: action.y };
+              const source = observation ?? this.lastObservation;
+              const meta = source?.screenshot;
+              global = meta ? screenshotToGlobal([action.x, action.y], meta, source.interface.screenOrigin) : { x: action.x, y: action.y };
             }
           }
           const result = await this.helper.call('ax_press', {
@@ -729,7 +768,8 @@ export class MacDesktopDriver implements Driver {
    * the window moved since the observation that coordinates came from.
    */
   private async requireScopedWindow(operation: string): Promise<WindowInfo> {
-    let live = await this.resolveWindow();
+    const snapshot = await this.resolveWindowSnapshot();
+    let live = snapshot.window;
     const observed = this.observedWindow;
     if (observed) {
       if (live.windowId !== observed.windowId) {
@@ -745,8 +785,7 @@ export class MacDesktopDriver implements Driver {
         );
       }
     }
-    const status = await this.status();
-    if (status.frontmost?.pid !== live.pid) {
+    if (snapshot.frontmost?.pid !== live.pid) {
       live = await this.activateWindow(live);
       if (observed && windowBoundsKey(live.bounds) !== windowBoundsKey(observed.bounds)) {
         throw new CuaError(
@@ -800,8 +839,8 @@ export class MacDesktopDriver implements Driver {
     const bounds = window?.bounds;
     const map = (x: number, y: number, operation: string) => {
       if (!bounds) {
-        const meta = observation?.screenshot;
-        return meta ? screenshotToViewport([x, y], meta) : { x, y };
+        const meta = (observation ?? this.lastObservation)?.screenshot;
+        return meta ? screenshotToGlobal([x, y], meta, (observation ?? this.lastObservation)?.interface.screenOrigin) : { x, y };
       }
       const local = this.toWindowPoint(x, y, observation ?? this.lastObservation, bounds, operation);
       return windowLocalToGlobal(local, bounds);

@@ -16,7 +16,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     constraints: [],
     acceptance: [{ kind: 'custom', description: 'done' }],
     acceptanceSource: 'user',
-    authorization: { allowedOrigins: [], allowedTools: [], allowDesktop: false, allowCode: false, allowedFileRoots: [], allowedRecipients: [] },
+    authorization: { allowedOrigins: [], allowedTools: [], allowDesktop: false, allowComputer: false, allowCode: false, allowedFileRoots: [], allowedRecipients: [] },
     budgets: DEFAULT_BUDGET,
     environment: { kind: 'browser', profile: 'default', headless: true },
     status: 'created',

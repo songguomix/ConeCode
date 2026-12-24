@@ -26,29 +26,16 @@ export interface WorkProcess {
 
 const ERROR_RESULT = /(?:^|\n)(?:Error:|Permission denied:|Skipped because|Command failed \(exit code|User rejected )/;
 
-/** UI-only grouping: never removes tool history from the model's context. */
-export function completedWorkProcesses(messages: Message[], streaming: boolean, pendingIds: Set<string>): WorkProcess[] {
-  const groups: WorkProcess[] = [];
-  let start = 0;
-  const finish = (end: number) => {
-    const final = messages[end - 1];
-    if (!final || final.role !== 'assistant' || final.isToolResult || final.isQuestion
-      || final.isLocalNotice || final.isSummary || final.interrupted || final.toolCalls?.length
-      || !final.content.trim() || /```json\s*\n|\[SUGGEST_WORK_MODE\]/.test(final.content)) return;
-    const process = messages.slice(start, end - 1);
-    if (!process.length || process.some((m) => m.isSummary || m.isLocalNotice || pendingIds.has(m.id))
-      || pendingIds.has(final.id)) return;
-    groups.push({ startId: process[0].id, finalId: final.id, messageIds: new Set(process.map((m) => m.id)) });
-  };
-  for (let i = 0; i < messages.length; i++) {
-    const message = messages[i];
-    if (message.role === 'user' && !message.isToolResult) {
-      finish(i);
-      start = i + 1;
-    }
-  }
-  if (!streaming) finish(messages.length);
-  return groups;
+/**
+ * AI speech that must stay on the outer timeline rather than folded inside a
+ * tool disclosure. Pure tool-call JSON payloads are not speech; their steps are
+ * already listed inside the process block.
+ */
+export function isVisibleAssistantProse(message: Message): boolean {
+  if (message.role !== 'assistant' || message.isToolResult || message.isSummary
+    || message.isLocalNotice || message.isQuestion) return false;
+  const withoutToolJson = message.content.replace(/```json\s*\n[\s\S]*?```/g, '').replace(/\[SUGGEST_WORK_MODE\]/g, '');
+  return withoutToolJson.trim().length > 0;
 }
 
 function isToolResult(message: Message): boolean {
@@ -109,7 +96,7 @@ function stepMeta(name: string, args: Record<string, any> = {}): { verbKey: stri
 }
 
 /** One merged block per contiguous run of known tool batches. */
-export function transcriptProcesses(messages: Message[], streaming: boolean, pending: Set<string>, workMode: boolean, runningCommands: Set<string>) {
+export function transcriptProcesses(messages: Message[], streaming: boolean, pending: Set<string>, _workMode: boolean, runningCommands: Set<string>) {
   const batches: WorkProcess[] = [];
   const batchStartIndices: number[] = [];
   const batchEndIndices: number[] = [];
@@ -169,7 +156,6 @@ export function transcriptProcesses(messages: Message[], streaming: boolean, pen
   // Consecutive tool batches (separated only by their tool results) read as one
   // block instead of stacking five separate disclosures.
   const groups: WorkProcess[] = [];
-  const allGroupedIds = new Set<string>();
   let lastMergedEnd = -2;
   for (let b = 0; b < batches.length; b++) {
     const current = batches[b];
@@ -185,14 +171,8 @@ export function transcriptProcesses(messages: Message[], streaming: boolean, pen
       groups.push(current);
     }
     lastMergedEnd = batchEndIndices[b];
-    current.messageIds.forEach((id) => allGroupedIds.add(id));
   }
 
-  if (workMode) {
-    for (const group of completedWorkProcesses(messages, streaming, pending)) {
-      if (![...group.messageIds].some((id) => allGroupedIds.has(id))) groups.push(group);
-    }
-  }
   return groups;
 }
 

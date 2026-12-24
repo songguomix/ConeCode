@@ -19,11 +19,14 @@ function MessageBubble({
   onEdit,
   onCancelEdit,
   nested = false,
+  proseOnly = false,
 }: {
   message: Message;
   isContinuation?: boolean;
   /** Rendered inside a process disclosure body rather than the main timeline. */
   nested?: boolean;
+  /** Show only the AI's spoken text; tool calls are represented by the process block. */
+  proseOnly?: boolean;
   // Folded into a summary: still readable, visibly out of the model's context.
   dimmed?: boolean;
   editing?: boolean;
@@ -274,7 +277,11 @@ function MessageBubble({
 
           <div className="flex flex-col gap-1 min-w-0">
             <div className="min-w-0 w-full">
-              <MessageContent content={message.content} toolCalls={message.toolCalls} />
+              <MessageContent
+                content={message.content}
+                toolCalls={proseOnly ? undefined : message.toolCalls}
+                hideActions={proseOnly}
+              />
               <MessageImages images={message.images} />
             </div>
 

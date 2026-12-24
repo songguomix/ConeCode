@@ -194,6 +194,9 @@ export class RuntimeService extends EventEmitter {
     if (environment.kind === 'desktop' && !authorization.allowDesktop) {
       throw new CuaError('AUTHORIZATION_DENIED', 'Desktop environment requires authorization.allowDesktop=true.');
     }
+    if (environment.kind === 'desktop' && environment.scope === 'computer' && !authorization.allowComputer) {
+      throw new CuaError('AUTHORIZATION_DENIED', 'Whole-computer environment requires authorization.allowComputer=true.');
+    }
 
     const budgets = BudgetSchema.parse({ ...DEFAULT_BUDGET, ...(input.budgets ?? {}) });
     const taskId = newId('task');

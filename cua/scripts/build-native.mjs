@@ -12,7 +12,11 @@ const outDir = join(process.cwd(), 'native', 'bin');
 await mkdir(outDir, { recursive: true });
 const out = join(outDir, 'desktop-agent');
 console.log('Compiling native/desktop-agent.swift ->', out);
-await exec('swiftc', ['-O', join(process.cwd(), 'native', 'desktop-agent.swift'), '-o', out], {
+// The module cache must live inside the build tree; sandboxed environments
+// forbid writes to the shared clang cache under /var/folders.
+const moduleCache = join(outDir, '.module-cache');
+await mkdir(moduleCache, { recursive: true });
+await exec('swiftc', ['-O', '-module-cache-path', moduleCache, join(process.cwd(), 'native', 'desktop-agent.swift'), '-o', out], {
   timeout: 180_000,
   maxBuffer: 4 * 1024 * 1024,
 });

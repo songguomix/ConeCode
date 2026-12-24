@@ -5087,6 +5087,13 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         await get().setActiveConversation(reusable.id);
       } else {
         useUIStore.getState().setViewMode(isChat ? 'chat' : 'work');
+        // Reusing the already-active blank chat can still leave its folder
+        // unmounted (e.g. coming from a folderless Chat view) — mount it.
+        if (!isChat && rootPath && useWorkspaceStore.getState().rootPath !== rootPath) {
+          const snapshot = await useWorkspaceStore.getState().loadSnapshot(rootPath, reusable.extraRoots);
+          if (request !== conversationLoadRequest) return reusable.id;
+          if (snapshot) useWorkspaceStore.getState().restoreSnapshot(snapshot);
+        }
       }
       return reusable.id;
     });

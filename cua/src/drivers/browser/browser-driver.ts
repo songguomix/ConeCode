@@ -291,10 +291,16 @@ export class BrowserDriver implements Driver {
           const { elements: _elements, ...data } = snapshot;
           return data;
         }) as FrameSnapshot;
+        // Fetch every element handle in one CDP Runtime.getProperties round-trip.
+        // A per-target evaluateHandle loop cost up to MAX_TARGETS serial CDP calls
+        // on every observation.
+        const elementsHandle = await snapshotHandle.getProperty('elements');
+        const properties = await elementsHandle.getProperties();
         for (let index = 0; index < snap.targets.length; index += 1) {
-          const element = (await snapshotHandle.evaluateHandle((snapshot: any, i: number) => snapshot.elements[i], index)).asElement();
+          const element = properties.get(String(index))?.asElement();
           if (element) this.targetHandles.set(String(snap.targets[index]!.targetId), { handle: element as ElementHandle<Element>, page });
         }
+        await elementsHandle.dispose();
         await snapshotHandle.dispose();
         frameList.push({ frameId: token, url: frame.url() });
         texts.push(snap.text);

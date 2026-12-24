@@ -520,6 +520,9 @@ export class Executor {
     if (action.tool.startsWith('desktop.') && !scope.allowDesktop) {
       throw new CuaError('AUTHORIZATION_DENIED', 'Desktop control was not authorized for this task.');
     }
+    if (task.environment.kind === 'desktop' && task.environment.scope === 'computer' && !scope.allowComputer) {
+      throw new CuaError('AUTHORIZATION_DENIED', 'Whole-computer control was not authorized for this task.');
+    }
     if (action.tool === 'code.run' && !scope.allowCode) {
       throw new CuaError('AUTHORIZATION_DENIED', 'Code execution was not authorized for this task.');
     }

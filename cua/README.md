@@ -243,7 +243,12 @@ Key files:
 - Desktop computer use reads one app window at a time (window screenshot plus
   that window's accessibility subtree), refuses input outside it, and only
   posts input after verifying the scoped app is frontmost. Whole-display
-  observation is an explicit opt-in.
+  (`scope: 'display'`) and whole-computer (`scope: 'computer'`, every display)
+  observation are explicit opt-ins; `computer` additionally requires
+  `authorization.allowComputer=true` at task creation and execution.
+- While a desktop task runs, the native helper draws a small click-through
+  white pointer at the location of synthetic input. It swallows no events and
+  is removed when the driver stops or `panic` fires.
 
 See [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) for the limits of those claims.
 

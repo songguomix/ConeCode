@@ -15,7 +15,7 @@ import { useInstallGateStore, activeInstallLabel, isHolding } from '../../stores
 import AgentHome from '../home/AgentHome';
 import NewChatHero from './NewChatHero';
 import { formatUSD, messageCost } from '../../core/pricing/cost';
-import { transcriptProcesses } from './workProcess';
+import { isVisibleAssistantProse, transcriptProcesses } from './workProcess';
 import { responseHealth } from '../../core/model/responseHealth';
 import { useConversationChanges } from './useConversationChanges';
 
@@ -94,19 +94,19 @@ function ChatView() {
     }
     return index;
   }, [workProcesses]);
+  // AI speech never folds into a tool disclosure: collect every prose-bearing
+  // assistant message in each group so it renders above the block in order.
   const processProseBubbles = useMemo(() => {
-    const byId = new Map(messages.map((message, index) => [message.id, { message, index }]));
     const map = new Map<string, typeof messages>();
-    for (const process of workProcesses) {
-      if (process.kinds) continue;
-      map.set(process.startId, [...process.messageIds]
-        .map((id) => byId.get(id))
-        .filter((entry): entry is { message: typeof messages[number]; index: number } => !!entry)
-        .sort((a, b) => a.index - b.index)
-        .map((entry) => entry.message));
+    for (const message of messages) {
+      const process = processByMessage.get(message.id);
+      if (!process || !isVisibleAssistantProse(message)) continue;
+      const list = map.get(process.startId) ?? [];
+      list.push(message);
+      map.set(process.startId, list);
     }
     return map;
-  }, [messages, workProcesses]);
+  }, [messages, processByMessage]);
   // Mount the transcript tail first and page older entries in as the user
   // scrolls up. Long conversations otherwise mount thousands of markdown/code
   // nodes in one commit before the first paint.
@@ -114,7 +114,7 @@ function ChatView() {
     type Msg = (typeof messages)[number];
     const items: Array<
       | { kind: 'msg'; key: string; msg: Msg; isContinuation: boolean }
-      | { kind: 'process'; key: string; process: (typeof workProcesses)[number]; msg: Msg; proseBubbles: Msg[] }
+      | { kind: 'process'; key: string; process: (typeof workProcesses)[number]; msg: Msg; proseBubbles: Msg[]; isContinuation: boolean }
     > = [];
     messages.forEach((msg, i) => {
       const process = processByMessage.get(msg.id);
@@ -133,6 +133,7 @@ function ChatView() {
           process,
           msg,
           proseBubbles: processProseBubbles.get(process.startId) ?? [],
+          isContinuation: i > 0 && isAiSideMessage(messages[i - 1]) === isAiSideMessage(msg),
         });
       }
     });
@@ -286,31 +287,30 @@ function ChatView() {
               </Fragment>
             );
           }
-          const { process, msg, proseBubbles } = item;
+          const { process, proseBubbles } = item;
           const processOpen = expandedProcesses.has(process.startId);
           return (
             <Fragment key={item.key}>
+              {proseBubbles.map((member, index) => (
+                <MessageBubble
+                  key={member.id}
+                  message={member}
+                  proseOnly
+                  isContinuation={index > 0 || item.isContinuation}
+                  dimmed={compactedIds.has(member.id)}
+                />
+              ))}
               <ActivityDisclosure
                 process={process}
                 open={processOpen}
-                content={process.kinds ? msg.content : ''}
-                showContentWhenOpen
+                content=""
                 onToggle={() => setExpandedProcesses((previous) => {
                   const next = new Set(previous);
                   if (next.has(process.startId)) next.delete(process.startId);
                   else next.add(process.startId);
                   return next;
                 })}
-              >
-                {process.kinds ? undefined : <div className="px-1 pb-1">{proseBubbles.map((member) => (
-                  <MessageBubble
-                    key={member.id}
-                    message={member}
-                    nested
-                    dimmed={compactedIds.has(member.id)}
-                  />
-                ))}</div>}
-              </ActivityDisclosure>
+              />
             </Fragment>
           );
         })}

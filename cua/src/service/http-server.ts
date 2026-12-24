@@ -34,6 +34,8 @@ const MIME: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
@@ -186,7 +188,7 @@ export class CuaHttpServer {
       if (req.method === 'GET' && artifactMatch) {
         try {
           const { record, bytes } = await this.service.getArtifact(decodeURIComponent(artifactMatch[1]!));
-          const mime = record.kind.includes('screenshot') ? 'image/png' : mimeFor(record.path);
+          const mime = mimeFor(record.path);
           res.writeHead(200, { 'content-type': mime, 'cache-control': 'private, max-age=60' });
           res.end(bytes);
           return;

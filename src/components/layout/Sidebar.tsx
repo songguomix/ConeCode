@@ -10,7 +10,7 @@ import { useBackgroundStore } from '../../stores/background.store';
 import { useDshMarketStore } from '../../stores/dshMarket.store';
 import { folderDisplayName, groupConversationsByFolder, groupOpenProjectConversations, isChatConversation, isWorkConversation, isRsiConversation, isUnarchivedConversation } from '../../core/workspace/conversations';
 import { rootLabel } from '../../core/workspace/roots';
-import { activateWorkspaceView } from '../../core/workspace/activateView';
+import { activateWorkspaceView, openCreatedProject } from '../../core/workspace/activateView';
 import HandoffPanel from '../handoff/HandoffPanel';
 import { mostUrgentDot, type DotKind } from './panelDot';
 import { rsiSidebarLayout } from './rsiLayout';
@@ -279,6 +279,20 @@ function Sidebar() {
   const [creatingProject, setCreatingProject] = useState(false);
   const projectNames = useUIStore(s => s.projectNames);
 
+  const handleCreateProject = async (path: string) => {
+    setFolderError(null);
+    setProjectBusy(true);
+    try {
+      await openCreatedProject(path);
+      expandProject(path);
+    } catch (cause) {
+      setFolderError(t('projectOperationFailed'));
+      throw cause;
+    } finally {
+      setProjectBusy(false);
+    }
+  };
+
   const handleProjectChat = async (openChat: () => Promise<string>) => {
     setFolderError(null);
     setProjectBusy(true);
@@ -544,7 +558,7 @@ function Sidebar() {
               </button>
             )}
           </div>
-          {creatingProject && <ProjectDialog multiple onClose={() => setCreatingProject(false)} onCreated={expandProject} />}
+          {creatingProject && <ProjectDialog multiple onClose={() => setCreatingProject(false)} onCreated={handleCreateProject} />}
           {folderError && <div role="alert" className="p-2 text-xs text-[var(--error)]">{folderError}</div>}
 
           {archiveError && (

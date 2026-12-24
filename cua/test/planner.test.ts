@@ -131,4 +131,35 @@ describe('Planner', () => {
     expect(tools.some((t) => t.name === 'run_code')).toBe(false);
     expect(tools.some((t) => t.name === 'finish')).toBe(true);
   });
+
+  it('labels JPEG desktop screenshots as image/jpeg and PNG screenshots as image/png', async () => {
+    const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = await mkdtemp(join(tmpdir(), 'cua-mime-'));
+    try {
+      const jpg = join(dir, 'shot.jpg');
+      const png = join(dir, 'shot.png');
+      await writeFile(jpg, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+      await writeFile(png, Buffer.from('png-bytes'));
+      for (const [path, prefix] of [[jpg, 'data:image/jpeg;base64,'] as const, [png, 'data:image/png;base64,'] as const]) {
+        const adapter = new ScriptedAdapter(
+          [{ kind: 'tool', name: 'finish', arguments: { summary: 'done' } }],
+          { capabilities: { images: true } },
+        );
+        const base = input(adapter);
+        const obs = base.observation;
+        obs.screenshot = {
+          path, width: 100, height: 50, viewportWidth: 100, viewportHeight: 50,
+          scaleX: 1, scaleY: 1, scrollX: 0, scrollY: 0, offsetX: 0, offsetY: 0, devicePixelRatio: 1, fullPage: false,
+        };
+        await new Planner(adapter).decide({ ...base, driverCapabilities: { ...base.driverCapabilities, images: true }, observation: obs });
+        const content = adapter.requests[0]!.messages.at(-1)!.content as Array<{ type: string; dataUrl?: string }>;
+        const image = content.find((part) => part.type === 'image');
+        expect(image?.dataUrl?.startsWith(prefix)).toBe(true);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

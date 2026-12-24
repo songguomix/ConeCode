@@ -1,26 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import type { Message } from '../../types';
-import { completedWorkProcesses, transcriptProcesses } from './workProcess';
+import { isVisibleAssistantProse, transcriptProcesses } from './workProcess';
 const msg = (id: string, patch: Partial<Message> = {}): Message => ({ id, conversationId: 'c', role: 'assistant', content: 'text', createdAt: 0, ...patch });
-const turn = [msg('u', { role: 'user' }), msg('step'), msg('tool', { role: 'user', isToolResult: true }), msg('final')];
-describe('completed Work process grouping', () => {
-  it('keeps the final response outside the folded process', () => {
-    const [group] = completedWorkProcesses(turn, false, new Set());
-    expect(group.finalId).toBe('final');
-    expect([...group.messageIds]).toEqual(['step', 'tool']);
+
+describe('isVisibleAssistantProse', () => {
+  it('distinguishes AI speech from pure tool payloads and tool results', () => {
+    expect(isVisibleAssistantProse(msg('a', { content: '我先看一下这个文件。' }))).toBe(true);
+    expect(isVisibleAssistantProse(msg('b', { content: '```json\n{"action":"read_file","path":"a.ts"}\n```' }))).toBe(false);
+    expect(isVisibleAssistantProse(msg('c', {
+      content: '先读文件\n```json\n{"action":"read_file","path":"a.ts"}\n```',
+    }))).toBe(true);
+    expect(isVisibleAssistantProse(msg('d', { role: 'tool', isToolResult: true, content: 'file body' }))).toBe(false);
+    expect(isVisibleAssistantProse(msg('e', { isSummary: true, content: 'summary' }))).toBe(false);
+    expect(isVisibleAssistantProse(msg('f', { content: '[SUGGEST_WORK_MODE]' }))).toBe(false);
   });
-  it('does not collapse a live turn or pending approvals', () => {
-    expect(completedWorkProcesses(turn, true, new Set())).toEqual([]);
-    expect(completedWorkProcesses(turn, false, new Set(['step']))).toEqual([]);
-  });
-  it('keeps interrupted replies, questions and tool requests visible', () => {
-    for (const patch of [{ interrupted: true }, { isQuestion: true }, { toolCalls: [{ id: 't', name: 'exec', arguments: {} }] }]) {
-      expect(completedWorkProcesses([...turn.slice(0, -1), msg('final', patch)], false, new Set())).toEqual([]);
-    }
-  });
-  it('can fold a finished historical turn during the next live turn', () => {
-    expect(completedWorkProcesses([...turn, msg('u2', { role: 'user' }), msg('next')], true, new Set()).map((g) => g.finalId)).toEqual(['final']);
-  });
+});
+
+it('never folds AI prose into non-tool work-process groups, even in Work mode', () => {
+  const messages = [
+    msg('u', { role: 'user', content: '改一下' }),
+    msg('step', { content: '我先分析现有实现。' }),
+    msg('tool', { role: 'user', isToolResult: true, content: 'legacy tool output' }),
+    msg('final', { content: '已经改好了。' }),
+  ];
+  expect(transcriptProcesses(messages, false, new Set(), true, new Set())).toEqual([]);
 });
 
 it('folds a live batch immediately and retains the same disclosure when results arrive', () => {
@@ -61,6 +64,19 @@ it('folds file modifications and merges consecutive tool batches into one block 
     ['create', 'b.ts', 'done'],
     ['run', 'npm test', 'failed'],
   ]);
+});
+
+it('keeps prose from every member of merged tool batches in messageIds so it can render outside', () => {
+  const messages = [
+    msg('b1', { content: '先读 A 文件', toolCalls: [{ id: 'r1', name: 'read_file', arguments: { path: '/a.ts' } }] }),
+    msg('tr1', { role: 'tool', toolCallId: 'r1', isToolResult: true, content: 'ok' }),
+    msg('b2', { content: '再读 B 文件', toolCalls: [{ id: 'r2', name: 'read_file', arguments: { path: '/b.ts' } }] }),
+    msg('tr2', { role: 'tool', toolCallId: 'r2', isToolResult: true, content: 'ok' }),
+  ];
+  const groups = transcriptProcesses(messages, false, new Set(), true, new Set());
+  expect(groups).toHaveLength(1);
+  const proseIds = [...groups[0].messageIds].filter((id) => isVisibleAssistantProse(messages.find((m) => m.id === id)!));
+  expect(proseIds).toEqual(['b1', 'b2']);
 });
 
 it('does not merge tool batches separated by user-facing assistant prose', () => {
