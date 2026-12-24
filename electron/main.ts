@@ -64,6 +64,8 @@ let accountAuthTimer: ReturnType<typeof setTimeout> | null = null;
 async function beginAccountAuth(): Promise<{ ok: boolean; token?: string; user?: unknown; error?: string }> {
   if (accountAuthServer) return { ok: false, error: '账号授权已经在进行中，请先完成浏览器登录' };
   const state = crypto.randomBytes(18).toString('hex');
+  const codeVerifier = crypto.randomBytes(32).toString('base64url');
+  const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
   const baseUrl = 'https://account.agibase.dev';
   return await new Promise((resolve) => {
     const finish = (result: { ok: boolean; token?: string; user?: unknown; error?: string }) => {
@@ -81,7 +83,7 @@ async function beginAccountAuth(): Promise<{ ok: boolean; token?: string; user?:
         if (url.searchParams.get('state') !== state) { res.writeHead(400); res.end('Invalid state'); finish({ ok: false, error: '桌面授权状态无效' }); return; }
         const code = url.searchParams.get('code') || '';
         if (!code) { res.writeHead(400); res.end('Missing code'); finish({ ok: false, error: '没有收到授权码' }); return; }
-        const response = await fetch(`${baseUrl}/api/auth/exchange`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+        const response = await fetch(`${baseUrl}/api/auth/exchange`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ code, code_verifier: codeVerifier }) });
         const data = await response.json().catch(() => ({}));
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end('<!doctype html><meta charset="utf-8"><title>ConeCode</title><p>授权完成，请返回 ConeCode 桌面软件。</p>');
@@ -102,6 +104,8 @@ async function beginAccountAuth(): Promise<{ ok: boolean; token?: string; user?:
       authUrl.searchParams.set('authorize', '1');
       authUrl.searchParams.set('redirect_uri', redirectUri);
       authUrl.searchParams.set('state', state);
+      authUrl.searchParams.set('code_challenge', codeChallenge);
+      authUrl.searchParams.set('code_challenge_method', 'S256');
       try {
         await shell.openExternal(authUrl.toString());
       } catch (error) {

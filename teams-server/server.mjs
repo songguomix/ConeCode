@@ -20,6 +20,7 @@ const EMAIL_CODE_TTL_MS = 10 * 60_000;
 const PASSWORD_CHALLENGE_TTL_MS = 10 * 60_000;
 const PASSWORD_MIN_LENGTH = 8;
 const CORS_ORIGINS = new Set(['https://account.agibase.dev']);
+const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
 const desktopAuthCodes = new Map();
 const passwordChallenges = new Map();
 
@@ -558,9 +559,16 @@ async function handleApi(req, res, url) {
   if (method === 'POST' && url.pathname === '/api/auth/exchange') {
     const body = await readJsonBody(req, 32 * 1024);
     const code = typeof body.code === 'string' ? body.code.trim() : '';
+    const codeVerifier = typeof body.code_verifier === 'string' ? body.code_verifier.trim() : '';
     const entry = desktopAuthCodes.get(code);
     desktopAuthCodes.delete(code);
     if (!entry || entry.expiresAt <= nowMs()) return sendJson(res, 401, { ok: false, error: '桌面端授权已过期，请重新授权' }, origin);
+    const expectedChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+    const challengeMatches = entry.codeChallenge && expectedChallenge.length === entry.codeChallenge.length
+      && crypto.timingSafeEqual(Buffer.from(expectedChallenge), Buffer.from(entry.codeChallenge));
+    if (!PKCE_CHALLENGE_RE.test(codeVerifier) || !challengeMatches) {
+      return sendJson(res, 401, { ok: false, error: '桌面端授权校验失败，请重新授权' }, origin);
+    }
     const user = db.users[entry.email];
     if (!user) return sendJson(res, 401, { ok: false, error: '账号不存在，请先登录 account.agibase.dev' }, origin);
     const token = createSession(user);
@@ -572,10 +580,15 @@ async function handleApi(req, res, url) {
     const user = getAuthUser(req);
     const redirectUri = url.searchParams.get('redirect_uri') || '';
     const state = url.searchParams.get('state') || '';
-    if (!validDesktopRedirect(redirectUri) || !state || state.length > 200) return sendJson(res, 400, { ok: false, error: '桌面端授权参数无效' }, origin);
+    const codeChallenge = url.searchParams.get('code_challenge') || '';
+    const codeChallengeMethod = url.searchParams.get('code_challenge_method') || '';
+    if (!validDesktopRedirect(redirectUri) || !state || state.length > 200
+      || codeChallengeMethod !== 'S256' || !PKCE_CHALLENGE_RE.test(codeChallenge)) {
+      return sendJson(res, 400, { ok: false, error: '桌面端授权参数无效' }, origin);
+    }
     if (!user) return sendJson(res, 401, { ok: false, error: '请先在 account.agibase.dev 登录' }, origin);
     const code = crypto.randomBytes(24).toString('hex');
-    desktopAuthCodes.set(code, { email: user.email, expiresAt: nowMs() + 90_000 });
+    desktopAuthCodes.set(code, { email: user.email, codeChallenge, expiresAt: nowMs() + 90_000 });
     const callback = new URL(redirectUri);
     callback.searchParams.set('code', code);
     callback.searchParams.set('state', state);
