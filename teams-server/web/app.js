@@ -45,6 +45,8 @@
     authMode: 'login',
     authBusy: false,
     authCodeSent: false,
+    authChallengeToken: '',
+    authPasswordSetup: false,
     authEmail: '',
     authError: '',
     authInfo: '',
@@ -165,37 +167,56 @@
     return `<img src="/app-icon.png" alt="" class="${large ? 'app-icon-lg' : 'app-icon'}" />`;
   }
 
+  function accountRailHtml() {
+    return `
+      <aside class="account-rail">
+        <div class="account-rail-brand">${brandMarkHtml()}<span class="serif-brand">Teams</span></div>
+        <div class="account-rail-mark">TEAMS</div>
+      </aside>`;
+  }
+
   function renderAuth() {
     applyTheme();
     const isReg = state.authMode === 'register';
+    const passwordStep = Boolean(state.authChallengeToken);
+    const authFields = passwordStep
+      ? '<div class="field"><label for="auth-password">密码</label><input id="auth-password" type="password" minlength="8" maxlength="200" autocomplete="' + (state.authPasswordSetup ? 'new-password' : 'current-password') + '" placeholder="输入至少 8 位密码" required /></div>'
+      : `${isReg ? '<div class="field"><label for="auth-name">姓名</label><input id="auth-name" type="text" maxlength="50" autocomplete="name" required /></div>' : ''}<div class="field"><label for="auth-email">邮箱</label><input id="auth-email" type="email" placeholder="name@company.com" autocomplete="email" required value="${esc(state.authEmail || '')}" /></div>${state.authCodeSent ? '<div class="field"><label for="auth-code">验证码</label><input id="auth-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="输入 6 位验证码" autocomplete="one-time-code" required /><span class="field-hint">10 分钟内有效</span></div>' : ''}`;
+    const sendCodeButton = passwordStep ? '' : `<button type="button" class="btn btn-secondary btn-lg btn-block" id="auth-send-code"${state.authBusy ? ' disabled' : ''}>${state.authBusy ? '发送中…' : (state.authCodeSent ? '重新发送验证码' : '发送验证码')}</button>`;
+    const submitButton = passwordStep
+      ? `<button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-submit"${state.authBusy ? ' disabled' : ''}>${state.authBusy ? (state.authPasswordSetup ? '保存中…' : '登录中…') : (state.authPasswordSetup ? '设置密码' : '登录')}</button>`
+      : (state.authCodeSent ? `<button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-submit"${state.authBusy ? ' disabled' : ''}>${state.authBusy ? '验证中…' : '验证邮箱'}</button>` : '');
+    const resetAuthButton = passwordStep ? '<button type="button" class="btn btn-ghost btn-block" data-action="auth-reset">重新验证邮箱</button>' : '';
     appEl.innerHTML = `
-      <div class="auth-page">
-        <div class="auth-topbar"><button type="button" class="icon-btn" data-action="toggle-theme" aria-label="切换深浅色主题" title="切换主题">${ICONS.sun}</button></div>
-        <div class="auth-center">
-          <div class="auth-brand-block">
-            ${brandMarkHtml(true)}
-            <div class="auth-brand-line"><span class="auth-brand-name serif-brand">ConeCode</span><span class="tag-soft">account</span></div>
-            <p class="auth-brand-sub">统一账号入口。Teams 任务、分配和模型分发在 ConeCode 桌面软件中完成。</p>
+      <div class="account-app account-app-simple">
+        ${accountRailHtml()}
+        <main class="account-main">
+          <header class="account-topbar"><span aria-hidden="true"></span><button type="button" class="icon-btn account-theme-btn" data-action="toggle-theme" aria-label="切换深浅色主题" title="切换主题">${ICONS.sun}</button></header>
+          <div class="account-simple-content">
+            <section class="account-simple-copy">
+              <div class="account-kicker"><span class="kicker-dot"></span>TEAMS</div>
+              <h1>登录你的工作区。</h1>
+              <p>使用一个账号，进入桌面端继续工作。</p>
+            </section>
+            <section class="account-auth-column">
+              <div class="auth-card account-auth-card">
+                <h2>${passwordStep ? (state.authPasswordSetup ? '设置密码' : '输入密码') : (isReg ? '创建账号' : '登录')}</h2>
+                ${passwordStep ? '' : `<div class="seg auth-seg" role="group" aria-label="登录或注册">
+                  <button type="button" class="${!isReg ? 'active' : ''}" data-action="auth-mode" data-mode="login" aria-pressed="${!isReg}">登录</button>
+                  <button type="button" class="${isReg ? 'active' : ''}" data-action="auth-mode" data-mode="register" aria-pressed="${isReg}">注册</button>
+                </div>`}
+                <form id="auth-form" class="form-stack" novalidate>
+                  ${state.authError ? `<div class="notice error" role="alert">${esc(state.authError)}</div>` : ''}
+                  ${state.authInfo ? `<div class="notice">${esc(state.authInfo)}</div>` : ''}
+                  ${authFields}
+                  ${sendCodeButton}
+                  ${submitButton}
+                </form>
+                ${resetAuthButton}
+              </div>
+            </section>
           </div>
-          <div class="auth-card">
-            <h1>${isReg ? '创建账号' : '登录 account.agibase.dev'}</h1>
-            <p class="auth-card-sub">使用邮箱验证码完成${isReg ? '注册' : '登录'}。</p>
-            <div class="seg auth-seg" role="group" aria-label="登录或注册">
-              <button type="button" class="${!isReg ? 'active' : ''}" data-action="auth-mode" data-mode="login" aria-pressed="${!isReg}">登录</button>
-              <button type="button" class="${isReg ? 'active' : ''}" data-action="auth-mode" data-mode="register" aria-pressed="${isReg}">注册</button>
-            </div>
-            <form id="auth-form" class="form-stack" novalidate>
-              ${state.authError ? `<div class="notice error" role="alert">${esc(state.authError)}</div>` : ''}
-              ${state.authInfo ? `<div class="notice">${esc(state.authInfo)}</div>` : ''}
-              ${isReg ? '<div class="field"><label for="auth-name">姓名 / 昵称</label><input id="auth-name" type="text" maxlength="50" autocomplete="name" required /></div>' : ''}
-              <div class="field"><label for="auth-email">邮箱</label><input id="auth-email" type="email" placeholder="name@company.com" autocomplete="email" required value="${esc(state.authEmail || '')}" /></div>
-              ${state.authCodeSent ? '<div class="field"><label for="auth-code">邮箱验证码</label><input id="auth-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="输入 6 位验证码" autocomplete="one-time-code" required /><span class="field-hint">验证码 10 分钟内有效。</span></div>' : ''}
-              <button type="button" class="btn btn-secondary btn-lg btn-block" id="auth-send-code"${state.authBusy ? ' disabled' : ''}>${state.authBusy ? '发送中…' : (state.authCodeSent ? '重新发送验证码' : '发送邮箱验证码')}</button>
-              ${state.authCodeSent ? `<button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-submit"${state.authBusy ? ' disabled' : ''}>${state.authBusy ? '验证中…' : (isReg ? '验证并创建账号' : '验证并登录')}</button>` : ''}
-            </form>
-          </div>
-          <div class="auth-foot"><span class="ed-conn-badge${state.serviceOnline ? ' online' : ''}"><i></i>${state.serviceOnline ? 'account.agibase.dev 服务正常' : '服务暂时不可达'}</span><span class="auth-foot-note">登录后请在 ConeCode 桌面软件中使用 Teams</span></div>
-        </div>
+        </main>
       </div>`;
     document.getElementById('auth-form')?.addEventListener('submit', onAuthSubmit);
     document.getElementById('auth-send-code')?.addEventListener('click', onRequestCode);
@@ -208,6 +229,8 @@
     if (state.authMode === 'register' && !name) { state.authError = '请填写姓名或昵称'; renderAuth(); return; }
     state.authBusy = true;
     state.authError = '';
+    state.authChallengeToken = '';
+    state.authPasswordSetup = false;
     state.authEmail = email;
     renderAuth();
     try {
@@ -228,6 +251,32 @@
     e.preventDefault();
     if (state.authBusy) return;
     const isReg = state.authMode === 'register';
+    if (state.authChallengeToken) {
+      const password = String(document.getElementById('auth-password')?.value || '');
+      if (password.length < 8) { state.authError = '密码至少需要 8 位'; renderAuth(); return; }
+      state.authBusy = true;
+      state.authError = '';
+      renderAuth();
+      try {
+        const res = await api('/api/auth/password', 'POST', { challengeToken: state.authChallengeToken, password });
+        if (!res.ok || !res.data.ok || !res.data.token) throw new Error(res.data.error || '密码验证失败');
+        saveSession(res.data.token, res.data.user);
+        const passwordWasSet = state.authPasswordSetup;
+        state.authBusy = false;
+        state.authChallengeToken = '';
+        state.authPasswordSetup = false;
+        state.authCodeSent = false;
+        state.authError = '';
+        renderAccountShell();
+        await authorizeDesktopIfRequested();
+        toast(passwordWasSet ? `账号创建成功，欢迎加入，${res.data.user?.name || ''}！` : `欢迎回来，${res.data.user?.name || ''}！`);
+      } catch (err) {
+        state.authBusy = false;
+        state.authError = err.message || '密码验证失败';
+        renderAuth();
+      }
+      return;
+    }
     const email = String(document.getElementById('auth-email')?.value || '').trim().toLowerCase();
     const code = String(document.getElementById('auth-code')?.value || '').trim();
     const name = String(document.getElementById('auth-name')?.value || '').trim();
@@ -239,13 +288,13 @@
     renderAuth();
     try {
       const res = await api('/api/auth/verify-code', 'POST', { email, code, name });
-      if (!res.ok || !res.data.ok || !res.data.token) throw new Error(res.data.error || '验证码验证失败');
-      saveSession(res.data.token, res.data.user);
+      if (!res.ok || !res.data.ok || !res.data.challengeToken) throw new Error(res.data.error || '验证码验证失败');
       state.authBusy = false;
+      state.authChallengeToken = res.data.challengeToken;
+      state.authPasswordSetup = Boolean(res.data.passwordSetupRequired);
       state.authError = '';
-      renderAccountShell();
-      await authorizeDesktopIfRequested();
-      toast(isReg ? `账号创建成功，欢迎加入，${res.data.user?.name || name}！` : `欢迎回来，${res.data.user?.name || ''}！`);
+      state.authInfo = '';
+      renderAuth();
     } catch (err) {
       state.authBusy = false;
       state.authError = err.message || '验证码验证失败';
@@ -259,6 +308,9 @@
     state.workspaces = [];
     state.tasks = [];
     state.activeWsId = 'all';
+    state.authChallengeToken = '';
+    state.authCodeSent = false;
+    state.authBusy = false;
     state.authInfo = '已退出当前账号。';
     state.authError = '';
     closeModal();
@@ -294,7 +346,7 @@
       <div class="shell">
         <aside class="sidebar${state.mobileNavOpen ? ' open' : ''}" id="sidebar" aria-label="工作区导航">
           <div class="sidebar-head">
-            <div class="sidebar-brand">${brandMarkHtml()}<span class="serif-brand">ConeCode</span><span class="tag-mini">Teams</span></div>
+            <div class="sidebar-brand">${brandMarkHtml()}<span class="serif-brand">Teams</span></div>
             <button type="button" class="icon-btn sidebar-close" data-action="close-mobile-nav" aria-label="关闭侧栏">${ICONS.close}</button>
           </div>
           <nav class="sidebar-nav" id="sidebar-nav"></nav>
@@ -839,21 +891,27 @@
     applyTheme();
     const user = state.user || { name: '用户', email: '' };
     appEl.innerHTML = `
-      <div class="auth-page account-page">
-        <div class="auth-topbar"><button type="button" class="icon-btn" data-action="toggle-theme" aria-label="切换深浅色主题" title="切换主题">${ICONS.sun}</button></div>
-        <div class="auth-center">
-          <div class="auth-brand-block">${brandMarkHtml(true)}<div class="auth-brand-line"><span class="auth-brand-name serif-brand">ConeCode</span><span class="tag-soft">account</span></div><p class="auth-brand-sub">账号与桌面端授权中心</p></div>
-          <div class="auth-card account-card">
-            <div class="account-avatar">${avatarHtml(user.name)}</div>
-            <h1>${esc(user.name)}</h1>
-            <p class="auth-card-sub">${esc(user.email)}</p>
-            <div class="notice">已登录 account.agibase.dev</div>
-            <p class="account-desktop-note">Teams 的待办、任务分配、任务领取、分工提示词和模型分发都在 ConeCode 桌面软件中完成。</p>
-            <button type="button" class="btn btn-primary btn-lg btn-block" data-action="desktop-help">打开 ConeCode 桌面软件</button>
-            <button type="button" class="btn btn-ghost btn-block" data-action="logout">退出登录</button>
+      <div class="account-app account-app-simple account-app-signed-in">
+        ${accountRailHtml()}
+        <main class="account-main">
+          <header class="account-topbar"><span aria-hidden="true"></span><button type="button" class="icon-btn account-theme-btn" data-action="toggle-theme" aria-label="切换深浅色主题" title="切换主题">${ICONS.sun}</button></header>
+          <div class="account-simple-content">
+            <section class="account-simple-copy">
+              <div class="account-kicker"><span class="kicker-dot success"></span>TEAMS</div>
+              <h1>工作区已准备好。</h1>
+              <p>回到桌面端，继续处理你的 Teams 工作。</p>
+              <div class="signed-in-summary"><div class="signed-in-avatar">${esc(initials(user.name))}</div><div><strong>${esc(user.name)}</strong><span>${esc(user.email)}</span></div></div>
+            </section>
+            <section class="account-auth-column">
+              <div class="auth-card account-card account-auth-card">
+                <h2>回到桌面端</h2>
+                <div class="account-check-list"><div><span>✓</span><span>账号授权有效</span></div><div><span>✓</span><span>Teams 控制台在桌面端使用</span></div></div>
+                <button type="button" class="btn btn-primary btn-lg btn-block" data-action="desktop-help">打开桌面端</button>
+                <button type="button" class="btn btn-ghost btn-block" data-action="logout">退出登录</button>
+              </div>
+            </section>
           </div>
-          <div class="auth-foot"><span class="ed-conn-badge online"><i></i>账号授权有效</span><span class="auth-foot-note">代码始终保存在你自己的 GitHub 仓库</span></div>
-        </div>
+        </main>
       </div>`;
   }
 
@@ -896,13 +954,25 @@
         state.authMode = target.dataset.mode === 'register' ? 'register' : 'login';
         state.authError = '';
         state.authInfo = '';
+        state.authChallengeToken = '';
+        state.authPasswordSetup = false;
+        state.authCodeSent = false;
+        renderAuth();
+        break;
+      case 'auth-reset':
+        state.authChallengeToken = '';
+        state.authCodeSent = false;
+        state.authPasswordSetup = false;
+        state.authBusy = false;
+        state.authError = '';
+        state.authInfo = '';
         renderAuth();
         break;
       case 'logout':
         void logout();
         break;
       case 'desktop-help':
-        toast('请切回已安装的 ConeCode 桌面软件继续使用 Teams');
+        toast('请切回已安装的桌面软件继续使用 Teams');
         break;
       case 'select-ws':
         state.activeWsId = target.dataset.wsId || 'all';

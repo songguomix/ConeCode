@@ -17,7 +17,10 @@ const EMAIL_WEBHOOK_URL = (process.env.TEAMS_EMAIL_WEBHOOK_URL || '').trim();
 const RESEND_API_KEY = (process.env.TEAMS_RESEND_API_KEY || '').trim();
 const EMAIL_FROM = (process.env.TEAMS_EMAIL_FROM || 'ConeCode Teams <no-reply@account.agibase.dev>').trim();
 const EMAIL_CODE_TTL_MS = 10 * 60_000;
+const PASSWORD_CHALLENGE_TTL_MS = 10 * 60_000;
+const PASSWORD_MIN_LENGTH = 8;
 const desktopAuthCodes = new Map();
+const passwordChallenges = new Map();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const STATUSES = new Set(['todo', 'doing', 'review', 'done']);
@@ -70,6 +73,7 @@ const userIdForEmail = (email) => 'u-' + sha256(email).slice(0, 16);
 const hashPassword = (password, salt) => crypto.scryptSync(password, salt, 64).toString('hex');
 
 function verifyPassword(user, password) {
+  if (!user?.salt || !user?.hash || typeof password !== 'string') return false;
   const digest = Buffer.from(hashPassword(password, user.salt), 'hex');
   const expected = Buffer.from(user.hash, 'hex');
   return digest.length === expected.length && crypto.timingSafeEqual(digest, expected);
@@ -77,6 +81,20 @@ function verifyPassword(user, password) {
 
 function cleanEmail(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+function validPassword(value) {
+  return typeof value === 'string' && value.length >= PASSWORD_MIN_LENGTH && value.length <= 200;
+}
+
+function createPasswordChallenge(email, name) {
+  const token = crypto.randomBytes(32).toString('hex');
+  passwordChallenges.set(sha256(token), {
+    email,
+    name: typeof name === 'string' ? name.trim().slice(0, 50) : '',
+    expiresAt: nowMs() + PASSWORD_CHALLENGE_TTL_MS,
+  });
+  return token;
 }
 
 async function sendVerificationEmail(email, code) {
@@ -200,6 +218,11 @@ function ensureBootstrapAdmin() {
     if (ADMIN_PASSWORD && !verifyPassword(existing, ADMIN_PASSWORD)) {
       existing.salt = crypto.randomBytes(16).toString('hex');
       existing.hash = hashPassword(ADMIN_PASSWORD, existing.salt);
+      existing.passwordSetAt = nowMs();
+      db.revision++;
+      persistSoon();
+    } else if (ADMIN_PASSWORD && !existing.passwordSetAt) {
+      existing.passwordSetAt = nowMs();
       db.revision++;
       persistSoon();
     }
@@ -215,6 +238,7 @@ function ensureBootstrapAdmin() {
     role: 'admin',
     salt,
     hash: hashPassword(ADMIN_PASSWORD, salt),
+    passwordSetAt: nowMs(),
     createdAt: nowMs(),
   };
   db.users[ADMIN_EMAIL] = user;
@@ -441,15 +465,72 @@ async function handleApi(req, res, url) {
     let user = db.users[email];
     if (!user) {
       const salt = crypto.randomBytes(16).toString('hex');
-      user = { id: userIdForEmail(email), email, name: typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 50) : email.split('@')[0].slice(0, 50), role: ADMIN_EMAIL === email ? 'admin' : 'member', salt, hash: hashPassword(crypto.randomBytes(32).toString('hex'), salt), createdAt: nowMs() };
+      user = {
+        id: userIdForEmail(email),
+        email,
+        name: typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 50) : email.split('@')[0].slice(0, 50),
+        role: ADMIN_EMAIL === email ? 'admin' : 'member',
+        salt,
+        hash: hashPassword(crypto.randomBytes(32).toString('hex'), salt),
+        passwordSetAt: 0,
+        createdAt: nowMs(),
+      };
       db.users[email] = user;
     }
+    if (typeof body.name === 'string' && body.name.trim() && !user.passwordSetAt) {
+      user.name = body.name.trim().slice(0, 50);
+    }
+    const challengeToken = createPasswordChallenge(email, body.name);
+    db.revision++;
+    await persistSoon();
+    return sendJson(res, 200, {
+      ok: true,
+      passwordRequired: true,
+      passwordSetupRequired: !user.passwordSetAt,
+      challengeToken,
+      expiresInSeconds: PASSWORD_CHALLENGE_TTL_MS / 1000,
+      email,
+      user: publicUser(user),
+    }, origin);
+  }
+
+  if (method === 'POST' && url.pathname === '/api/auth/password') {
+    if (!rateLimit(ip, 'password-login', 20, 15 * 60_000)) return sendJson(res, 429, { ok: false, error: '密码尝试过于频繁，请稍后再试' }, origin);
+    const body = await readJsonBody(req, 32 * 1024);
+    const challengeToken = typeof body.challengeToken === 'string' ? body.challengeToken.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const challengeKey = challengeToken ? sha256(challengeToken) : '';
+    const challenge = passwordChallenges.get(challengeKey);
+    if (!challenge || challenge.expiresAt <= nowMs()) {
+      if (challenge) passwordChallenges.delete(challengeKey);
+      return sendJson(res, 401, { ok: false, error: '邮箱验证已过期，请重新获取验证码' }, origin);
+    }
+    if (!validPassword(password)) {
+      return sendJson(res, 400, { ok: false, error: `密码长度需要为 ${PASSWORD_MIN_LENGTH} 到 200 个字符` }, origin);
+    }
+    const user = db.users[challenge.email];
+    if (!user) {
+      passwordChallenges.delete(challengeKey);
+      return sendJson(res, 401, { ok: false, error: '账号不存在，请重新验证邮箱' }, origin);
+    }
+    const passwordWasSet = Boolean(user.passwordSetAt);
+    if (passwordWasSet && !verifyPassword(user, password)) {
+      return sendJson(res, 401, { ok: false, error: '密码不正确' }, origin);
+    }
+    if (!passwordWasSet) {
+      const salt = crypto.randomBytes(16).toString('hex');
+      user.salt = salt;
+      user.hash = hashPassword(password, salt);
+      user.passwordSetAt = nowMs();
+      if (challenge.name) user.name = challenge.name;
+    }
+    passwordChallenges.delete(challengeKey);
     createPersonalWorkspace(user);
     resolvePendingInvites(user);
     db.revision++;
     const token = createSession(user);
     await persistSoon();
-    return sendJson(res, 200, { ok: true, token, email, user: publicUser(user) }, origin, { 'Set-Cookie': sessionCookieHeader(req, token, Math.floor(TOKEN_TTL_MS / 1000)) });
+    return sendJson(res, 200, { ok: true, token, email: user.email, user: publicUser(user) }, origin, { 'Set-Cookie': sessionCookieHeader(req, token, Math.floor(TOKEN_TTL_MS / 1000)) });
   }
 
   if (method === 'POST' && url.pathname === '/api/auth/exchange') {
