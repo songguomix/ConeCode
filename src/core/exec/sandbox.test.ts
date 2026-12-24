@@ -573,6 +573,7 @@ describe('agent command isolation', () => {
       expect(profilePath).toBeTruthy();
       const profile = fs.readFileSync(profilePath!, 'utf8');
       expect(profile).toContain('r?disk[0-9]+');
+      expect(profile).toContain('(subpath "/Volumes")');
       const tmpRoot = fs.realpathSync('/tmp').replace(/\/+$/, '');
       expect(profile).toContain(`(subpath "${tmpRoot}")`);
     } finally {

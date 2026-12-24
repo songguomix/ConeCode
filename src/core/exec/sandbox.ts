@@ -74,8 +74,11 @@ export function buildSeatbeltProfile(opts: {
   if (opts.allowDiskImages) {
     // hdiutil and its APFS helpers use these devices while creating or mounting
     // an image. Keep the exception opt-in: ordinary commands must not access raw
-    // disk devices.
+    // disk devices. Also allow writing inside the mounted image under /Volumes:
+    // electron-builder's dmgbuild mounts at /Volumes/<volname> and then copies
+    // the app and icon files into it.
     lines.push('(allow file-write* (regex #"^/dev/(r?disk[0-9]+.*|dtracehelper)$"))');
+    lines.push('(allow file-write* (subpath "/Volumes"))');
   }
   lines.push('(allow file-ioctl)');
 
