@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_TASK_WORKFLOW_SETTINGS,
+  buildTaskCompletionMarkdown,
   buildTaskExecutionPrompt,
   buildTaskFolderPath,
+  buildTaskSkillDraft,
   normalizeTaskWorkflowSettings,
   optimizeTaskPromptDraft,
   runTaskAutoWorkflow,
@@ -124,17 +126,63 @@ describe('taskAutoRun prompt optimization', () => {
     const folder = buildTaskFolderPath('/repo/project', task, DEFAULT_TASK_WORKFLOW_SETTINGS);
     const prompt = buildTaskExecutionPrompt(task, { rootPath: '/repo/project', folderPath: folder, workflow: DEFAULT_TASK_WORKFLOW_SETTINGS, pullSummary: '已拉取 main' });
     expect(prompt).toContain(folder);
-    expect(prompt).toContain('不要】执行 `git add`、`git commit` 或 `git push`');
+    expect(prompt).toContain('你【不要】执行 git add、git commit 或 git push');
     expect(prompt).toContain('处理 token 过期和网络超时提示');
     expect(prompt).toContain('保持现有弹窗样式');
   });
+
+  it('turns the complete task prompt into a reusable shared Skill without losing task text', () => {
+    const draft = buildTaskSkillDraft(task);
+    expect(draft.name).toBe(task.title);
+    expect(draft.description).toContain(task.title);
+    expect(draft.content).toContain(task.prompt);
+    expect(draft.content).toContain(task.note!);
+    expect(draft.content).toContain('先阅读现有代码');
+    expect(draft.content).not.toMatch(/^\s*#/m);
+    expect(draft.content).not.toMatch(/^\s*[-*+]\s/m);
+  });
+
+  it('builds a Markdown handoff with task context and execution evidence', () => {
+    const markdown = buildTaskCompletionMarkdown({
+      task,
+      status: 'review',
+      outcome: '执行完成：已本地提交',
+      progress: {
+        taskId: task.id,
+        title: task.title,
+        stage: 'done',
+        detail: '执行完成',
+        folderPath: '/repo/project/features/login',
+        pullSummary: '已拉取 main',
+        commitSummary: '已本地提交',
+        conversationId: 'conv-task-1',
+        warnings: ['未配置 origin'],
+        startedAt: 1000,
+        updatedAt: 2000,
+      },
+      conversation: [{ role: 'assistant', content: '已完成登录异常处理并通过测试。' }],
+      now: 3000,
+    });
+    expect(markdown).toContain('# 任务完成摘要');
+    expect(markdown).toContain('处理 token 过期和网络超时提示');
+    expect(markdown).toContain('已拉取 main');
+    expect(markdown).toContain('已本地提交');
+    expect(markdown).toContain('已完成登录异常处理');
+  });
+
 });
 
 describe('runTaskAutoWorkflow pipeline', () => {
   it('runs strictly pull → create folder → AI execution → auto commit & push, then review + note', async () => {
     const events: string[] = [];
     let promptSent = '';
+    let conversationFolder: string | null | undefined;
     const deps = makeDeps(events, {
+      newConversation: async (_providerId, _modelId, folderPath) => {
+        conversationFolder = folderPath;
+        events.push('newConversation');
+        return 'conv-task-1';
+      },
       sendMessage: async (content) => {
         // At AI send time: pull and folder creation must already have happened; commit must not have run yet.
         expect(events.some((e) => e.startsWith('gitPull'))).toBe(true);
@@ -161,6 +209,7 @@ describe('runTaskAutoWorkflow pipeline', () => {
     expect(spy.notes).toHaveLength(1);
     expect(spy.notes[0]).toContain('已自动提交并推送到远端仓库');
     expect(result.progress.folderPath).toContain('/repo/project/features/');
+    expect(conversationFolder).toBe(result.progress.folderPath);
     expect(spy.stages[spy.stages.length - 1]).toBe('done');
   });
 
@@ -216,6 +265,26 @@ describe('runTaskAutoWorkflow pipeline', () => {
     expect(spy.notes[0]).toContain('已跳过自动提交');
   });
 
+  it('stops before sending or committing when the dedicated AI conversation cannot be created', async () => {
+    const events: string[] = [];
+    const deps = makeDeps(events, {
+      newConversation: async () => {
+        events.push('newConversationFailed');
+        throw new Error('conversation service unavailable');
+      },
+    });
+    const spy = makeCallbacks();
+
+    const result = await runTaskAutoWorkflow(task, DEFAULT_TASK_WORKFLOW_SETTINGS, deps, spy.callbacks);
+
+    expect(result.ok).toBe(false);
+    expect(result.progress.stage).toBe('error');
+    expect(events).toContain('newConversationFailed');
+    expect(events).not.toContain('sendMessage');
+    expect(events).not.toContain('commitLocal');
+    expect(spy.notes[0]).toContain('conversation service unavailable');
+  });
+
   it('moves admin self-assigned tasks directly to done (skipping review) when completionStatus is done', async () => {
     const events: string[] = [];
     const deps = makeDeps(events, { completionStatus: 'done' });
@@ -256,5 +325,20 @@ describe('runTaskAutoWorkflow pipeline', () => {
     expect(result.progress.commitSummary).toContain('已在本地自动提交');
     expect(result.progress.warnings).toHaveLength(0);
     expect(spy.stages[spy.stages.length - 1]).toBe('done');
+  });
+
+  it('publishes one terminal completion callback with the final Markdown inputs', async () => {
+    const completed: Array<{ status: TaskStatus; stage: string; outcome: string }> = [];
+    const spy = makeCallbacks();
+    const result = await runTaskAutoWorkflow(task, DEFAULT_TASK_WORKFLOW_SETTINGS, makeDeps([]), {
+      ...spy.callbacks,
+      onCompletion: ({ status, progress, outcome }) => {
+        completed.push({ status, stage: progress.stage, outcome });
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(completed).toHaveLength(1);
+    expect(completed[0]).toMatchObject({ status: 'review', stage: 'done' });
+    expect(completed[0].outcome).toContain('执行完成');
   });
 });

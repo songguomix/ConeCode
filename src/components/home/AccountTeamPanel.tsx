@@ -13,7 +13,6 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { CloudWorkspace, EnterpriseProfile, EnterpriseState } from './enterpriseStore';
 import type { RemoteConfig } from './remoteSync';
 import { GroupAvatar, MemberAvatar, formatRelativeShort } from './groupUi';
-import { canManageGroup } from './teamPermissions';
 
 type AccountSection = 'teams' | 'directory' | 'sharing';
 type SpaceRoleLabel = '所有者' | '管理员' | '成员';
@@ -177,11 +176,11 @@ export default function AccountTeamPanel(props: AccountTeamPanelProps) {
     if (!activeGroup || inviting) return;
     const value = inviteValue.trim();
     if (!value) {
-      setInviteError(isRemoteConnected ? '请输入要邀请的成员邮箱' : '请输入成员姓名');
+      setInviteError(isRemoteConnected ? '请输入要邀请的成员邮箱或账号 ID' : '请输入成员姓名');
       return;
     }
-    if (isRemoteConnected && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
-      setInviteError('邮箱格式不正确，例如 name@company.com');
+    if (isRemoteConnected && !(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || /^[a-z0-9_-]{3,32}$/i.test(value))) {
+      setInviteError('请输入有效邮箱或账号 ID（3–32 位字母、数字、_ 或 -）');
       return;
     }
     setInviting(true);
@@ -239,7 +238,11 @@ export default function AccountTeamPanel(props: AccountTeamPanelProps) {
     : 0;
   const activeSpaceRole = activeGroup ? spaceRole(activeGroup) : '成员';
   const canManageSpace = activeGroup && (activeSpaceRole !== '成员' || (!isRemoteConnected && activeGroup.role !== 'member'));
-  const canAssignAdmins = !!activeGroup && canManageGroup(activeGroup, remote.userId, remote.role, isRemoteConnected);
+  const canAssignAdmins = !!activeGroup && (
+    remote.role === 'admin'
+    || activeGroup.ownerId === selfId
+    || activeGroup.role === 'owner'
+  );
   const canRemoveMembers = canAssignAdmins;
 
   return (
@@ -486,14 +489,14 @@ export default function AccountTeamPanel(props: AccountTeamPanelProps) {
                       <form className="atm-invite-panel" onSubmit={submitInvite}>
                         <div className="atm-invite-fields">
                           <label className="atm-field flex-1">
-                            <span>{isRemoteConnected ? '成员邮箱' : '成员姓名'}</span>
+                            <span>{isRemoteConnected ? '成员邮箱或账号 ID' : '成员姓名'}</span>
                             <Input
                               className="h-10"
-                              type={isRemoteConnected ? 'email' : 'text'}
+                              type="text"
                               value={inviteValue}
                               autoFocus
                               maxLength={isRemoteConnected ? 200 : 60}
-                              placeholder={isRemoteConnected ? 'name@company.com' : '输入要加入群聊的成员姓名'}
+                              placeholder={isRemoteConnected ? 'name@company.com 或 account_id' : '输入要加入群聊的成员姓名'}
                               onChange={(event) => { setInviteValue(event.target.value); setInviteError(''); }}
                             />
                           </label>
@@ -507,15 +510,15 @@ export default function AccountTeamPanel(props: AccountTeamPanelProps) {
                         </div>
                         {inviteError
                           ? <p role="alert" className="atm-field-error">{inviteError}</p>
-                          : <p className="atm-form-hint">{isRemoteConnected ? '对方若尚未注册，使用此邮箱首次登录后会自动加入团队空间。' : '本机邀请只添加成员到当前群聊，不会创建云端账号。'}</p>}
+                          : <p className="atm-form-hint">{isRemoteConnected ? '对方注册后会进入待审核列表，仍需群主或管理员通过。' : '本机邀请只添加成员到当前群聊，不会创建云端账号。'}</p>}
                       </form>
                     )}
 
                     {(activeGroup.invitedCount || 0) > 0 && (
                       <div className="atm-pending-row">
                         <Clock />
-                        <span>有 {activeGroup.invitedCount} 个邮箱邀请待对方注册生效</span>
-                        <Badge variant="secondary" className="ml-auto h-6 text-[11px]">待激活</Badge>
+                        <span>有 {activeGroup.invitedCount} 个未注册邀请，注册后仍需审核</span>
+                        <Badge variant="secondary" className="ml-auto h-6 text-[11px]">待审核</Badge>
                       </div>
                     )}
 
@@ -600,7 +603,7 @@ export default function AccountTeamPanel(props: AccountTeamPanelProps) {
                       })}
                     </div>
                     <p className="atm-members-footnote">
-                      总管理员（所有者）与分管理员拥有相同功能：可分配分管理员角色、邀请与移出团队成员；任务负责人可在看板编辑。
+                      群主负责设置分管理员。群主和分管理员都可以审核入群申请、邀请与移出团队成员；任务负责人可在看板编辑。
                     </p>
                   </div>
                 </>

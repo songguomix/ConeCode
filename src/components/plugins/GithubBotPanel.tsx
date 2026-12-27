@@ -34,7 +34,9 @@ const LABELS = {
     interval: '轮询间隔',
     seconds: '秒',
     prTitle: '自动检查 PR',
-    prDesc: '定时读取开放 PR 的 CI Checks 与合并冲突状态，只读取不评论。',
+    prDesc: '定时读取开放 PR 的 CI Checks 与合并冲突状态，对通过检查的 PR 一键合并。',
+    merge: '一键合并代码',
+    merging: '合并中…',
     prCheckNow: '立即检查 PR',
     prEmpty: '还没有 PR 检查结果。点击「立即检查 PR」或开启 Bot。',
     prPassed: 'CI 通过',
@@ -86,7 +88,9 @@ const LABELS = {
     interval: 'Interval',
     seconds: 's',
     prTitle: 'Auto-check PRs',
-    prDesc: 'Periodically reads CI check runs and merge conflicts on open PRs. Read-only; never comments.',
+    prDesc: 'Periodically reads CI check runs and merge conflicts on open PRs, with one-click merging for ready PRs.',
+    merge: 'Merge code',
+    merging: 'Merging…',
     prCheckNow: 'Check PRs now',
     prEmpty: 'No PR results yet. Click "Check PRs now" or start the Bot.',
     prPassed: 'CI passed',
@@ -149,6 +153,7 @@ export default function GithubBotPanel() {
   const followChecking = useGithubFollowStore((s) => s.checking);
   const followLogs = useGithubFollowStore((s) => s.logs);
   const [note, setNote] = useState<string | null>(null);
+  const [mergingPr, setMergingPr] = useState<number | null>(null);
   const [labelsDraft, setLabelsDraft] = useState(config.taskLabels.join(', '));
 
   const effectiveRepo = config.repo.trim() || pluginRepo;
@@ -265,6 +270,11 @@ export default function GithubBotPanel() {
           <ul className="mt-2 max-h-64 space-y-1.5 overflow-y-auto">
             {prChecks.map((pr) => {
               const hasConflict = pr.mergeable === false || pr.mergeableState === 'dirty';
+              const canMerge = !pr.draft
+                && pr.mergeable === true
+                && !hasConflict
+                && pr.checkState !== 'failure'
+                && pr.checkState !== 'pending';
               return (
                 <li key={pr.number} className="rounded-lg bg-[var(--bg-0)] px-2.5 py-2">
                   <div className="flex items-center gap-1.5">
@@ -281,6 +291,24 @@ export default function GithubBotPanel() {
                     {pr.checksMessage && <span className="text-[10px] text-[var(--error)]">{pr.checksMessage}</span>}
                   </div>
                   {pr.failedChecks.length > 0 && <p className="mt-1 break-words text-[10.5px] text-[var(--error)]">{pr.failedChecks.join(' · ')}</p>}
+                  {canMerge && (
+                    <button
+                      type="button"
+                      disabled={mergingPr !== null || prChecking}
+                      onClick={() => {
+                        setMergingPr(pr.number);
+                        setNote(null);
+                        void bot.mergePr(pr.number, 'squash', pr.headSha).then((result) => {
+                          setNote(result.message);
+                          if (result.ok) void bot.runPrChecks();
+                        }).finally(() => setMergingPr(null));
+                      }}
+                      className="mt-2 inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-on-solid hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <FiCheckCircle size={11} />
+                      {mergingPr === pr.number ? L.merging : L.merge}
+                    </button>
+                  )}
                 </li>
               );
             })}

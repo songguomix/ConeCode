@@ -49,7 +49,28 @@ export interface CloudWorkspace {
   announcement?: string;
   createdAt?: number;
   invitedCount?: number;
+  /** Number of pending join requests visible to the current group manager. */
+  pendingJoinCount?: number;
+  joinMethods?: Array<'qr' | 'email' | 'accountId'>;
   members?: Array<{ id: string; name: string; email?: string; accountId?: string }>;
+}
+
+export type GroupJoinMethod = 'qr' | 'email' | 'accountId';
+export type GroupJoinRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface GroupJoinRequest {
+  id: string;
+  workspaceId: string;
+  method: GroupJoinMethod;
+  identifier?: string;
+  requesterId?: string;
+  requesterName: string;
+  requesterEmail?: string;
+  requesterAccountId?: string;
+  status: GroupJoinRequestStatus;
+  createdAt: number;
+  reviewedAt?: number;
+  reviewedBy?: string;
 }
 
 export interface GroupResourceRef {
@@ -731,7 +752,12 @@ export function buildLocalWorkspace(rootPath: string, owner: string, now = Date.
 }
 
 /** Merge a canonical snapshot from the server into local state without losing local changes or tombstones. */
-export function applyRemoteSync(state: EnterpriseState, snapshot: RemoteSnapshot, now = Date.now(), options?: { silent?: boolean }): EnterpriseState {
+export function applyRemoteSync(
+  state: EnterpriseState,
+  snapshot: RemoteSnapshot,
+  now = Date.now(),
+  options?: { silent?: boolean; authoritativeWorkspaces?: boolean },
+): EnterpriseState {
   const deletedTasks = { ...state.deletedTasks };
   const deletedWorkspaceIds = { ...state.deletedWorkspaceIds };
   for (const [id, ts] of Object.entries(snapshot.deletedIds || {})) {
@@ -774,14 +800,102 @@ export function applyRemoteSync(state: EnterpriseState, snapshot: RemoteSnapshot
       ? state.activity
       : pushActivity(state, `已从云端同步 ${snapshot.workspaces.length} 个工作区、${snapshot.tasks.length} 项任务`, now),
   };
-  for (const model of snapshot.models || []) {
-    if (model.workspaceId) next = upsertGroupModel(next, model as GroupSharedModel);
+
+  // E2E snapshots are decrypted on the client, so the server cannot apply the
+  // per-member resource filter used by the plain sync endpoint. Apply the same
+  // visibility rule here before group models and skills enter local state.
+  // This also removes a resource that was previously cached after its scope is
+  // narrowed by a group manager.
+  const visibleWorkspaceIds = options?.authoritativeWorkspaces
+    ? new Set(snapshot.workspaces.map((workspace) => workspace.id))
+    : null;
+  const viewerId = typeof snapshot.user?.id === 'string' ? snapshot.user.id : '';
+  const visibleWorkspaceMap = new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace]));
+  const resourceVisibleToViewer = (resource: { workspaceId?: string; enabled?: boolean; assignedUserIds?: string[] }) => {
+    if (!resource.workspaceId) return false;
+    if (visibleWorkspaceIds && !visibleWorkspaceIds.has(resource.workspaceId)) return false;
+    // Older local snapshots and unit-test fixtures do not carry user metadata.
+    // Keep their historical merge behavior while real remote snapshots always
+    // include the authenticated user.
+    if (!viewerId) return true;
+    const workspace = visibleWorkspaceMap.get(resource.workspaceId);
+    const manager = snapshot.user?.role === 'admin'
+      || workspace?.ownerId === viewerId
+      || workspace?.adminIds?.includes(viewerId);
+    if (manager) return true;
+    if (resource.enabled === false) return false;
+    const assigned = Array.isArray(resource.assignedUserIds) ? resource.assignedUserIds : [];
+    return !assigned.length || assigned.includes(viewerId);
+  };
+  const incomingModels = Array.isArray(snapshot.models)
+    ? snapshot.models.filter(resourceVisibleToViewer)
+    : [];
+  const incomingSkills = Array.isArray(snapshot.skills)
+    ? snapshot.skills.filter(resourceVisibleToViewer)
+    : [];
+  if (options?.authoritativeWorkspaces && Array.isArray(snapshot.models)) {
+    const visibleModelKeys = new Set(incomingModels.map((model) => `${model.workspaceId}\u0000${model.id}`));
+    next.groupModels = Object.fromEntries(
+      Object.entries(next.groupModels).map(([workspaceId, models]) => [
+        workspaceId,
+        models.filter((model) => visibleModelKeys.has(`${workspaceId}\u0000${model.id}`)),
+      ]),
+    );
   }
-  for (const skill of snapshot.skills || []) {
-    if (skill.workspaceId) next = upsertGroupSkill(next, skill);
+  if (options?.authoritativeWorkspaces && Array.isArray(snapshot.skills)) {
+    const visibleSkillKeys = new Set(incomingSkills.map((skill) => `${skill.workspaceId}\u0000${skill.id}`));
+    next.groupSkills = Object.fromEntries(
+      Object.entries(next.groupSkills).map(([workspaceId, skills]) => [
+        workspaceId,
+        skills.filter((skill) => visibleSkillKeys.has(`${workspaceId}\u0000${skill.id}`)),
+      ]),
+    );
+  }
+
+  // A remote snapshot is the complete visibility boundary for the signed-in
+  // account. When requested by the session sync path, remove local records
+  // for workspaces that are no longer visible (for example after leaving a
+  // group or switching account). Local/offline callers keep the historical
+  // merge behavior unless they opt into this authoritative mode.
+  if (visibleWorkspaceIds) {
+    next.cloudWorkspaces = next.cloudWorkspaces.filter((workspace) => visibleWorkspaceIds.has(workspace.id));
+    next.tasks = next.tasks.filter((task) => !task.workspaceId || visibleWorkspaceIds.has(task.workspaceId));
+    next.cloudTasks = next.cloudTasks.filter((task) => !task.workspaceId || visibleWorkspaceIds.has(task.workspaceId));
+    next.groupModels = Object.fromEntries(
+      Object.entries(next.groupModels).filter(([workspaceId]) => visibleWorkspaceIds.has(workspaceId)),
+    );
+    next.groupSkills = Object.fromEntries(
+      Object.entries(next.groupSkills).filter(([workspaceId]) => visibleWorkspaceIds.has(workspaceId)),
+    );
+    next.groupMessages = Object.fromEntries(
+      Object.entries(next.groupMessages).filter(([workspaceId]) => visibleWorkspaceIds.has(workspaceId)),
+    );
+    // Models and skills are complete collections in the current sync
+    // protocol. Clear each visible workspace before applying the snapshot so
+    // resources removed remotely do not remain in the picker. Keep the cache
+    // when an older endpoint omits a collection entirely.
+    if (Array.isArray(snapshot.models)) {
+      for (const workspaceId of visibleWorkspaceIds) delete next.groupModels[workspaceId];
+    }
+    if (Array.isArray(snapshot.skills)) {
+      for (const workspaceId of visibleWorkspaceIds) delete next.groupSkills[workspaceId];
+    }
+  }
+  for (const model of incomingModels) {
+    if (model.workspaceId) {
+      next = upsertGroupModel(next, model as GroupSharedModel);
+    }
+  }
+  for (const skill of incomingSkills) {
+    if (skill.workspaceId) {
+      next = upsertGroupSkill(next, skill);
+    }
   }
   if (Array.isArray(snapshot.messages) && snapshot.messages.length) {
-    next = mergeIncomingGroupMessages(next, snapshot.messages);
+    const visibleMessages = visibleWorkspaceIds
+      ? snapshot.messages.filter((message) => visibleWorkspaceIds.has(message.workspaceId))
+      : snapshot.messages;
+    next = mergeIncomingGroupMessages(next, visibleMessages);
   }
   return next;
 }

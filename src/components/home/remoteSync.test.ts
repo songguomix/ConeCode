@@ -194,4 +194,30 @@ describe('group remote api client', () => {
     expect((await saveRemoteGroupSkill(cfg, { workspaceId: 'ws 1', name: 'S', content: 'body' }, transport)).skill.id).toBe('gs1');
     expect(calls[0].url).toBe('https://account.example.com/api/groups/messages?workspaceId=ws%201');
   });
+
+  it('passes the enabled flag and member scope when saving a shared group model', async () => {
+    const { saveRemoteGroupModel } = await import('./remoteSync');
+    const calls: Array<{ url: string; body: any }> = [];
+    const transport = async (url: string, _method: 'GET' | 'POST', _token: string, body?: unknown) => {
+      calls.push({ url, body });
+      return {
+        ok: true,
+        status: 200,
+        data: { ok: true, model: { ...(body as any), id: 'gm-1', updatedAt: 10 } },
+      };
+    };
+    const result = await saveRemoteGroupModel({ baseUrl: 'https://account.example.com', email: 'admin@example.com', token: 'tok' }, {
+      workspaceId: 'group-a',
+      id: 'gm-1',
+      name: '代码评审模型',
+      provider: 'openai',
+      model: 'gpt-review',
+      enabled: false,
+      assignedUserIds: ['u-bob', 'u-carol'],
+    }, transport);
+    expect(result.model.enabled).toBe(false);
+    expect(result.model.assignedUserIds).toEqual(['u-bob', 'u-carol']);
+    expect(calls[0]).toMatchObject({ url: 'https://account.example.com/api/groups/models' });
+    expect(calls[0].body).toMatchObject({ workspaceId: 'group-a', enabled: false, assignedUserIds: ['u-bob', 'u-carol'] });
+  });
 });

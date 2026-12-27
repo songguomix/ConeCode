@@ -227,6 +227,16 @@ const github: Operations = {
     if (a.repo !== undefined) useGithubBotStore.getState().setConfig({ repo: repo(a.repo) });
     return useGithubBotStore.getState().runPrChecks();
   } },
+  merge_pr: { params: 'number, repo?, method?:merge|squash|rebase (merges a ready pull request; defaults to squash)', run: async (a) => {
+    const number = integer(a.number, 1);
+    const method = choice(a.method ?? 'squash', ['merge', 'squash', 'rebase'] as const);
+    return window.electronAPI.githubReply.mergePr({
+      repo: repo(a.repo),
+      token: loadGithubToken() ?? '',
+      number,
+      method,
+    });
+  } },
   pull_tasks: { params: 'repo?, labels? (string[] or comma string, match ANY label), assignee?, includePrs?, limit? — pulls open GitHub tasks into the Bot queue now', run: async (a) => {
     const { useGithubBotStore } = await import('./githubBot.store');
     const patch = botConfigArgs({

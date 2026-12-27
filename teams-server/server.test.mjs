@@ -77,6 +77,15 @@ test('organization groups: self-service creation, chat, group models/skills, per
       assert.equal(res.body.workspace.announcement, '同步进度、模型与 Skill');
       globalThis.__groupId = res.body.workspace.id;
 
+      const qr = await api('alice', 'POST', '/api/groups/join-qr', { workspaceId: globalThis.__groupId });
+      assert.equal(qr.status, 200);
+      assert.match(qr.body.joinUrl, /\/join\?workspaceId=/);
+      assert.ok(qr.body.token);
+      const qrRequest = await api('carol', 'POST', '/api/groups/join-qr', { token: qr.body.token });
+      assert.equal(qrRequest.status, 201);
+      assert.equal(qrRequest.body.status, 'pending');
+      assert.ok(!qrRequest.body.workspace.memberIds.includes('u-carol'), 'scanning a QR code must wait for review');
+
       const offlineGroupId = 'ws-group-bob-offline';
       const sync = await api('bob', 'POST', '/api/sync', {
         workspaces: [{ id: offlineGroupId, name: 'Bob 的设计群', announcement: '设计评审', updatedAt: now }],
@@ -97,7 +106,11 @@ test('organization groups: self-service creation, chat, group models/skills, per
 
       const invite = await api('alice', 'POST', '/api/workspaces/invite', { workspaceId: groupId(), email: 'bob@example.com' });
       assert.equal(invite.status, 200);
-      assert.equal(invite.body.status, 'added');
+      assert.equal(invite.body.status, 'pending');
+      const requests = await api('alice', 'GET', `/api/groups/join-requests?workspaceId=${groupId()}`);
+      const bobRequest = requests.body.requests.find((request) => request.requesterEmail === 'bob@example.com');
+      assert.ok(bobRequest);
+      assert.equal((await api('alice', 'POST', '/api/groups/join-requests/review', { requestId: bobRequest.id, decision: 'approve' })).status, 200);
       assert.equal((await api('carol', 'GET', `/api/groups/messages?workspaceId=${groupId()}`)).status, 403);
     });
 
@@ -112,7 +125,7 @@ test('organization groups: self-service creation, chat, group models/skills, per
 
       const list = await api('alice', 'GET', `/api/groups/messages?workspaceId=${groupId()}`);
       assert.equal(list.status, 200);
-      assert.ok(list.body.messages.some((m) => m.body.includes('邀请 Bob')));
+      assert.ok(list.body.messages.some((m) => m.body.includes('通过了 Bob')));
       assert.ok(list.body.messages.some((m) => m.body === '大家好，模型在哪里配置？'));
 
       const sync = await api('bob', 'GET', '/api/sync');
@@ -223,6 +236,10 @@ test('group roles: owner assigns sub-admins, sub-admins share management powers 
       const invite = await api('alice', 'POST', '/api/workspaces/invite', { workspaceId: wsId, email: `${who}@example.com` });
       assert.equal(invite.status, 200);
     }
+    const roleJoinRequests = await api('alice', 'GET', `/api/groups/join-requests?workspaceId=${wsId}`);
+    for (const request of roleJoinRequests.body.requests) {
+      assert.equal((await api('alice', 'POST', '/api/groups/join-requests/review', { requestId: request.id, decision: 'approve' })).status, 200);
+    }
     const taskTs = Date.now();
     const sync = await api('alice', 'POST', '/api/sync', {
       workspaces: [],
@@ -240,10 +257,10 @@ test('group roles: owner assigns sub-admins, sub-admins share management powers 
     const bobView = (await api('bob', 'GET', '/api/sync')).body.workspaces.find((ws) => ws.id === wsId);
     assert.equal(bobView.role, 'admin');
 
-    // 分管理员拥有相同角色分配功能：可再分配/取消分管理员，且群主自动受保护
+    // 分管理员不能替群主调整管理员名单，群主保留唯一的设定权限
     const bobPromoteCarol = await api('bob', 'POST', '/api/groups/update', { workspaceId: wsId, adminIds: ['u-bob', 'u-carol', 'u-alice'] });
     assert.equal(bobPromoteCarol.status, 200);
-    assert.deepEqual(bobPromoteCarol.body.workspace.adminIds, ['u-bob', 'u-carol']);
+    assert.deepEqual(bobPromoteCarol.body.workspace.adminIds, ['u-bob']);
     const bobDemoteCarol = await api('bob', 'POST', '/api/groups/update', { workspaceId: wsId, adminIds: ['u-bob'] });
     assert.deepEqual(bobDemoteCarol.body.workspace.adminIds, ['u-bob']);
 
@@ -394,6 +411,10 @@ test('review workflow: members submit to review, organizers/admins review and re
     const wsId = created.body.workspace.id;
     for (const who of ['bob', 'carol']) {
       await api('alice', 'POST', '/api/workspaces/invite', { workspaceId: wsId, email: `${who}@example.com` });
+    }
+    const reviewJoinRequests = await api('alice', 'GET', `/api/groups/join-requests?workspaceId=${wsId}`);
+    for (const request of reviewJoinRequests.body.requests) {
+      assert.equal((await api('alice', 'POST', '/api/groups/join-requests/review', { requestId: request.id, decision: 'approve' })).status, 200);
     }
     await api('alice', 'POST', '/api/groups/update', { workspaceId: wsId, adminIds: ['u-bob'] });
     const t0 = Date.now();

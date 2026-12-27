@@ -1,5 +1,5 @@
 import type {
-  CloudWorkspace, EnterpriseTask, GroupMessage, GroupResourceRef, GroupSharedModel, GroupSharedSkill, RemoteSnapshot, TaskStatus,
+  CloudWorkspace, EnterpriseTask, GroupJoinRequest, GroupMessage, GroupResourceRef, GroupSharedModel, GroupSharedSkill, RemoteSnapshot, TaskStatus,
 } from './enterpriseStore';
 import type { StorageLike } from './enterpriseStore';
 import { decryptJson, encryptJson } from '../../core/enterprise/e2e';
@@ -649,6 +649,78 @@ export async function inviteRemoteWorkspace(
   return data.message || '邀请已发送';
 }
 
+/** Fetch pending membership requests for a group. Group managers only. */
+export async function listRemoteGroupJoinRequests(
+  config: RemoteConfig,
+  workspaceId: string,
+  transport: RawTransport = defaultTransport,
+): Promise<GroupJoinRequest[]> {
+  if (!config.token) throw new Error('尚未登录远端账号');
+  if (isE2E(config)) return [];
+  const result = await transport(
+    `${config.baseUrl}/api/groups/join-requests?workspaceId=${encodeURIComponent(workspaceId)}`,
+    'GET',
+    config.token,
+  );
+  const data = result.data as { ok?: boolean; requests?: GroupJoinRequest[] } | undefined;
+  if (!result.ok || !data?.ok || !Array.isArray(data.requests)) throw new Error(extractErrorMessage(result));
+  return data.requests;
+}
+
+/** Approve or reject a pending membership request. */
+export async function reviewRemoteGroupJoinRequest(
+  config: RemoteConfig,
+  requestId: string,
+  decision: 'approve' | 'reject',
+  transport: RawTransport = defaultTransport,
+): Promise<{ request: GroupJoinRequest; workspace?: CloudWorkspace }> {
+  if (!config.token) throw new Error('尚未登录远端账号');
+  if (isE2E(config)) throw new Error('端到端加密群暂不支持云端入群审核');
+  const result = await transport(`${config.baseUrl}/api/groups/join-requests/review`, 'POST', config.token, { requestId, decision });
+  const data = result.data as { ok?: boolean; request?: GroupJoinRequest; workspace?: CloudWorkspace } | undefined;
+  if (!result.ok || !data?.ok || !data.request) throw new Error(extractErrorMessage(result));
+  return { request: data.request, ...(data.workspace ? { workspace: data.workspace } : {}) };
+}
+
+export interface RemoteJoinQrInvite {
+  workspaceId: string;
+  token: string;
+  joinUrl: string;
+  expiresAt: number;
+}
+
+/** Create a short-lived QR invitation token. The token itself grants no access. */
+export async function createRemoteGroupJoinQr(
+  config: RemoteConfig,
+  workspaceId: string,
+  transport: RawTransport = defaultTransport,
+): Promise<RemoteJoinQrInvite> {
+  if (!config.token) throw new Error('尚未登录远端账号');
+  if (isE2E(config)) throw new Error('端到端加密群暂不支持二维码入群');
+  const result = await transport(`${config.baseUrl}/api/groups/join-qr`, 'POST', config.token, { workspaceId, rotate: true });
+  const data = result.data as { ok?: boolean; token?: string; joinUrl?: string; expiresAt?: number } | undefined;
+  if (!result.ok || !data?.ok || !data.token || !data.joinUrl) throw new Error(extractErrorMessage(result));
+  return {
+    workspaceId,
+    token: data.token,
+    joinUrl: data.joinUrl,
+    expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : Date.now() + 24 * 60 * 60_000,
+  };
+}
+
+/** Submit the currently signed-in user through a QR invite. Approval is still required. */
+export async function requestRemoteGroupJoinByQr(
+  config: RemoteConfig,
+  token: string,
+  transport: RawTransport = defaultTransport,
+): Promise<string> {
+  if (!config.token) throw new Error('尚未登录远端账号');
+  const result = await transport(`${config.baseUrl}/api/groups/join-qr`, 'POST', config.token, { token: token.trim() });
+  const data = result.data as { ok?: boolean; message?: string } | undefined;
+  if (!result.ok || !data?.ok) throw new Error(extractErrorMessage(result));
+  return data.message || '已提交入群申请，等待群主或管理员审核';
+}
+
 export async function listRemoteConnectors(
   config: RemoteConfig,
   transport: RawTransport = defaultTransport,
@@ -773,16 +845,22 @@ export async function saveRemoteGroupModel(
   if (!config.token) throw new Error('尚未登录远端账号');
   if (isE2E(config)) {
     const { value } = await mutateE2ESnapshot(config, (snapshot) => {
-      const current = ((snapshot.models || []) as GroupSharedModel[]).find((item) => item.id === model.id);
+      const models = (snapshot.models || []) as GroupSharedModel[];
+      // Resource IDs are scoped to a group. Keep an edit inside its own group
+      // and generate a new ID when a caller accidentally reuses another
+      // group's ID, matching the server-side plain-sync behavior.
+      const current = models.find((item) => item.id === model.id && item.workspaceId === model.workspaceId);
+      const collidingId = model.id && models.some((item) => item.id === model.id && item.workspaceId !== model.workspaceId);
+      const nextId = collidingId ? `gmodel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}` : (model.id || current?.id || `gmodel-${Date.now().toString(36)}`);
       const next: GroupSharedModel = {
         ...(current || {}),
         ...model,
-        id: model.id || current?.id || `gmodel-${Date.now().toString(36)}`,
-        enabled: model.enabled !== false,
+        id: nextId,
+        enabled: model.enabled === undefined ? current?.enabled !== false : model.enabled !== false,
         assignedUserIds: model.assignedUserIds || current?.assignedUserIds || [],
         updatedAt: Date.now(),
       } as GroupSharedModel;
-      snapshot.models = [...((snapshot.models || []) as GroupSharedModel[]).filter((item) => item.id !== next.id), next];
+      snapshot.models = [...models.filter((item) => !(item.id === next.id && item.workspaceId === next.workspaceId)), next];
       return { model: next };
     }, transport);
     return value;

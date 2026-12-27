@@ -4,6 +4,8 @@ import type {
   PrCheckListResult,
   PrCheckState,
   PrCheckSummary,
+  PrMergeMethod,
+  PrMergeResult,
   PullTasksResult,
   ReplyComment,
   ReplyContextResult,
@@ -56,6 +58,10 @@ function repoOf(value: unknown): string | null {
 
 function numberIn(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+function mergeMethodOf(value: unknown): PrMergeMethod {
+  return value === 'merge' || value === 'rebase' ? value : 'squash';
 }
 
 function headers(token: string): Record<string, string> {
@@ -425,6 +431,46 @@ export async function checkPullRequests(
   } catch (error) {
     if (error instanceof GithubHttpError) return { ok: false, items: [], message: error.message };
     return { ok: false, items: [], message: networkMessage(error, token) };
+  }
+}
+
+/** Merges one open pull request through GitHub's protected merge endpoint. */
+export async function mergePullRequest(
+  options: ReplyRawOptions & { method?: unknown; sha?: unknown } = {},
+  request: ReplyFetch = fetch,
+): Promise<PrMergeResult> {
+  const repo = repoOf(options.repo);
+  if (!repo) return { ok: false, message: 'Set the repository as owner/repo in the GitHub plugin first.' };
+  const number = numberIn(options.number);
+  if (number === null) return { ok: false, message: 'Select a pull request first.' };
+  const token = text(options.token);
+  if (!token) return { ok: false, message: 'Save a GitHub token with pull-request write access before merging.' };
+  const method = mergeMethodOf(options.method);
+  const sha = text(options.sha);
+  try {
+    const response = await request(`${API_BASE}/repos/${repo}/pulls/${number}/merge`, {
+      method: 'PUT',
+      headers: { ...headers(token), 'content-type': 'application/json' },
+      body: JSON.stringify({ merge_method: method, ...(sha ? { sha } : {}) }),
+    });
+    const raw = await readJson(response);
+    const record = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+    if (!response.ok) {
+      const detail = typeof record.message === 'string' && record.message.trim() ? ` ${record.message.trim()}` : '';
+      return { ok: false, message: `${statusMessage(response.status)}${detail}` };
+    }
+    const merged = record.merged === true;
+    const message = typeof record.message === 'string' && record.message.trim()
+      ? record.message.trim()
+      : merged ? `Pull request #${number} merged.` : `Pull request #${number} was not merged.`;
+    return {
+      ok: merged,
+      merged,
+      ...(typeof record.sha === 'string' && record.sha ? { sha: record.sha } : {}),
+      message,
+    };
+  } catch (error) {
+    return { ok: false, message: networkMessage(error, token) };
   }
 }
 

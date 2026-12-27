@@ -117,7 +117,7 @@ test('account ID: required on registration, unique, and usable for invites with 
     });
 
     let groupId = '';
-    await t.test('invite by unregistered accountId auto-joins on registration, email still works', async () => {
+    await t.test('invite by unregistered accountId waits for approval, email still works', async () => {
       const token = globalThis.__aliceToken;
       const created = await api('POST', '/api/workspaces', { name: '账号ID测试群' }, token);
       groupId = created.body.workspace.id;
@@ -132,8 +132,12 @@ test('account ID: required on registration, unique, and usable for invites with 
 
       const bob = await register('bob@example.com', 'BOB_02', 'Bob');
       assert.equal(bob.user.accountId, 'bob_02');
+      const requests = await api('GET', `/api/groups/join-requests?workspaceId=${groupId}`, undefined, token);
+      const bobRequest = requests.body.requests.find((request) => request.requesterAccountId === 'bob_02');
+      assert.ok(bobRequest, 'registered invite should be visible as a pending request');
+      assert.equal((await api('POST', '/api/groups/join-requests/review', { requestId: bobRequest.id, decision: 'approve' }, token)).status, 200);
       const bobSync = await api('GET', '/api/sync', undefined, bob.token);
-      assert.ok(bobSync.body.workspaces.some((ws) => ws.id === groupId), 'bob auto-joined via pending accountId invite');
+      assert.ok(bobSync.body.workspaces.some((ws) => ws.id === groupId), 'bob joins after approval');
 
       const afterSync = await api('GET', '/api/sync', undefined, token);
       const ws = afterSync.body.workspaces.find((w) => w.id === groupId);
@@ -144,7 +148,11 @@ test('account ID: required on registration, unique, and usable for invites with 
       const carol = await register('carol@example.com', 'carol03', 'Carol');
       const byEmail = await api('POST', '/api/workspaces/invite', { workspaceId: groupId, email: 'carol@example.com' }, token);
       assert.equal(byEmail.status, 200);
-      assert.equal(byEmail.body.status, 'added');
+      assert.equal(byEmail.body.status, 'pending');
+      const carolRequests = await api('GET', `/api/groups/join-requests?workspaceId=${groupId}`, undefined, token);
+      const carolRequest = carolRequests.body.requests.find((request) => request.requesterEmail === 'carol@example.com');
+      assert.ok(carolRequest);
+      assert.equal((await api('POST', '/api/groups/join-requests/review', { requestId: carolRequest.id, decision: 'approve' }, token)).status, 200);
       const byEmailAgain = await api('POST', '/api/workspaces/invite', { workspaceId: groupId, identifier: 'carol03@x' }, token);
       assert.equal(byEmailAgain.status, 400, 'invalid accountId rejected cleanly');
       void carol;
@@ -154,8 +162,13 @@ test('account ID: required on registration, unique, and usable for invites with 
       assert.equal(removed.status, 200);
       const reAdded = await api('POST', '/api/workspaces/invite', { workspaceId: groupId, accountId: 'bob_02' }, token);
       assert.equal(reAdded.status, 200);
-      assert.equal(reAdded.body.status, 'added');
-      assert.ok(reAdded.body.workspace.members.some((m) => m.accountId === 'bob_02'));
+      assert.equal(reAdded.body.status, 'pending');
+      const bobAgainRequests = await api('GET', `/api/groups/join-requests?workspaceId=${groupId}`, undefined, token);
+      const bobAgainRequest = bobAgainRequests.body.requests.find((request) => request.requesterAccountId === 'bob_02');
+      assert.ok(bobAgainRequest);
+      const reviewedAgain = await api('POST', '/api/groups/join-requests/review', { requestId: bobAgainRequest.id, decision: 'approve' }, token);
+      assert.equal(reviewedAgain.status, 200);
+      assert.ok(reviewedAgain.body.workspace.members.some((m) => m.accountId === 'bob_02'));
     });
   } finally {
     child.kill('SIGTERM');

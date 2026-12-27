@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { PrCheckSummary, ReplyLanguage } from '../types/githubReply.types';
+import type { PrCheckSummary, PrMergeMethod, PrMergeResult, ReplyLanguage } from '../types/githubReply.types';
 import { buildTaskPrompt, mergePulledTasks, type GithubBotTask } from '../core/githubBot/botTasks';
 import { loadGithubToken, normalizeRepo, useMarketStore } from './market.store';
 import { useModelStore } from './model.store';
@@ -61,6 +61,7 @@ interface GithubBotState {
   stop: () => void;
   runOnce: () => Promise<BotCycleSummary>;
   runPrChecks: () => Promise<{ ok: boolean; items: PrCheckSummary[]; message?: string }>;
+  mergePr: (number: number, method?: PrMergeMethod, sha?: string) => Promise<PrMergeResult>;
   pullTasksNow: () => Promise<{ ok: boolean; pulled: number; added: number; launched: number; message?: string }>;
   runTask: (id: string, opts?: { auto?: boolean }) => Promise<boolean>;
   dismissTask: (id: string) => void;
@@ -307,6 +308,28 @@ export const useGithubBotStore = create<GithubBotState>((set, get) => {
         return { ok: false, items: get().prChecks, message };
       } finally {
         set({ prChecking: false });
+      }
+    },
+
+    mergePr: async (number, method = 'squash', sha) => {
+      const repo = resolveRepo();
+      if (!repo) return { ok: false, message: '请先在 GitHub 插件中选择或填写仓库（owner/repo）。' };
+      if (!Number.isSafeInteger(number) || number < 1) return { ok: false, message: '请选择有效的 Pull Request。' };
+      try {
+        const result = await bridge().mergePr({
+          repo,
+          token: loadGithubToken() || '',
+          number,
+          method,
+          ...(sha ? { sha } : {}),
+        });
+        if (result.ok) {
+          pushLogs([makeLog('pr', `已合并 ${repo}#${number}。`)]);
+          set((s) => ({ prChecks: s.prChecks.filter((pr) => pr.number !== number) }));
+        }
+        return result;
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
       }
     },
 

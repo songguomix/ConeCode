@@ -7,11 +7,56 @@ import { FREE_PROVIDER_ID } from '../../core/providers/free.adapter';
 import ThinkingSlider from './ThinkingSlider';
 import type { AIModel } from '../../types';
 import { parseModelLimitDraft } from './limitDraft';
+import { openGroupInWorkspace, useActiveGroupId, useEnterpriseSession } from '../home/useEnterpriseSession';
+import type { GroupSharedModel } from '../home/enterpriseStore';
+import { canManageGroup } from '../home/teamPermissions';
 
 export interface ModelGroup {
   id: string;
   label: string;
   models: AIModel[];
+}
+
+export interface SharedModelItem {
+  shared: GroupSharedModel;
+  model: AIModel | null;
+  providerName: string;
+}
+
+/**
+ * Resolve group resources against the models configured on this device. A
+ * group resource is only visible when it is enabled and either has no explicit
+ * assignees or includes the current account. Unresolved resources stay in the
+ * result so the picker can explain why they cannot be selected yet.
+ */
+export function resolveSharedModels(
+  sharedModels: GroupSharedModel[],
+  models: Map<string, AIModel[]>,
+  providers: { id: string; name: string }[],
+  userId: string,
+  search: string,
+): SharedModelItem[] {
+  const q = search.trim().toLowerCase();
+  return sharedModels
+    .filter((shared) => {
+      if (!shared?.enabled) return false;
+      const assignees = Array.isArray(shared.assignedUserIds) ? shared.assignedUserIds.filter(Boolean) : [];
+      if (assignees.length && !assignees.includes(userId)) return false;
+      return true;
+    })
+    .map((shared) => {
+      const provider = providers.find((item) => item.id === shared.provider
+        || item.name.toLowerCase() === shared.provider.trim().toLowerCase());
+      const providerId = provider?.id || shared.provider;
+      const model = (models.get(providerId) || []).find((item) => item.id === shared.model || item.name === shared.name) || null;
+      return { shared, model, providerName: provider?.name || shared.provider };
+    })
+    .filter((item) => {
+      if (!q) return true;
+      const { shared, model, providerName } = item;
+      return [shared.name, shared.model, shared.provider, providerName, model?.id, model?.name]
+        .some((value) => value?.toLowerCase().includes(q));
+    });
 }
 
 export function groupModels(
@@ -106,17 +151,58 @@ function ModelSelector() {
   const { t } = useLanguageStore();
   const reasoningEffort = useChatStore((s) => s.reasoningEffort);
   const setReasoningEffort = useChatStore((s) => s.setReasoningEffort);
+  const activeGroupId = useActiveGroupId();
+  const { state: enterpriseState, remote } = useEnterpriseSession();
   const selectedModel = useModelStore((s) => s.getSelectedModel());
   // Effort is a request preference. A missing capability flag or unfamiliar
   // model name must not hide the control, including for cached catalogs.
   const showThinking = selectedModel != null && selectedModel.supportsText !== false;
 
-  const grouped = useMemo(
-    () => groupModels(models, search, favorites, recentModels, providers, t),
-    [models, search, favorites, recentModels, providers, t],
+  const currentUserId = remote.userId || 'local-self';
+  const scopedGroupId = useMemo(() => {
+    if (!activeGroupId) return null;
+    const workspace = enterpriseState.cloudWorkspaces.find((item) => item.id === activeGroupId);
+    if (!workspace || workspace.isPersonal || enterpriseState.deletedWorkspaceIds[workspace.id]) return null;
+    const memberIds = new Set([
+      ...(workspace.memberIds || []),
+      ...(workspace.members || []).map((member) => member.id),
+      ...(workspace.ownerId ? [workspace.ownerId] : []),
+    ]);
+    return memberIds.has(currentUserId) ? activeGroupId : null;
+  }, [activeGroupId, currentUserId, enterpriseState.cloudWorkspaces, enterpriseState.deletedWorkspaceIds]);
+  const scopedGroupName = useMemo(
+    () => scopedGroupId ? enterpriseState.cloudWorkspaces.find((workspace) => workspace.id === scopedGroupId)?.name || null : null,
+    [enterpriseState.cloudWorkspaces, scopedGroupId],
   );
+  const scopedGroup = useMemo(
+    () => scopedGroupId ? enterpriseState.cloudWorkspaces.find((workspace) => workspace.id === scopedGroupId) || null : null,
+    [enterpriseState.cloudWorkspaces, scopedGroupId],
+  );
+  const canManageSharedModels = useMemo(
+    () => !!scopedGroup && canManageGroup(scopedGroup, currentUserId, remote.role, !!remote.token),
+    [currentUserId, remote.role, remote.token, scopedGroup],
+  );
+  const sharedModels = useMemo(() => resolveSharedModels(
+    scopedGroupId ? enterpriseState.groupModels[scopedGroupId] || [] : [],
+    models,
+    providers,
+    remote.userId || 'local-self',
+    search,
+  ), [scopedGroupId, enterpriseState.groupModels, models, providers, remote.userId, search]);
+  const sharedSelectableKeys = useMemo(
+    () => new Set(sharedModels.flatMap((item) => item.model ? [modelLimitKey(item.model.providerId, item.model.id)] : [])),
+    [sharedModels],
+  );
+  const grouped = useMemo(() => groupModels(models, search, favorites, recentModels, providers, t)
+    .map((group) => ({ ...group, models: group.models.filter((model) => !sharedSelectableKeys.has(modelLimitKey(model.providerId, model.id))) }))
+    .filter((group) => group.models.length > 0),
+  [models, search, favorites, recentModels, providers, t, sharedSelectableKeys]);
 
-  const flatModels = useMemo(() => grouped.flatMap((g) => g.models), [grouped]);
+  const sharedSelectable = useMemo(
+    () => sharedModels.flatMap((item) => item.model ? [item.model] : []),
+    [sharedModels],
+  );
+  const flatModels = useMemo(() => [...sharedSelectable, ...grouped.flatMap((g) => g.models)], [sharedSelectable, grouped]);
 
   useEffect(() => {
     setSelectedIndex((index) => Math.max(0, Math.min(index, flatModels.length - 1)));
@@ -237,6 +323,7 @@ function ModelSelector() {
   };
 
   const trimmedSearch = search.trim();
+  const showSharedSection = !!scopedGroupId && (sharedModels.length > 0 || canManageSharedModels);
 
   return (
     <div ref={containerRef} className="composer-model">
@@ -276,8 +363,64 @@ function ModelSelector() {
           </div>
 
           <div className="max-h-[min(320px,46vh)] overflow-y-auto overscroll-contain px-2 pb-2">
+            {showSharedSection && (
+              <div data-model-group="group-shared" className="mb-2">
+                <div className="flex min-h-6 items-center gap-1.5 px-2 text-[11px] font-medium leading-none text-[var(--accent)]">
+                  <span className="min-w-0 flex-1 truncate"><span aria-hidden="true">●</span>{t('groupSharedModels')}
+                    {scopedGroupName && <span className="ml-1 max-w-[150px] truncate font-normal text-[var(--text-muted)]">· {scopedGroupName}</span>}
+                  </span>
+                  {canManageSharedModels && scopedGroupId && (
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-md px-1.5 py-1 text-[10px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/10"
+                      aria-label="管理群共享模型"
+                      title="管理群共享模型"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openGroupInWorkspace(scopedGroupId, 'models');
+                        closeModelSelector();
+                      }}
+                    >
+                      管理共享模型
+                    </button>
+                  )}
+                </div>
+                {sharedModels.map((item) => {
+                  const model = item.model;
+                  const idx = model ? flatModels.indexOf(model) : -1;
+                  const isSelected = !!model && selectedModel?.providerId === model.providerId && selectedModel.id === model.id;
+                  const title = model
+                    ? `${item.shared.name || model.name} · ${item.providerName}`
+                    : `${item.shared.name || item.shared.model} · ${item.providerName} · ${t('groupSharedUnavailable')}`;
+                  return (
+                    <div key={`group-shared:${item.shared.workspaceId}:${item.shared.id}`}
+                      data-model-index={idx >= 0 ? idx : undefined}
+                      data-active={idx >= 0 && idx === selectedIndex || undefined}
+                      data-selected={isSelected || undefined}
+                      aria-disabled={!model}
+                      title={title}
+                      onClick={() => { if (model) { selectModel(model.id, model.providerId); closeModelSelector(); } }}
+                      onMouseEnter={() => { if (idx >= 0) setSelectedIndex(idx); }}
+                      className={`model-selector-item group flex min-h-[36px] items-center gap-2 rounded-[10px] px-2 text-[13px] transition-colors ${model ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}>
+                      <button type="button" disabled={!model} aria-pressed={isSelected}
+                        onClick={(event) => { event.stopPropagation(); if (model) { selectModel(model.id, model.providerId); closeModelSelector(); } }}
+                        className={`min-w-0 flex-1 truncate text-left leading-5 ${isSelected ? 'font-medium text-[var(--accent)]' : 'font-normal text-[var(--text-primary)]'} disabled:cursor-not-allowed`}>
+                        {item.shared.name || model?.name || item.shared.model}
+                      </button>
+                      <span className="max-w-[92px] shrink-0 truncate text-[10px] text-[var(--text-muted)]">{item.providerName}</span>
+                      <span className="min-w-[34px] shrink-0 text-right text-[11px] leading-none tabular-nums text-[var(--text-muted)]">
+                        {model ? formatLimitTokens(model.contextWindow) : '—'}
+                      </span>
+                      <span className="flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">
+                        {isSelected && <FiCheck size={13} className="text-[var(--accent)]" />}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {grouped.map((group, groupIndex) => (
-              <div key={group.id} className={groupIndex > 0 ? 'mt-2' : ''}>
+              <div key={group.id} className={groupIndex > 0 || sharedModels.length > 0 ? 'mt-2' : ''}>
                 <div className="flex h-6 items-center px-2 text-[11px] font-medium leading-none text-[var(--text-muted)]">{group.label}</div>
                 {group.models.map((model) => {
                   const idx = flatModels.indexOf(model);
@@ -398,7 +541,7 @@ function ModelSelector() {
               </div>
             ))}
 
-            {grouped.length === 0 && (modelsLoading ? (
+            {grouped.length === 0 && sharedModels.length === 0 && (modelsLoading ? (
               <div className="space-y-2.5 px-3 py-4" aria-label={t('loadingModels')}>
                 {[0, 1, 2].map((row) => <div key={row} className="h-4 animate-pulse rounded bg-[var(--bg-3)]" />)}
               </div>

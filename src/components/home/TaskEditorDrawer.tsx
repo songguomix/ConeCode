@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { CheckCircle2, Code2, MessageSquare, Play, RotateCcw, Send, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, CheckCircle2, ChevronDown, Code2, MessageSquare, Package, Play, RotateCcw, Send, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
+import { Combobox } from '@base-ui/react/combobox';
 import {
   STATUS_LABEL,
   type CloudWorkspace, type EnterpriseTask, type TaskPriority, type TaskStatus, type TaskWorkflowSettings,
@@ -7,8 +8,10 @@ import {
 import {
   buildTaskExecutionPrompt,
   buildTaskFolderPath,
+  buildTaskSkillDraft,
   describeTaskWorkflowFlow,
   optimizeTaskPromptDraft,
+  type TaskSkillDraft,
 } from './taskAutoRun';
 import { MemberAvatar } from './groupUi';
 import { Button } from '@/components/ui/button';
@@ -20,6 +23,8 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
+import { useLanguageStore, useModelStore } from '../../stores';
+import { useTaskPromptStore, type TaskPromptGenerationProgress } from '../../stores/taskPrompt.store';
 
 export interface TaskEditorValues {
   title: string;
@@ -60,6 +65,9 @@ interface TaskEditorDrawerProps {
   canSkipReview?: boolean;
   onAssign?: (taskId: string, assigneeId: string, prompt: string, status?: TaskStatus) => Promise<void>;
   onClaim?: (taskId: string) => Promise<void>;
+  /** Publish the current total task prompt as a Skill shared with the active group. */
+  onPublishAsSkill?: (draft: TaskSkillDraft, workspaceId?: string) => Promise<void>;
+  canPublishAsSkill?: boolean;
   onExecute: (task: EnterpriseTask) => void;
 }
 
@@ -72,11 +80,20 @@ const PRIORITY_OPTIONS: Array<{ value: TaskPriority; label: string }> = [
 
 export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
   const { open, task, initialStatus } = props;
+  const locale = useLanguageStore((state) => state.locale);
+  const selectedModel = useModelStore((state) => state.getSelectedModel());
+  const taskPromptGenerating = useTaskPromptStore((state) => state.generating);
+  const taskPromptProgress = useTaskPromptStore((state) => state.progress);
+  const generateTaskPrompt = useTaskPromptStore((state) => state.generate);
+  const cancelTaskPrompt = useTaskPromptStore((state) => state.cancel);
   const [title, setTitle] = useState(task?.title || '');
   const [prompt, setPrompt] = useState(task?.prompt || '');
   const [note, setNote] = useState(task?.note || '');
   const [assignee, setAssignee] = useState(task?.assignee || props.selfName);
   const [functionName, setFunctionName] = useState(task?.functionName || '产品研发');
+  const [functionSelectedValue, setFunctionSelectedValue] = useState(task?.functionName || '产品研发');
+  const [functionInputValue, setFunctionInputValue] = useState(task?.functionName || '产品研发');
+  const [functionMenuOpen, setFunctionMenuOpen] = useState(false);
   const [priority, setPriority] = useState<TaskPriority>(task?.priority || '中');
   const [status, setStatus] = useState<TaskStatus>(task?.status || initialStatus);
   const [workspaceId, setWorkspaceId] = useState(task?.workspaceId || props.defaultWorkspaceId || '');
@@ -87,9 +104,68 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
   const [promptHint, setPromptHint] = useState('');
   const [previewOpen, setPreviewOpen] = useState(false);
   const [reviewNoteDraft, setReviewNoteDraft] = useState(task?.reviewNote || '');
+  const [publishingSkill, setPublishingSkill] = useState(false);
+  const [skillPublishHint, setSkillPublishHint] = useState('');
   const canReview = props.canReview !== false;
   const canApprove = canReview || !!props.canSkipReview;
   const formLocked = !!task && props.canEditContent === false;
+
+  // The drawer stays mounted while the selected task changes. Keep the local
+  // form state tied to the open task so switching between cards never carries
+  // values from the previously edited task into the next one. Reset on each
+  // open as well, which makes reopening the same task reflect saved data.
+  const taskKey = task?.id || 'new';
+  useEffect(() => {
+    if (!open) return;
+    setTitle(task?.title || '');
+    setPrompt(task?.prompt || '');
+    setNote(task?.note || '');
+    setAssignee(task?.assignee || props.selfName);
+    setFunctionName(task?.functionName || '产品研发');
+    setFunctionSelectedValue(task?.functionName || '产品研发');
+    setFunctionInputValue(task?.functionName || '产品研发');
+    setFunctionMenuOpen(false);
+    setPriority(task?.priority || '中');
+    setStatus(task?.status || initialStatus);
+    setWorkspaceId(task?.workspaceId || props.defaultWorkspaceId || '');
+    setRemoteAssigneeId(task?.assigneeId || '');
+    setAssignPrompt(task?.assignmentPrompt || task?.prompt || '');
+    setAssignStatus('keep');
+    setAssigning(false);
+    setPromptHint('');
+    setPreviewOpen(false);
+    setReviewNoteDraft(task?.reviewNote || '');
+    setPublishingSkill(false);
+    setSkillPublishHint('');
+  }, [open, taskKey, initialStatus, props.defaultWorkspaceId, props.selfName]);
+
+  useEffect(() => {
+    if (!open) cancelTaskPrompt();
+  }, [open, cancelTaskPrompt]);
+
+  useEffect(() => () => cancelTaskPrompt(), [cancelTaskPrompt]);
+
+  const handleAiPromptOptimization = async () => {
+    if (formLocked || !prompt.trim()) {
+      setPromptHint('请先填写需求，再开始 AI 梳理');
+      return;
+    }
+    if (!selectedModel) {
+      setPromptHint('请先选择一个模型');
+      return;
+    }
+    setPromptHint('');
+    const generated = await generateTaskPrompt(
+      { title, prompt, note, functionName },
+      selectedModel.providerId,
+      selectedModel.id,
+      locale,
+    );
+    if (generated) {
+      setPrompt(generated.prompt);
+      setPromptHint('已读取项目并整理为可直接发送给 AI 的纯文本提示词');
+    }
+  };
 
   const previewFolder = props.workflow.createFolder && props.rootPath
     ? buildTaskFolderPath(props.rootPath, { id: task?.id || 'preview-task-001', title: title.trim() || '新任务' }, props.workflow)
@@ -115,6 +191,14 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
     ...props.groups.map((group) => ({ value: group.id, label: group.name })),
     { value: '', label: '全部组织看板' },
   ];
+  const functionOptions = [...new Set([
+    '产品研发', '前端工程', '平台工程', '代码质量', '产品设计',
+    ...props.functionSuggestions, functionName,
+  ].filter(Boolean))];
+  const functionQuery = functionInputValue.trim().toLocaleLowerCase();
+  const filteredFunctionOptions = functionQuery && functionInputValue !== functionSelectedValue
+    ? functionOptions.filter((name) => name.toLocaleLowerCase().includes(functionQuery))
+    : functionOptions;
 
   return (
     <Sheet open={open} onOpenChange={(next) => { if (!next) props.onClose(); }}>
@@ -221,19 +305,62 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
               <Field>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <FieldLabel htmlFor="td-prompt">执行提示词</FieldLabel>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    disabled={formLocked}
-                    onClick={() => {
-                      setPrompt((current) => optimizeTaskPromptDraft({ title, prompt: current, functionName }));
-                      setPromptHint('已整理为「任务目标 / 交付物与落点 / 实现要求 / 验收标准」结构，原文已保留');
-                    }}
-                  >
-                    <Sparkles data-icon="inline-start" />
-                    优化提示词
-                  </Button>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      disabled={formLocked}
+                      onClick={() => {
+                        setPrompt((current) => optimizeTaskPromptDraft({ title, prompt: current, functionName }));
+                        setPromptHint('已整理为「任务目标 / 交付物与落点 / 实现要求 / 验收标准」结构，原文已保留');
+                      }}
+                    >
+                      <Sparkles data-icon="inline-start" />
+                      快速整理
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="default"
+                      size="xs"
+                      disabled={formLocked || !prompt.trim() || taskPromptGenerating || !selectedModel}
+                      onClick={() => { void handleAiPromptOptimization(); }}
+                      title={selectedModel ? '先读取当前项目，再让 AI 梳理需求与验收标准' : '请先选择一个模型'}
+                    >
+                      {taskPromptGenerating ? <Spinner data-icon="inline-start" /> : <Sparkles data-icon="inline-start" />}
+                      {taskPromptGenerating ? '梳理中…' : 'AI 梳理需求'}
+                    </Button>
+                    {props.onPublishAsSkill && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="xs"
+                        disabled={formLocked || !props.canPublishAsSkill || !title.trim() || !prompt.trim() || publishingSkill}
+                        title={props.canPublishAsSkill ? '把总任务提示词发布为当前群的共享 Skill' : '请先选择一个可管理的组织群'}
+                        onClick={async () => {
+                          setPublishingSkill(true);
+                          setSkillPublishHint('');
+                          try {
+                            await props.onPublishAsSkill!(buildTaskSkillDraft({
+                              title,
+                              prompt,
+                              note,
+                              functionName,
+                              priority,
+                            }), workspaceId || task?.workspaceId);
+                            setSkillPublishHint('已生成并发布到当前群的共享 Skill');
+                          } catch {
+                            setSkillPublishHint('Skill 发布失败，请检查群权限后重试');
+                          } finally {
+                            setPublishingSkill(false);
+                          }
+                        }}
+                      >
+                        <Package data-icon="inline-start" />
+                        {publishingSkill ? '发布中…' : '生成共享 Skill'}
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 <Textarea id="td-prompt" className="min-h-32 text-[15px]" rows={5} disabled={formLocked} value={prompt} onChange={(e) => { setPrompt(e.target.value); setPromptHint(''); }} placeholder="写下目标、约束和验收标准，或点右上角「优化提示词」生成结构" required />
                 <FieldDescription className="text-[12px] leading-relaxed">
@@ -241,6 +368,10 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
                   {props.workflow.autoCommit ? '（AI 执行时不会自行 git commit/push，由应用统一提交）' : ''}
                 </FieldDescription>
                 {promptHint && <p className="text-[12px] text-[var(--accent)]">{promptHint}</p>}
+                {skillPublishHint && <p className="text-[12px] text-[var(--accent)]">{skillPublishHint}</p>}
+                {taskPromptProgress && (taskPromptGenerating || taskPromptProgress.stage === 'done' || taskPromptProgress.stage === 'error') && (
+                  <TaskPromptProgressView progress={taskPromptProgress} />
+                )}
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <Button type="button" variant="ghost" size="xs" onClick={() => setPreviewOpen((open) => !open)} aria-expanded={previewOpen}>
                     <Code2 data-icon="inline-start" />
@@ -296,10 +427,65 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="td-fn">功能 / 领域</FieldLabel>
-                  <Input id="td-fn" className="h-10" list="td-function-options" disabled={formLocked} value={functionName} onChange={(e) => setFunctionName(e.target.value)} />
-                  <datalist id="td-function-options">
-                    {props.functionSuggestions.map((name) => <option key={name} value={name} />)}
-                  </datalist>
+                  <Combobox.Root
+                    items={functionOptions}
+                    filteredItems={filteredFunctionOptions}
+                    value={functionSelectedValue || null}
+                    inputValue={functionInputValue}
+                    open={functionMenuOpen}
+                    disabled={formLocked}
+                    onOpenChange={setFunctionMenuOpen}
+                    onInputValueChange={(value) => {
+                      setFunctionInputValue(value);
+                      setFunctionName(value);
+                    }}
+                    onValueChange={(value) => {
+                      if (typeof value === 'string') {
+                        setFunctionSelectedValue(value);
+                        setFunctionInputValue(value);
+                        setFunctionName(value);
+                      }
+                    }}
+                    autoHighlight
+                  >
+                    <div className="relative">
+                      <Combobox.Input
+                        id="td-fn"
+                        className="h-10 w-full min-w-0 rounded-[10px] border border-input bg-background px-3 pr-10 text-[14px] text-foreground outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                        aria-label="功能 / 领域"
+                        placeholder="选择或输入功能 / 领域"
+                        onFocus={() => setFunctionMenuOpen(true)}
+                      />
+                      <Combobox.Trigger
+                        tabIndex={-1}
+                        aria-label="展开功能 / 领域选项"
+                        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-[10px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                      >
+                        <ChevronDown className="size-4" />
+                      </Combobox.Trigger>
+                    </div>
+                    <Combobox.Portal>
+                      <Combobox.Positioner side="bottom" sideOffset={4} className="isolate z-[60] w-[var(--anchor-width)]">
+                        <Combobox.Popup className="max-h-56 overflow-y-auto rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-xl outline-none">
+                          <Combobox.List>
+                            {(name: string) => (
+                              <Combobox.Item
+                                key={name}
+                                value={name}
+                                className="relative flex w-full cursor-default select-none items-center rounded-lg py-2 pr-8 pl-2.5 text-[14px] outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
+                              >
+                                <span className="truncate">{name}</span>
+                                <Combobox.ItemIndicator className="pointer-events-none absolute right-2.5 flex size-4 items-center justify-center">
+                                  <Check className="size-4" />
+                                </Combobox.ItemIndicator>
+                              </Combobox.Item>
+                            )}
+                          </Combobox.List>
+                          <Combobox.Empty className="px-2.5 py-2 text-[13px] text-muted-foreground">没有匹配的功能 / 领域</Combobox.Empty>
+                        </Combobox.Popup>
+                      </Combobox.Positioner>
+                    </Combobox.Portal>
+                  </Combobox.Root>
                 </Field>
               </div>
 
@@ -329,7 +515,7 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
                       <div key={item.id} className="flex items-start gap-3 rounded-xl bg-muted/60 p-3.5">
                         <MemberAvatar name={item.authorName || props.selfName} size={30} />
                         <div className="min-w-0 flex-1">
-                          <p className="text-[14px] leading-relaxed text-foreground">{item.body}</p>
+                          <p className="whitespace-pre-wrap text-[14px] leading-relaxed text-foreground">{item.body}</p>
                           <p className="mt-1 text-[13px] text-muted-foreground">{item.authorName || props.selfName}</p>
                         </div>
                       </div>
@@ -461,5 +647,31 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
         </form>
       </SheetContent>
     </Sheet>
+  );
+}
+
+function TaskPromptProgressView({ progress }: { progress: TaskPromptGenerationProgress }) {
+  return (
+    <div className="rounded-lg border border-[var(--accent-border)]/70 bg-[var(--accent-bg)]/30 px-3 py-2" role="status">
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <span className="truncate">{progress.detail}</span>
+        <span className="shrink-0 font-mono text-[10px]">{progress.percent}%</span>
+      </div>
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={progress.percent}
+        aria-valuetext={`${progress.percent}%`}
+        className="h-1.5 overflow-hidden rounded-full bg-muted"
+      >
+        <div className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300" style={{ width: `${progress.percent}%` }} />
+      </div>
+      {progress.stage !== 'done' && progress.stage !== 'error' && (
+        <button type="button" className="mt-1.5 text-[10px] text-muted-foreground underline-offset-2 hover:underline" onClick={() => useTaskPromptStore.getState().cancel()}>
+          取消梳理
+        </button>
+      )}
+    </div>
   );
 }

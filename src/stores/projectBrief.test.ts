@@ -45,6 +45,7 @@ describe('project brief generation', () => {
     expect(streamCalls.map((c) => c.maxTokens)).toEqual([8192, 16384]);
     expect(useProjectBriefStore.getState().brief).toEqual({ title: 'Ledger', prompt: 'Complete development prompt.' });
     expect(useProjectBriefStore.getState().error).toBeNull();
+    expect(useProjectBriefStore.getState().generationProgress).toMatchObject({ stage: 'done', percent: 100 });
   });
 
   it('climbs to the ceiling when the first retry is still truncated', async () => {

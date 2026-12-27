@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CloudWorkspace, EnterpriseState, EnterpriseTask } from './enterpriseStore';
 import { createLocalGroup, removeLocalGroupMember, setLocalGroupMemberRole } from './enterpriseStore';
 import {
+  canDisplayTaskReview,
   canManageGroup,
   canSkipReviewForTask,
   groupMemberRole,
@@ -66,6 +67,17 @@ describe('teamPermissions', () => {
     const opts = { userId: 'u-sub', selfName: '李四', platformRole: 'member', isRemoteConnected: true };
     expect(canSkipReviewForTask(task, [baseGroup], opts)).toBe(true);
     expect(canSkipReviewForTask(task, [baseGroup], { ...opts, userId: 'u-m1', selfName: '王五' })).toBe(false);
+  });
+
+  it('shows pending review only to platform admins and team owners', () => {
+    const ownerGroup = { ...baseGroup, role: 'owner' as const };
+    const task = { workspaceId: baseGroup.id };
+    expect(canDisplayTaskReview(task, ownerGroup, { userId: 'u-owner', platformRole: 'member', isRemoteConnected: true })).toBe(true);
+    expect(canDisplayTaskReview(task, baseGroup, { userId: 'u-owner', platformRole: 'member', isRemoteConnected: true })).toBe(true);
+    expect(canDisplayTaskReview(task, baseGroup, { userId: 'u-sub', platformRole: 'member', isRemoteConnected: true })).toBe(false);
+    expect(canDisplayTaskReview(task, baseGroup, { userId: 'u-m1', platformRole: 'admin', isRemoteConnected: true })).toBe(true);
+    expect(canDisplayTaskReview(task, baseGroup, { userId: 'u-m1', platformRole: 'member', isRemoteConnected: true })).toBe(false);
+    expect(canDisplayTaskReview({ workspaceId: undefined }, undefined, { platformRole: 'member', isRemoteConnected: false })).toBe(true);
   });
 
   it('updates local adminIds and cleans memberIds/adminIds/members on removal without removing owner', () => {

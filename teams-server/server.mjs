@@ -34,6 +34,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ACCOUNT_ID_RE = /^[a-z0-9_-]{3,32}$/;
 const STATUSES = new Set(['todo', 'doing', 'review', 'done']);
 const PRIORITIES = new Set(['高', '中', '低', 'high', 'medium', 'low']);
+const JOIN_METHODS = new Set(['qr', 'email', 'accountId']);
 const RESERVED_RECORD_KEYS = new Set([
   '__proto__', 'prototype', 'constructor', 'hasOwnProperty', 'toString', 'valueOf',
   '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__',
@@ -49,6 +50,7 @@ const emptyDb = () => ({
   models: {},
   skills: {},
   messages: {},
+  joinRequests: {},
   assignments: {},
   emailCodes: {},
   // Connector records contain only provider metadata. OAuth refresh tokens and
@@ -369,6 +371,65 @@ function publicSkill(skill) {
   };
 }
 
+function cleanJoinMethod(value) {
+  if (value === 'account-id' || value === 'account_id' || value === 'id') return 'accountId';
+  return JOIN_METHODS.has(value) ? value : '';
+}
+
+function publicJoinRequest(request) {
+  return {
+    id: request.id,
+    workspaceId: request.workspaceId,
+    method: request.method,
+    ...(request.identifier ? { identifier: request.identifier } : {}),
+    ...(request.requesterId ? { requesterId: request.requesterId } : {}),
+    requesterName: request.requesterName || '',
+    ...(request.requesterEmail ? { requesterEmail: request.requesterEmail } : {}),
+    ...(request.requesterAccountId ? { requesterAccountId: request.requesterAccountId } : {}),
+    status: request.status,
+    createdAt: request.createdAt || 0,
+    ...(request.reviewedAt ? { reviewedAt: request.reviewedAt } : {}),
+    ...(request.reviewedBy ? { reviewedBy: request.reviewedBy } : {}),
+  };
+}
+
+function userForJoinRequest(request) {
+  if (!request) return null;
+  if (request.requesterId) {
+    const byId = Object.values(db.users).find((candidate) => candidate?.id === request.requesterId);
+    if (byId) return byId;
+  }
+  if (request.method === 'email' && request.identifier) return db.users[cleanEmail(request.identifier)] || null;
+  if (request.method === 'accountId' && request.identifier) return findUserByAccountId(request.identifier);
+  return null;
+}
+
+function joinRequestForIdentifier(workspaceId, method, identifier) {
+  return Object.values(db.joinRequests || {}).find((request) => request
+    && request.workspaceId === workspaceId
+    && request.method === method
+    && request.identifier === identifier
+    && request.status === 'pending') || null;
+}
+
+function newJoinRequest({ workspaceId, method, identifier, target }) {
+  const request = {
+    id: `join-${crypto.randomBytes(10).toString('hex')}`,
+    workspaceId,
+    method,
+    identifier,
+    requesterId: target?.id || '',
+    requesterName: target?.name || '',
+    requesterEmail: target?.email || '',
+    requesterAccountId: target?.accountId || '',
+    status: 'pending',
+    createdAt: nowMs(),
+  };
+  db.joinRequests = db.joinRequests || {};
+  db.joinRequests[request.id] = request;
+  return request;
+}
+
 function publicMessage(message) {
   return {
     id: message.id,
@@ -385,6 +446,11 @@ function publicMessage(message) {
 
 function publicWorkspace(ws, uid) {
   const adminIds = Array.isArray(ws.adminIds) ? ws.adminIds : [];
+  const managerView = ws.ownerId === uid || adminIds.includes(uid)
+    || Object.values(db.users || {}).some((candidate) => candidate?.id === uid && candidate.role === 'admin');
+  const pendingJoinCount = managerView
+    ? Object.values(db.joinRequests || {}).filter((request) => request && request.workspaceId === ws.id && request.status === 'pending').length
+    : 0;
   return {
     id: ws.id,
     name: ws.name,
@@ -402,6 +468,7 @@ function publicWorkspace(ws, uid) {
     role: ws.ownerId === uid ? 'owner' : adminIds.includes(uid) ? 'admin' : 'member',
     members: (Array.isArray(ws.memberIds) ? ws.memberIds : []).map((mid) => Object.values(db.users).find((u) => u.id === mid)).filter(Boolean).map((u) => ({ id: u.id, name: u.name, email: u.email, accountId: u.accountId || '' })),
     invitedCount: (Array.isArray(ws.invitedEmails) ? ws.invitedEmails.length : 0) + (Array.isArray(ws.invitedAccountIds) ? ws.invitedAccountIds.length : 0),
+    ...(managerView ? { pendingJoinCount, joinMethods: ['qr', 'email', 'accountId'] } : {}),
   };
 }
 
@@ -440,7 +507,6 @@ function createPersonalWorkspace(user) {
 }
 
 function resolvePendingInvites(user) {
-  const memberId = user.id;
   const accountId = cleanAccountId(user.accountId);
   let changed = false;
   for (const ws of Object.values(db.workspaces)) {
@@ -451,7 +517,14 @@ function resolvePendingInvites(user) {
     if (!matchEmail && !matchAccountId) continue;
     ws.invitedEmails = invitedEmails.filter((e) => e !== user.email);
     ws.invitedAccountIds = invitedAccountIds.filter((id) => id !== accountId);
-    ws.memberIds = Array.from(new Set([...(ws.memberIds || []), memberId]));
+    const method = matchEmail ? 'email' : 'accountId';
+    const identifier = matchEmail ? user.email : accountId;
+    let request = joinRequestForIdentifier(ws.id, method, identifier);
+    if (!request) request = newJoinRequest({ workspaceId: ws.id, method, identifier, target: user });
+    request.requesterId = user.id;
+    request.requesterName = user.name;
+    request.requesterEmail = user.email;
+    request.requesterAccountId = user.accountId || '';
     ws.updatedAt = nowMs();
     changed = true;
   }
@@ -1235,7 +1308,7 @@ async function handleApi(req, res, url) {
         };
       }
       const workspace = db.workspaces[id];
-      if (existingWorkspace && canManageWorkspace(existingWorkspace, user) && Array.isArray(raw.adminIds)) {
+      if (existingWorkspace && (existingWorkspace.ownerId === user.id || user.role === 'admin') && Array.isArray(raw.adminIds)) {
         workspace.adminIds = Array.from(new Set(raw.adminIds.filter((mid) => typeof mid === 'string' && memberIds.includes(mid) && mid !== workspace.ownerId)));
       }
       const routes = [];
@@ -1379,6 +1452,7 @@ async function handleApi(req, res, url) {
       const ws = isSafeRecordKey(workspaceId) ? db.workspaces[workspaceId] : null;
       if (!ws || ws.isPersonal) return sendJson(res, 404, { ok: false, error: '组织群不存在' }, origin);
       if (!isMemberOf(ws, user)) return sendJson(res, 403, { ok: false, error: '你不是该组织群的成员' }, origin);
+      if (ws.e2e) return sendJson(res, 409, { ok: false, error: '该组织群已启用端到端加密，请使用桌面端的加密同步' }, origin);
       const messages = Object.values(db.messages || {})
         .filter((message) => message && message.workspaceId === workspaceId)
         .sort((a, b) => a.createdAt - b.createdAt)
@@ -1421,7 +1495,7 @@ async function handleApi(req, res, url) {
     if (ws.e2e) return sendJson(res, 409, { ok: false, error: '该组织群已启用端到端加密，请使用桌面端的加密同步' }, origin);
     if (typeof body.name === 'string' && body.name.trim()) ws.name = body.name.trim().slice(0, 120);
     if (typeof body.announcement === 'string') ws.announcement = body.announcement.trim().slice(0, 500);
-    if (Array.isArray(body.adminIds)) {
+    if (Array.isArray(body.adminIds) && (ws.ownerId === user.id || user.role === 'admin')) {
       ws.adminIds = Array.from(new Set(body.adminIds.filter((id) => typeof id === 'string' && id !== ws.ownerId && (ws.memberIds || []).includes(id))));
     }
     ws.updatedAt = nowMs();
@@ -1438,6 +1512,7 @@ async function handleApi(req, res, url) {
     const ws = db.workspaces[workspaceId];
     if (!ws || ws.isPersonal) return sendJson(res, 404, { ok: false, error: '组织群不存在' }, origin);
     if (!canManageWorkspace(ws, user)) return sendJson(res, 403, { ok: false, error: '只有群主或群管理员可以移除群成员' }, origin);
+    if (ws.e2e) return sendJson(res, 409, { ok: false, error: '该组织群已启用端到端加密，请使用桌面端的加密同步' }, origin);
     if (!memberId || memberId === ws.ownerId) return sendJson(res, 400, { ok: false, error: '不能移除群主或所有者' }, origin);
     const target = Object.values(db.users).find((candidate) => candidate.id === memberId);
     ws.memberIds = (ws.memberIds || []).filter((id) => id !== memberId);
@@ -1457,7 +1532,7 @@ async function handleApi(req, res, url) {
       const ws = isSafeRecordKey(workspaceId) ? db.workspaces[workspaceId] : null;
       if (!ws || ws.isPersonal) return sendJson(res, 404, { ok: false, error: '组织群不存在' }, origin);
       if (!isMemberOf(ws, user)) return sendJson(res, 403, { ok: false, error: '你不是该组织群的成员' }, origin);
-      if (ws.e2e && method === 'POST') return sendJson(res, 409, { ok: false, error: '该组织群已启用端到端加密，请使用桌面端的加密同步' }, origin);
+      if (ws.e2e) return sendJson(res, 409, { ok: false, error: '该组织群已启用端到端加密，请使用桌面端的加密同步' }, origin);
       const manager = canManageWorkspace(ws, user);
       const items = Object.values(collection || {})
         .filter((item) => item && item.workspaceId === workspaceId)
@@ -1472,6 +1547,7 @@ async function handleApi(req, res, url) {
       const ws = db.workspaces[workspaceId];
       if (!ws || ws.isPersonal) return sendJson(res, 404, { ok: false, error: '组织群不存在' }, origin);
       if (!canManageWorkspace(ws, user)) return sendJson(res, 403, { ok: false, error: '只有群主或群管理员可以配置群内共享资源' }, origin);
+      if (ws.e2e) return sendJson(res, 409, { ok: false, error: '该组织群已启用端到端加密，请使用桌面端的加密同步' }, origin);
       const name = typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '';
       const hasExplicitScope = Array.isArray(body.assignedUserIds);
       const assignedUserIds = cleanAssignedUserIds(body.assignedUserIds, ws);
@@ -1989,6 +2065,9 @@ async function handleApi(req, res, url) {
       lastSyncedAt: now,
       createdAt: now,
       updatedAt: now,
+      joinQrToken: crypto.randomBytes(24).toString('base64url'),
+      joinQrCreatedAt: now,
+      joinQrExpiresAt: now + 24 * 60 * 60_000,
     };
     db.workspaces[ws.id] = ws;
     appendGroupMessage({ workspaceId: ws.id, body: `${user.name} 创建了组织群「${name}」` });
@@ -1997,8 +2076,185 @@ async function handleApi(req, res, url) {
     return sendJson(res, 201, { ok: true, workspace: publicWorkspace(ws, user.id), workspaces: snapshotFor(user).workspaces }, origin);
   }
 
+  // Generate or rotate the QR join token.  The token is only returned to the
+  // owner/group manager, while the resulting join request still needs review.
+  if ((method === 'POST' || method === 'GET') && (url.pathname === '/api/workspaces/join-qr' || url.pathname === '/api/groups/join-qr')) {
+    const body = method === 'POST' ? await readJsonBody(req, 32 * 1024) : {};
+    // The compact groups endpoint accepts a QR token to submit a join request.
+    // Keep this alias alongside /api/groups/join-requests for clients that use
+    // a dedicated QR action.
+    if (method === 'POST' && url.pathname === '/api/groups/join-qr' && typeof body.token === 'string' && body.rotate !== true) {
+      const token = body.token.trim();
+      const ws = Object.values(db.workspaces || {}).find((candidate) => candidate && !candidate.isPersonal && candidate.joinQrToken === token && (!candidate.joinQrExpiresAt || candidate.joinQrExpiresAt > nowMs())) || null;
+      if (!token || !ws) return sendJson(res, 404, { ok: false, error: '入群二维码无效或已失效' }, origin);
+      if (ws.e2e) return sendJson(res, 409, { ok: false, error: '该组织群已启用端到端加密，请使用桌面端的加密同步' }, origin);
+      if ((ws.memberIds || []).includes(user.id)) return sendJson(res, 409, { ok: false, error: '你已经是该群成员' }, origin);
+      let request = joinRequestForIdentifier(ws.id, 'qr', token);
+      if (request && request.requesterId === user.id) {
+        return sendJson(res, 200, { ok: true, status: 'pending', request: publicJoinRequest(request), workspace: publicWorkspace(ws, user.id) }, origin);
+      }
+      request = newJoinRequest({ workspaceId: ws.id, method: 'qr', identifier: token, target: user });
+      db.revision++;
+      await persistSoon();
+      return sendJson(res, 201, { ok: true, status: 'pending', message: '入群申请已提交，等待群主或管理员审核', request: publicJoinRequest(request), workspace: publicWorkspace(ws, user.id) }, origin);
+    }
+    const workspaceId = typeof (body.workspaceId || url.searchParams.get('workspaceId')) === 'string'
+      ? String(body.workspaceId || url.searchParams.get('workspaceId')).trim() : '';
+    const ws = db.workspaces[workspaceId];
+    if (!ws || ws.isPersonal) return sendJson(res, 404, { ok: false, error: '组织群不存在' }, origin);
+    if (!canManageWorkspace(ws, user)) return sendJson(res, 403, { ok: false, error: '只有群主或群管理员可以管理入群二维码' }, origin);
+    if (ws.e2e) return sendJson(res, 409, { ok: false, error: '该组织群已启用端到端加密，请使用桌面端的加密同步' }, origin);
+    if (!ws.joinQrToken || !ws.joinQrExpiresAt || ws.joinQrExpiresAt <= nowMs() || method === 'POST' && body.rotate === true) {
+      ws.joinQrToken = crypto.randomBytes(24).toString('base64url');
+      ws.joinQrCreatedAt = nowMs();
+      ws.joinQrExpiresAt = ws.joinQrCreatedAt + 24 * 60 * 60_000;
+      ws.updatedAt = nowMs();
+      db.revision++;
+      await persistSoon();
+    }
+    const joinUrl = `${PUBLIC_URL}/join?workspaceId=${encodeURIComponent(ws.id)}&token=${encodeURIComponent(ws.joinQrToken)}`;
+    return sendJson(res, 200, {
+      ok: true,
+      token: ws.joinQrToken,
+      joinUrl,
+      createdAt: ws.joinQrCreatedAt || ws.updatedAt || 0,
+      expiresAt: ws.joinQrExpiresAt || 0,
+      workspace: publicWorkspace(ws, user.id),
+    }, origin);
+  }
+
+  // A member submits an entry request through one of the three supported
+  // methods.  No request grants membership until the owner/admin reviews it.
+  if (method === 'POST' && url.pathname === '/api/groups/join-requests') {
+    const body = await readJsonBody(req, 32 * 1024);
+    const requestedMethod = cleanJoinMethod(body.method || (body.token ? 'qr' : ''));
+    if (!JOIN_METHODS.has(requestedMethod)) {
+      return sendJson(res, 400, { ok: false, error: '入群方式仅支持二维码、邮箱或账号 ID' }, origin);
+    }
+
+    let ws = null;
+    let identifier = '';
+    if (requestedMethod === 'qr') {
+      const token = typeof body.token === 'string' ? body.token.trim() : '';
+      const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId.trim() : '';
+      ws = workspaceId ? db.workspaces[workspaceId] : null;
+      if (!ws || ws.joinQrToken !== token || ws.joinQrExpiresAt && ws.joinQrExpiresAt <= nowMs()) {
+        ws = Object.values(db.workspaces || {}).find((candidate) => candidate && !candidate.isPersonal && candidate.joinQrToken === token
+          && (!candidate.joinQrExpiresAt || candidate.joinQrExpiresAt > nowMs())) || null;
+      }
+      if (!token || !ws || ws.isPersonal || (ws.joinQrExpiresAt && ws.joinQrExpiresAt <= nowMs())) {
+        return sendJson(res, 404, { ok: false, error: '入群二维码无效或已失效' }, origin);
+      }
+      identifier = token;
+    } else {
+      const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId.trim() : '';
+      ws = db.workspaces[workspaceId];
+      if (!ws || ws.isPersonal) return sendJson(res, 404, { ok: false, error: '组织群不存在' }, origin);
+      identifier = requestedMethod === 'email' ? cleanEmail(body.identifier || body.email) : cleanAccountId(body.identifier || body.accountId);
+      if (requestedMethod === 'email' && (!EMAIL_RE.test(identifier) || identifier.length > 254)) {
+        return sendJson(res, 400, { ok: false, error: '请输入有效的邮箱地址' }, origin);
+      }
+      if (requestedMethod === 'accountId' && !ACCOUNT_ID_RE.test(identifier)) {
+        return sendJson(res, 400, { ok: false, error: '请输入有效的账号 ID（3–32 位字母、数字、_ 或 -）' }, origin);
+      }
+      // An unauthorised caller must not be able to create a request on behalf
+      // of another account.  Managers use /workspaces/invite for invitations.
+      const ownIdentifier = requestedMethod === 'email' ? user.email : cleanAccountId(user.accountId);
+      if (identifier !== ownIdentifier) {
+        return sendJson(res, 403, { ok: false, error: '只能使用当前账号的邮箱或账号 ID申请入群' }, origin);
+      }
+    }
+
+    if ((ws.memberIds || []).includes(user.id)) {
+      return sendJson(res, 409, { ok: false, error: '你已经是该群成员' }, origin);
+    }
+    if (ws.e2e) return sendJson(res, 409, { ok: false, error: '该组织群已启用端到端加密，请使用桌面端的加密同步' }, origin);
+    const existing = joinRequestForIdentifier(ws.id, requestedMethod, identifier);
+    if (existing && existing.requesterId === user.id) {
+      return sendJson(res, 200, { ok: true, status: 'pending', request: publicJoinRequest(existing), workspace: publicWorkspace(ws, user.id) }, origin);
+    }
+    const request = newJoinRequest({ workspaceId: ws.id, method: requestedMethod, identifier, target: user });
+    db.revision++;
+    await persistSoon();
+    return sendJson(res, 201, {
+      ok: true,
+      status: 'pending',
+      message: '入群申请已提交，等待群主或管理员审核',
+      request: publicJoinRequest(request),
+      workspace: publicWorkspace(ws, user.id),
+    }, origin);
+  }
+
+  if (method === 'GET' && url.pathname === '/api/groups/join-requests') {
+    const workspaceId = String(url.searchParams.get('workspaceId') || '').trim();
+    const ws = db.workspaces[workspaceId];
+    if (!ws || ws.isPersonal) return sendJson(res, 404, { ok: false, error: '组织群不存在' }, origin);
+    if (!canManageWorkspace(ws, user)) return sendJson(res, 403, { ok: false, error: '只有群主或群管理员可以查看入群申请' }, origin);
+    if (ws.e2e) return sendJson(res, 409, { ok: false, error: '该组织群已启用端到端加密，请使用桌面端的加密同步' }, origin);
+    const includeReviewed = url.searchParams.get('includeReviewed') === 'true';
+    const requests = Object.values(db.joinRequests || {})
+      .filter((request) => request && request.workspaceId === workspaceId && (includeReviewed || request.status === 'pending'))
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+      .map(publicJoinRequest);
+    return sendJson(res, 200, { ok: true, requests, workspace: publicWorkspace(ws, user.id) }, origin);
+  }
+
+  if (method === 'POST' && url.pathname === '/api/groups/join-requests/review') {
+    const body = await readJsonBody(req, 32 * 1024);
+    const requestId = typeof body.requestId === 'string' ? body.requestId.trim()
+      : typeof body.id === 'string' ? body.id.trim() : '';
+    const decision = body.decision === 'approve' || body.approved === true ? 'approve' : body.decision === 'reject' || body.approved === false ? 'reject' : '';
+    const request = db.joinRequests[requestId];
+    const ws = request ? db.workspaces[request.workspaceId] : null;
+    if (!request || !ws || ws.isPersonal) return sendJson(res, 404, { ok: false, error: '入群申请不存在' }, origin);
+    if (!canManageWorkspace(ws, user)) return sendJson(res, 403, { ok: false, error: '只有群主或群管理员可以审核入群申请' }, origin);
+    if (ws.e2e) return sendJson(res, 409, { ok: false, error: '该组织群已启用端到端加密，请使用桌面端的加密同步' }, origin);
+    if (!decision) return sendJson(res, 400, { ok: false, error: '审核结果必须是 approve 或 reject' }, origin);
+    if (request.status !== 'pending') {
+      return sendJson(res, 200, { ok: true, request: publicJoinRequest(request), workspace: publicWorkspace(ws, user.id) }, origin);
+    }
+    const target = userForJoinRequest(request);
+    if (decision === 'approve' && !target) {
+      return sendJson(res, 409, { ok: false, code: 'TARGET_NOT_REGISTERED', error: '申请人账号尚未注册，注册后才能通过审核' }, origin);
+    }
+    const now = nowMs();
+    request.status = decision === 'approve' ? 'approved' : 'rejected';
+    request.reviewedAt = now;
+    request.reviewedBy = user.id;
+    request.updatedAt = now;
+    if (target) {
+      request.requesterId = target.id;
+      request.requesterName = target.name;
+      request.requesterEmail = target.email;
+      request.requesterAccountId = target.accountId || '';
+    }
+    if (decision === 'approve') {
+      if (target.id === ws.ownerId) return sendJson(res, 400, { ok: false, error: '群主已经是该群所有者' }, origin);
+      ws.memberIds = Array.from(new Set([...(ws.memberIds || []), target.id]));
+      ws.invitedEmails = (ws.invitedEmails || []).filter((entry) => entry !== target.email);
+      ws.invitedAccountIds = (ws.invitedAccountIds || []).filter((entry) => entry !== target.accountId);
+      appendGroupMessage({ workspaceId: ws.id, body: `${user.name} 通过了 ${target.name} 的入群申请` });
+    } else if (request.method === 'email') {
+      ws.invitedEmails = (ws.invitedEmails || []).filter((entry) => entry !== request.identifier);
+    } else if (request.method === 'accountId') {
+      ws.invitedAccountIds = (ws.invitedAccountIds || []).filter((entry) => entry !== request.identifier);
+    }
+    ws.updatedAt = now;
+    db.revision++;
+    await persistSoon();
+    return sendJson(res, 200, {
+      ok: true,
+      status: request.status,
+      request: publicJoinRequest(request),
+      workspace: publicWorkspace(ws, user.id),
+    }, origin);
+  }
+
   if (method === 'POST' && url.pathname === '/api/workspaces/invite') {
     const body = await readJsonBody(req, 64 * 1024);
+    if (body.method !== undefined && cleanJoinMethod(body.method) !== 'email' && cleanJoinMethod(body.method) !== 'accountId') {
+      return sendJson(res, 400, { ok: false, error: '邀请入群方式仅支持邮箱或账号 ID；二维码请使用入群二维码接口' }, origin);
+    }
     const workspaceId = typeof body.workspaceId === 'string' && isSafeRecordKey(body.workspaceId) ? body.workspaceId : '';
     // Support identifier / accountId / legacy email payloads.
     const rawIdentifier = typeof body.identifier === 'string' && body.identifier.trim()
@@ -2009,10 +2265,11 @@ async function handleApi(req, res, url) {
     const ws = db.workspaces[workspaceId];
     if (!ws) return sendJson(res, 404, { ok: false, error: '工作区不存在' }, origin);
     if (ws.isPersonal) return sendJson(res, 403, { ok: false, error: '个人空间不可邀请成员，请先新建团队工作区' }, origin);
-    if (!isMemberOf(ws, user)) return sendJson(res, 403, { ok: false, error: '只有该工作区成员才能邀请其他人' }, origin);
+    if (!canManageWorkspace(ws, user)) return sendJson(res, 403, { ok: false, error: '只有群主或群管理员才能邀请成员' }, origin);
     if (!rawIdentifier) return sendJson(res, 400, { ok: false, error: '请输入对方账号 ID 或邮箱' }, origin);
 
-    const byEmail = rawIdentifier.includes('@');
+    const explicitMethod = body.method === undefined ? '' : cleanJoinMethod(body.method);
+    const byEmail = explicitMethod === 'email' || (!explicitMethod && rawIdentifier.includes('@'));
     const email = byEmail ? cleanEmail(rawIdentifier) : '';
     const accountId = byEmail ? '' : cleanAccountId(rawIdentifier);
     if (byEmail && (!EMAIL_RE.test(email) || email.length > 254)) {
@@ -2022,33 +2279,36 @@ async function handleApi(req, res, url) {
       return sendJson(res, 400, { ok: false, error: '请输入有效的账号 ID（3–32 位字母、数字、_ 或 -）或邮箱' }, origin);
     }
 
+    const methodName = byEmail ? 'email' : 'accountId';
+    const identifier = byEmail ? email : accountId;
     const target = byEmail ? db.users[email] : findUserByAccountId(accountId);
-    if (target) {
-      ws.memberIds = Array.from(new Set([...(ws.memberIds || []), target.id]));
-      ws.invitedEmails = (ws.invitedEmails || []).filter((e) => e !== target.email);
-      ws.invitedAccountIds = (ws.invitedAccountIds || []).filter((id) => id !== target.accountId);
-      ws.updatedAt = nowMs();
-      appendGroupMessage({ workspaceId, body: `${user.name} 邀请 ${target.name} 加入了群聊` });
-      db.revision++;
-      await persistSoon();
-      const targetLabel = target.accountId ? `账号 ID：${target.accountId}` : target.email;
-      return sendJson(res, 200, { ok: true, status: 'added', message: `已邀请 ${target.name}（${targetLabel}）加入「${ws.name}」，对方登录或下次同步即可看到`, workspace: publicWorkspace(ws, user.id) }, origin);
+    if (target && (ws.memberIds || []).includes(target.id)) {
+      return sendJson(res, 409, { ok: false, error: '对方已经是该群成员' }, origin);
     }
-
-    if (byEmail) {
-      ws.invitedEmails = Array.from(new Set([...(ws.invitedEmails || []), email]));
-      ws.invitedAccountIds = (ws.invitedAccountIds || []).filter((id) => id !== accountId);
-    } else {
-      ws.invitedAccountIds = Array.from(new Set([...(ws.invitedAccountIds || []), accountId]));
-      ws.invitedEmails = (ws.invitedEmails || []).filter((e) => e !== email);
+    let request = joinRequestForIdentifier(workspaceId, methodName, identifier);
+    if (!request) request = newJoinRequest({ workspaceId, method: methodName, identifier, target, requestedBy: user });
+    else if (target && !request.requesterId) {
+      request.requesterId = target.id;
+      request.requesterName = target.name;
+      request.requesterEmail = target.email;
+      request.requesterAccountId = target.accountId || '';
+      request.updatedAt = nowMs();
+    }
+    if (!target) {
+      if (byEmail) {
+        ws.invitedEmails = Array.from(new Set([...(ws.invitedEmails || []), email]));
+        ws.invitedAccountIds = (ws.invitedAccountIds || []).filter((id) => id !== accountId);
+      } else {
+        ws.invitedAccountIds = Array.from(new Set([...(ws.invitedAccountIds || []), accountId]));
+        ws.invitedEmails = (ws.invitedEmails || []).filter((e) => e !== email);
+      }
     }
     ws.updatedAt = nowMs();
     db.revision++;
     await persistSoon();
-    const pendingMessage = byEmail
-      ? `${email} 尚未注册，已记下邀请；对方用该邮箱注册后会自动加入「${ws.name}」`
-      : `账号 ID「${accountId}」尚未注册，已记下邀请；对方注册该账号 ID 后会自动加入「${ws.name}」`;
-    return sendJson(res, 200, { ok: true, status: 'pending', message: pendingMessage, workspace: publicWorkspace(ws, user.id) }, origin);
+    const targetLabel = target ? (target.accountId ? `账号 ID：${target.accountId}` : target.email) : identifier;
+    const pendingMessage = `已向 ${targetLabel} 提交入群邀请，等待群主或管理员审核通过后加入「${ws.name}」`;
+    return sendJson(res, 200, { ok: true, status: 'pending', message: pendingMessage, request: publicJoinRequest(request), workspace: publicWorkspace(ws, user.id) }, origin);
   }
 
   return sendJson(res, 404, { ok: false, error: '接口不存在' }, origin);
@@ -2058,6 +2318,7 @@ async function handleApi(req, res, url) {
 function serveStatic(req, res, pathname) {
   const routes = {
     '/': ['index.html', 'text/html; charset=utf-8'],
+    '/join': ['index.html', 'text/html; charset=utf-8'],
     '/index.html': ['index.html', 'text/html; charset=utf-8'],
     '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
     '/styles.css': ['styles.css', 'text/css; charset=utf-8'],

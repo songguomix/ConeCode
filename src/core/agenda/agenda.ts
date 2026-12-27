@@ -10,6 +10,8 @@
 // This module is pure: types, prompt construction, parsing and ranking. No IPC,
 // no store — so the format contract is testable without a provider.
 
+import { normalizePlainTextPrompt } from './projectBrief';
+
 export type TaskKind = 'bug' | 'feature' | 'refactor' | 'test' | 'docs' | 'chore';
 export type TaskEffort = 'quick' | 'medium' | 'large';
 export type TaskRisk = 'low' | 'medium' | 'high';
@@ -238,16 +240,16 @@ export function buildResumePrompt(candidate: ResumeCandidate): string {
     parts.push(`${candidate.pendingChanges} proposed change(s) were never applied — re-evaluate whether they are still correct rather than reapplying them blindly.`);
   }
   parts.push('Then continue until it is done and verified. Tell me in one line what you are picking up before you start.');
-  return parts.join('\n\n');
+  return normalizePlainTextPrompt(parts.join('\n\n'));
 }
 
 /** The instruction that scaffolds a brand-new project from a one-line idea. */
 export function buildNewProjectPrompt(idea: string, targetDir: string): string {
-  return `Create a new project in ${targetDir} for this idea:
+  return normalizePlainTextPrompt(`Create a new project in ${targetDir} for this idea:
 
 ${idea}
 
-Do it properly: pick a suitable, current stack and explain the choice in one line; scaffold the real directory structure and config; write the initial working code (not placeholders); write README.md first with what the project is and exact install/run/test commands (keep it accurate as you work); and add one test that actually passes. Run the install and the test to prove it works before reporting done. If the directory already has files, stop and ask me before touching anything.`;
+Do it properly: pick a suitable, current stack and explain the choice in one line; scaffold the real directory structure and config; write the initial working code (not placeholders); write README.md first with what the project is and exact install/run/test commands (keep it accurate as you work); and add one test that actually passes. Run the install and the test to prove it works before reporting done. If the directory already has files, stop and ask me before touching anything.`);
 }
 
 /** Ranking for display: value first, then cheapness, then safety. */

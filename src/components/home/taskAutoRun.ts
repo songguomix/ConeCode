@@ -1,4 +1,5 @@
 import type { EnterpriseTask, TaskStatus } from './enterpriseStore';
+import { normalizePlainTextPrompt } from '../../core/agenda/projectBrief';
 
 export interface TaskWorkflowSettings {
   /** Pull latest team board + Git branch before starting AI work. */
@@ -79,6 +80,46 @@ export interface PromptDraftInput {
   functionName?: string;
 }
 
+/** Portable payload used when a complete team task is published as a Skill. */
+export interface TaskSkillDraft {
+  name: string;
+  description: string;
+  content: string;
+}
+
+/**
+ * Convert the task brief into reusable instructions without rewriting the
+ * user's prompt. The title and notes provide context while the shared rules
+ * keep execution consistent for every member of the group.
+ */
+export function buildTaskSkillDraft(
+  task: Pick<EnterpriseTask, 'title' | 'prompt' | 'note' | 'functionName' | 'priority'>,
+): TaskSkillDraft {
+  const title = task.title.trim() || '团队任务 Skill';
+  const prompt = task.prompt.trim() || '请补充这项任务的目标、约束和验收标准。';
+  const content = normalizePlainTextPrompt([
+    `团队任务 Skill：${title}`,
+    '',
+    `功能领域是${task.functionName?.trim() || '通用研发'}。`,
+    `优先级是${task.priority || '中'}。`,
+    '',
+    '任务目标与执行提示词。',
+    '',
+    prompt,
+    ...(task.note?.trim() ? ['', '补充背景。', task.note.trim()] : []),
+    '',
+    '使用要求。',
+    '',
+    '1. 先阅读现有代码与相关上下文，再按项目既有规范执行。',
+    '2. 保持改动聚焦，完成后检查关键流程并报告验证结果。',
+  ].join('\n'));
+  return {
+    name: title,
+    description: `用于执行「${title}」的团队任务提示词。`,
+    content,
+  };
+}
+
 /** Turn a rough one-line idea into a structured execution brief without losing
  * the original wording. Idempotent: running it twice keeps the same text. */
 export function optimizeTaskPromptDraft(input: PromptDraftInput): string {
@@ -86,22 +127,22 @@ export function optimizeTaskPromptDraft(input: PromptDraftInput): string {
   if (original.includes('【任务目标】') && original.includes('【验收标准】')) return original;
   const title = (input.title || '').trim() || '当前任务';
   const fn = (input.functionName || '').trim() || '通用研发';
-  return [
+  return normalizePlainTextPrompt([
     '【任务目标】',
     original || `实现「${title}」的核心功能。`,
     '',
     '【交付物与落点】',
-    `- 围绕「${title}」（${fn}）交付完整、可运行的实现；新增独立模块、脚本或文档优先放入应用创建的独立任务文件夹。`,
-    '- 如需接通既有页面、路由或共享模块，可同步最小幅度修改工作区内关联文件。',
+    `围绕「${title}」（${fn}）交付完整、可运行的实现。新增独立模块、脚本或文档优先放入应用创建的独立任务文件夹。`,
+    '如需接通既有页面、路由或共享模块，可同步最小幅度修改工作区内关联文件。',
     '',
     '【实现要求】',
-    '- 先阅读相关现有代码，遵循项目既有架构、命名、类型与 UI 规范，避免重复造轮子。',
-    '- 改动保持聚焦，不破坏无关功能，不覆盖或回退他人未提交的修改。',
+    '1. 先阅读相关现有代码，遵循项目既有架构、命名、类型与用户界面规范，避免重复造轮子。',
+    '2. 改动保持聚焦，不破坏无关功能，不覆盖或回退他人未提交的修改。',
     '',
     '【验收标准】',
-    '- 主流程与关键异常分支均可用，补充或更新对应测试。',
-    '- 运行相关类型检查、单元测试或构建检查并修复本次引入的问题；最终列出变更文件与验证结果。',
-  ].join('\n');
+    '1. 主流程与关键异常分支均可用，补充或更新对应测试。',
+    '2. 运行相关类型检查、单元测试或构建检查并修复本次引入的问题。最终列出变更文件与验证结果。',
+  ].join('\n'));
 }
 
 export function buildTaskBriefMarkdown(task: EnterpriseTask, folderRelative: string, now = Date.now()): string {
@@ -152,39 +193,35 @@ export function buildTaskExecutionPrompt(task: EnterpriseTask, ctx: ExecutionPro
       ]
     : ['- 在当前工作区内按项目现有目录结构合理组织文件，不要散落无关临时文件。'];
 
-  return [
-    `# 团队任务：${task.title}`,
+  return normalizePlainTextPrompt([
+    `团队任务：${task.title}`,
     '',
-    '## 基本信息',
-    `- 功能/领域：${task.functionName || '未分类'}`,
-    `- 优先级：${task.priority}`,
-    `- 负责人：${task.assignee}`,
-    `- 工作区根目录：${ctx.rootPath || '当前会话工作目录'}`,
-    `- 前置同步：${ctx.pullSummary || '未记录'}`,
+    '基本信息。',
+    `功能或领域是${task.functionName || '未分类'}。`,
+    `优先级是${task.priority}。`,
+    `负责人是${task.assignee}。`,
+    `工作区根目录是${ctx.rootPath || '当前会话工作目录'}。`,
+    `前置同步结果是${ctx.pullSummary || '未记录'}。`,
     '',
-    '## 需求与目标',
+    '需求与目标。',
     task.prompt.trim(),
-    ...(task.note?.trim() ? ['', '### 补充背景', task.note.trim()] : []),
+    ...(task.note?.trim() ? ['', '补充背景。', task.note.trim()] : []),
     '',
-    '## 目录与改动范围',
+    '目录与改动范围。',
     ...directoryRules,
     '',
-    '## 质量与协作红线',
-    '- 先阅读相关现有代码再动手，遵循项目架构、命名、类型与 UI 组件规范，优先最小而完整的实现。',
-    '- 不修改无关文件，不撤销或覆盖他人未提交的改动，严禁执行 `git reset`、`git checkout --`、`git clean -fd` 等破坏性命令。',
-    '- 补充或更新必要测试，并运行与本次改动相关的类型检查、单元测试或构建验证。',
+    '质量与协作要求。',
+    '1. 先阅读相关现有代码再动手，遵循项目架构、命名、类型与用户界面组件规范，优先完成最小而完整的实现。',
+    '2. 不修改无关文件，不撤销或覆盖他人未提交的改动。严禁执行 git reset、git checkout 或 git clean 等破坏性命令。',
+    '3. 补充或更新必要测试，并运行与本次改动相关的类型检查、单元测试或构建验证。',
     '',
-    '## Git 提交约定',
+    'Git 提交约定。',
     ctx.workflow.autoCommit
-      ? '- 你【不要】执行 `git add`、`git commit` 或 `git push`。应用已开启「完成后自动提交」，会在本轮执行结束后统一完成本地提交与推送。'
-      : '- 完成后【不要】自动执行 `git push`，保留工作区改动供用户审阅，由用户决定是否提交。',
+      ? '你【不要】执行 `git add`、`git commit` 或 `git push`。应用已开启完成后自动提交，会在本轮执行结束后统一完成本地提交与推送。'
+      : '完成后不要自动执行 git push，保留工作区改动供用户审阅，由用户决定是否提交。',
     '',
-    '## 完成后回复格式（简洁）',
-    '1. **完成内容**：实现了什么',
-    '2. **变更文件**：按路径列出新增/修改文件',
-    '3. **验证结果**：运行的命令与通过情况（未运行需说明原因）',
-    '4. **待确认项**：遗留风险或需要人工确认的点（没有则写「无」）',
-  ].join('\n');
+    '完成后请用以下四项普通文本回复。第一项是完成内容。第二项是变更文件，按路径列出新增和修改文件。第三项是验证结果，写出运行的命令与通过情况，未运行时说明原因。第四项是待确认项，写出遗留风险或需要人工确认的点，没有则写无。',
+  ].join('\n'));
 }
 
 function shortGitMessage(message: string, max = 140): string {
@@ -214,6 +251,68 @@ export interface TaskRunProgress {
   warnings: string[];
   startedAt: number;
   updatedAt: number;
+}
+
+const TASK_STATUS_MARKDOWN_LABEL: Record<TaskStatus, string> = {
+  todo: '待开始',
+  doing: '进行中',
+  review: '待审核',
+  done: '已完成',
+};
+
+export interface TaskCompletionMarkdownInput {
+  task: EnterpriseTask;
+  progress: TaskRunProgress;
+  status: TaskStatus;
+  outcome: string;
+  conversation?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  now?: number;
+}
+
+/** Build the Markdown handoff stored in the task thread and group chat. */
+export function buildTaskCompletionMarkdown(input: TaskCompletionMarkdownInput): string {
+  const { task, progress } = input;
+  const timestamp = new Date(input.now ?? Date.now()).toISOString();
+  const turns = (input.conversation || [])
+    .filter((turn) => turn.content.trim())
+    .slice(-8)
+    .map((turn) => `### ${turn.role === 'assistant' ? 'AI' : '用户'}\n\n${turn.content.trim().slice(0, 1600)}`);
+  return [
+    '# 任务完成摘要',
+    '',
+    `- 任务：${task.title || '未命名任务'}`,
+    `- 任务 ID：${task.id}`,
+    `- 状态：${TASK_STATUS_MARKDOWN_LABEL[input.status] || input.status}`,
+    `- 负责人：${task.assignee || '未指定'}`,
+    `- 功能领域：${task.functionName || '未分类'}`,
+    `- 优先级：${task.priority || '未记录'}`,
+    `- 群组：${task.workspaceId || '本地工作区'}`,
+    `- 更新时间：${timestamp}`,
+    ...(progress.folderPath ? [`- 任务目录：${progress.folderPath}`] : []),
+    ...(progress.conversationId ? [`- 会话：${progress.conversationId}`] : []),
+    '',
+    '## 执行结果',
+    '',
+    input.outcome.trim() || progress.detail.trim() || '任务流程已结束。',
+    '',
+    '## 执行上下文',
+    '',
+    `- 前置同步：${progress.pullSummary || '未记录'}`,
+    `- 提交结果：${progress.commitSummary || '未执行或无变更'}`,
+    `- 最后阶段：${progress.stage}`,
+    `- 开始时间：${new Date(progress.startedAt).toISOString()}`,
+    `- 结束时间：${new Date(progress.updatedAt).toISOString()}`,
+    ...(progress.warnings.length ? ['', '### 提示', '', ...progress.warnings.map((warning) => `- ${warning}`)] : ['', '### 提示', '', '- 无']),
+    '',
+    '## 原始需求',
+    '',
+    task.prompt.trim() || '未提供原始需求。',
+    ...(task.note?.trim() ? ['', '## 备注', '', task.note.trim()] : []),
+    ...(turns.length ? ['', '## 会话上下文', '', ...turns] : []),
+    '',
+    '---',
+    '该摘要由 ConeCode 在任务结束时生成，可在待审核任务和群聊中查看。',
+  ].join('\n');
 }
 
 export interface TaskWorkflowModel {
@@ -252,6 +351,7 @@ export interface TaskWorkflowCallbacks {
   onProgress: (progress: TaskRunProgress) => void;
   onStatusChange: (taskId: string, status: TaskStatus) => void;
   onAppendNote: (taskId: string, body: string) => void;
+  onCompletion?: (input: { taskId: string; progress: TaskRunProgress; status: TaskStatus; outcome: string }) => unknown | Promise<unknown>;
   now?: () => number;
 }
 
@@ -289,6 +389,14 @@ export async function runTaskAutoWorkflow(
     warnings,
     startedAt,
     updatedAt: startedAt,
+  };
+
+  const notifyCompletion = async (status: TaskStatus, outcome: string) => {
+    try {
+      await callbacks.onCompletion?.({ taskId: task.id, progress, status, outcome });
+    } catch {
+      // Handoff publishing is best-effort and must not change the workflow result.
+    }
   };
 
   const emit = (patch: Partial<TaskRunProgress>) => {
@@ -391,11 +499,12 @@ export async function runTaskAutoWorkflow(
 
     let conversationId: string | null = null;
     if (deps.newConversation) {
-      try {
-        conversationId = await deps.newConversation(model.providerId, model.id, deps.rootPath || null);
-      } catch {
-        conversationId = null;
-      }
+      // Keep the AI session inside the isolated task folder when one was
+      // created. Falling back to the workspace root preserves the existing
+      // behavior when folder creation is disabled or unavailable. If creating
+      // the dedicated session fails, stop here instead of sending the task to
+      // whatever conversation happens to be active in the UI.
+      conversationId = await deps.newConversation(model.providerId, model.id, folderPath || deps.rootPath || null);
     }
     emit({ stage: 'running', conversationId, detail: folderPath ? `AI 正在「${folderPath}」及关联模块中执行任务…` : 'AI 正在执行任务…' });
 
@@ -414,6 +523,7 @@ export async function runTaskAutoWorkflow(
       callbacks.onAppendNote(task.id, formatRunNote(progress, summary, clock()));
       emit({ stage: 'error', commitSummary: '执行报错，未自动提交', detail: summary });
       try { await deps.pushRemoteBoard(); } catch { /* best-effort */ }
+      await notifyCompletion('doing', summary);
       return { ok: false, progress };
     }
 
@@ -475,12 +585,14 @@ export async function runTaskAutoWorkflow(
       ? `执行完成（有 ${warnings.length} 项提示）：${commitSummary}`
       : `执行完成：${commitSummary}${completionNote}`;
     emit({ stage: 'done', commitSummary, detail: doneDetail });
+    await notifyCompletion(completionTarget || 'doing', doneDetail);
     return { ok: true, progress };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const detail = `流水线中断：${message}`;
     callbacks.onAppendNote(task.id, formatRunNote(progress, detail, clock()));
     emit({ stage: 'error', detail });
+    await notifyCompletion('doing', detail);
     return { ok: false, progress };
   }
 }

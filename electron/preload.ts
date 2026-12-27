@@ -173,6 +173,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('github-reply:post', options),
     checkPrs: (options: { repo: string; token?: string; limit?: number }) =>
       ipcRenderer.invoke('github-reply:check-prs', options),
+    mergePr: (options: { repo: string; token?: string; number: number; method?: 'merge' | 'squash' | 'rebase'; sha?: string }) =>
+      ipcRenderer.invoke('github-reply:merge-pr', options),
     pullTasks: (options: { repo: string; token?: string; labels?: string[]; assignee?: string; includePrs?: boolean; limit?: number }) =>
       ipcRenderer.invoke('github-reply:pull-tasks', options),
   },

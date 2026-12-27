@@ -253,6 +253,8 @@ button:disabled { cursor: not-allowed; }
 .notice.error { background: var(--error-bg); color: var(--error); border: 1px solid var(--error-border); }
 .notice.info { background: var(--accent-soft); color: var(--text-primary); border: 1px solid var(--accent-border); }
 .panel > .notice { margin-bottom: 14px; }
+.join-invite-box { margin-bottom: 16px; }
+.join-invite-box .notice { margin-bottom: 10px; }
 .panel-actions { display: flex; flex-direction: column; gap: 8px; }
 
 /* Provider sign-in */

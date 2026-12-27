@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
-import { AtSign, CheckSquare, Cpu, Megaphone, Package, Send, X } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { AtSign, Check, CheckSquare, Copy, Cpu, Megaphone, Package, Search, Send, X } from 'lucide-react';
 import type { CloudWorkspace, GroupMessage, GroupResourceRef, GroupSharedModel, GroupSharedSkill } from './enterpriseStore';
 import { GroupAvatar, MemberAvatar } from './groupUi';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/spinner';
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
@@ -52,7 +53,37 @@ export default function GroupChatPanel({
   const [asTask, setAsTask] = useState(false);
   const [openMenu, setOpenMenu] = useState<MenuKind | null>(null);
   const [sending, setSending] = useState(false);
+  const [messageQuery, setMessageQuery] = useState('');
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  const filteredMessages = useMemo(() => {
+    const query = messageQuery.trim().toLowerCase();
+    if (!query) return messages;
+    return messages.filter((message) => `${message.senderName} ${message.body} ${message.resourceRef?.name || ''}`.toLowerCase().includes(query));
+  }, [messageQuery, messages]);
+
+  const copyMessage = async (message: GroupMessage) => {
+    const text = message.resourceRef ? `${message.body}\n引用资源：${message.resourceRef.name}` : message.body;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const helper = document.createElement('textarea');
+        helper.value = text;
+        helper.style.position = 'fixed';
+        helper.style.opacity = '0';
+        document.body.appendChild(helper);
+        helper.select();
+        document.execCommand('copy');
+        helper.remove();
+      }
+      setCopiedMessageId(message.id);
+      window.setTimeout(() => setCopiedMessageId((current) => current === message.id ? null : current), 1600);
+    } catch {
+      setCopiedMessageId(null);
+    }
+  };
 
   const submit = async () => {
     const body = draft.trim();
@@ -108,6 +139,25 @@ export default function GroupChatPanel({
         </div>
       )}
 
+      <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-5 py-2.5 sm:px-6">
+        <div className="relative min-w-0 flex-1 sm:max-w-[360px]">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <Input
+            value={messageQuery}
+            onChange={(event) => setMessageQuery(event.target.value)}
+            placeholder="搜索群聊消息"
+            aria-label="搜索群聊消息"
+            className="h-8 border-border bg-[var(--bg-0)] pl-9 pr-8 text-[13px]"
+          />
+          {messageQuery && (
+            <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground" aria-label="清空消息搜索" onClick={() => setMessageQuery('')}>
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
+        {messageQuery && <span className="shrink-0 text-[12px] text-muted-foreground">{filteredMessages.length} 条结果</span>}
+      </div>
+
       <div className="min-h-0 flex-1">
         <MessageScrollerProvider autoScroll defaultScrollPosition="end">
           <MessageScroller>
@@ -123,7 +173,16 @@ export default function GroupChatPanel({
                       </EmptyHeader>
                     </Empty>
                   </div>
-                ) : messages.map((message, index) => {
+                ) : filteredMessages.length === 0 ? (
+                  <div className="flex min-h-[320px] flex-1 items-center justify-center">
+                    <Empty className="max-w-md">
+                      <EmptyHeader>
+                        <EmptyTitle className="text-[18px]">没有匹配的消息</EmptyTitle>
+                        <EmptyDescription>换一个关键词，或清空搜索继续查看群聊。</EmptyDescription>
+                      </EmptyHeader>
+                    </Empty>
+                  </div>
+                ) : filteredMessages.map((message) => {
                   if (message.kind === 'system') {
                     return (
                       <MessageScrollerItem key={message.id}>
@@ -152,11 +211,24 @@ export default function GroupChatPanel({
                               </AttachmentContent>
                             </Attachment>
                           )}
-                          <Bubble variant={own ? 'default' : 'secondary'} align={own ? 'end' : 'start'}>
-                            <BubbleContent className={cn('whitespace-pre-wrap', message.kind === 'task' && 'border border-[var(--accent-border)]')}>
-                              {message.body}
-                            </BubbleContent>
-                          </Bubble>
+                          <div className="group/message flex max-w-full items-center gap-1">
+                            <Bubble variant={own ? 'default' : 'secondary'} align={own ? 'end' : 'start'}>
+                              <BubbleContent className={cn('whitespace-pre-wrap', message.kind === 'task' && 'border border-[var(--accent-border)]')}>
+                                {message.body}
+                              </BubbleContent>
+                            </Bubble>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              className="size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/message:opacity-100 focus-visible:opacity-100"
+                              aria-label={copiedMessageId === message.id ? '已复制消息' : '复制消息'}
+                              title={copiedMessageId === message.id ? '已复制' : '复制消息'}
+                              onClick={() => void copyMessage(message)}
+                            >
+                              {copiedMessageId === message.id ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+                            </Button>
+                          </div>
                           {message.kind === 'task' && message.taskId && (
                             <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => onOpenTask(message.taskId!)}>
                               <CheckSquare data-icon="inline-start" />

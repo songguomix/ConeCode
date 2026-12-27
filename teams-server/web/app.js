@@ -43,6 +43,10 @@
     authAccountId: '',
     authError: '',
     authInfo: '',
+    joinInvite: null,
+    joinInviteBusy: false,
+    joinInviteError: '',
+    joinInviteResult: '',
     authorizing: false,
     authorizeError: '',
     oauthProviders: { google: false, github: false },
@@ -66,6 +70,14 @@
   }
   function safeRemove(key) {
     try { window.localStorage.removeItem(key); } catch {}
+  }
+
+  function readJoinInvite() {
+    if (window.location.pathname !== '/join') return null;
+    const params = new URLSearchParams(window.location.search);
+    const token = String(params.get('token') || '').trim();
+    if (!token) return null;
+    return { workspaceId: String(params.get('workspaceId') || '').trim(), token };
   }
 
   function esc(value) {
@@ -146,6 +158,27 @@
       renderAuth('auth-email');
     }
     return { ok: res.ok, status: res.status, data };
+  }
+
+  async function submitJoinInvite() {
+    if (!state.user || !state.joinInvite || state.joinInviteBusy || state.joinInviteResult) return;
+    state.joinInviteBusy = true;
+    state.joinInviteError = '';
+    renderAccount();
+    try {
+      const res = await api('/api/groups/join-qr', 'POST', { token: state.joinInvite.token });
+      if (!res.ok || !res.data.ok) throw new Error(res.data.error || '入群申请提交失败');
+      state.joinInviteResult = res.data.message || '入群申请已提交，等待群主或管理员审核';
+      state.joinInvite = null;
+      state.joinInviteBusy = false;
+      renderAccount();
+      toast(state.joinInviteResult);
+    } catch (err) {
+      state.joinInviteBusy = false;
+      state.joinInviteError = err?.message || '入群申请提交失败';
+      if (!state.user) return;
+      renderAccount();
+    }
   }
 
   function updateChrome() {
@@ -370,7 +403,10 @@
         <div class="panel-security-note">${ICONS.shield}<span>${isReg ? '账号 ID 与邮箱均可用于邀请你加入团队' : '首次使用？点击上方「注册账号」并填写账号 ID'}</span></div>`;
     }
 
-    panel.innerHTML = `${desktopBannerHtml()}${bodyHtml}${!passwordStep && !codeStep ? oauthButtonsHtml() : ''}`;
+    const joinInviteNotice = state.joinInvite
+      ? noticeHtml('info', '已识别二维码入群链接。登录后会提交入群申请，必须经过群主或管理员审核。')
+      : '';
+    panel.innerHTML = `${desktopBannerHtml()}${joinInviteNotice}${bodyHtml}${!passwordStep && !codeStep ? oauthButtonsHtml() : ''}`;
     document.getElementById('auth-form')?.addEventListener('submit', onAuthSubmit);
     if (state.authCodeSent && !passwordStep) startCooldownTicker();
     focusField(focusId);
@@ -386,6 +422,13 @@
     const isAdmin = user.role === 'admin';
     const sourceLabels = { email: '邮箱', google: 'Google', github: 'GitHub' };
     const sourceLabel = sourceLabels[user.registrationSource] || '邮箱';
+    const joinInviteHtml = state.joinInvite
+      ? `<div class="join-invite-box">
+          ${noticeHtml('info', '登录已完成，点击下方提交二维码入群申请。申请通过前不会加入群聊。')}
+          ${noticeHtml('error', state.joinInviteError)}
+          <button type="button" class="btn btn-primary btn-block" data-action="submit-join-invite"${state.joinInviteBusy ? ' disabled' : ''}>${state.joinInviteBusy ? busyLabel('正在提交申请…') : '提交入群申请'}</button>
+        </div>`
+      : noticeHtml('info', state.joinInviteResult);
     const metaRows = desktopReq
       ? `<div class="meta-row"><span class="meta-key">账号状态</span><span class="meta-value status-ok">${ICONS.checkCircle}已验证</span></div>
          <div class="meta-row"><span class="meta-key">桌面端授权</span><span class="meta-value">${state.authorizing ? '正在跳转…' : (state.authorizeError ? '需要处理' : '等待确认')}</span></div>`
@@ -406,6 +449,7 @@
         <h1>${desktopReq ? '完成桌面端授权' : '账号已就绪'}</h1>
         <p class="panel-sub">${desktopReq ? '授权完成后会自动回到桌面软件，无需在此页面继续操作。' : '当前浏览器已登录。桌面端授权请在 ConeCode 桌面软件中发起。'}</p>
       </div>
+      ${joinInviteHtml}
       <div class="account-profile">
         <span class="avatar" aria-hidden="true">${esc(initials(user.name))}</span>
         <div class="account-profile-info">
@@ -596,6 +640,7 @@
         const passwordWasSet = state.authPasswordSetup;
         resetAuthFlow(true);
         renderAccount();
+        void submitJoinInvite();
         toast(passwordWasSet ? `账号已创建，欢迎加入，${res.data.user?.name || ''}` : `欢迎回来，${res.data.user?.name || ''}`);
       } catch (err) {
         if (seq !== authRequestSeq) return;
@@ -841,6 +886,9 @@
         state.settingsInfo = '';
         renderSettings();
         break;
+      case 'submit-join-invite':
+        void submitJoinInvite();
+        break;
       case 'account-back':
         state.settingsError = '';
         state.settingsInfo = '';
@@ -895,6 +943,7 @@
     applyTheme();
     loadSavedSession();
     mountFrame();
+    state.joinInvite = readJoinInvite();
 
     const oauthResult = consumeOAuthQuery();
     void loadOAuthProviders();
@@ -906,6 +955,7 @@
         if (me.ok) {
           state.user = me.data.user || null;
           renderAccount();
+          void submitJoinInvite();
           toast(`欢迎回来，${state.user?.name || ''}`);
           return;
         }
@@ -925,6 +975,7 @@
           if (me.ok) {
             state.user = me.data.user || null;
             renderAccount();
+            void submitJoinInvite();
             void checkHealth();
             return;
           }
@@ -943,6 +994,7 @@
         state.user = me.data.user || state.user;
         saveSession(state.token, state.user);
         renderAccount();
+        void submitJoinInvite();
         return;
       }
       if (!state.token) return; // 401 handler already switched to auth view.

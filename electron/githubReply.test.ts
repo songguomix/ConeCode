@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { checkPullRequests, getReplyThread, listReplyThreads, postReply, pullBotTasks, statusMessage, summarizeCheckRuns } from './githubReply';
+import { checkPullRequests, getReplyThread, listReplyThreads, mergePullRequest, postReply, pullBotTasks, statusMessage, summarizeCheckRuns } from './githubReply';
 
 type ReplyInit = { method?: string; headers?: Record<string, string>; body?: string };
 
@@ -157,6 +157,27 @@ describe('GitHub reply posting', () => {
 });
 
 describe('GitHub Bot PR checks and task pull', () => {
+  it('merges a pull request with the selected method and head SHA', async () => {
+    const request = vi.fn(async (_url: string, _init?: ReplyInit) =>
+      response(200, { merged: true, sha: 'merge-sha', message: 'Pull Request successfully merged' })
+    );
+    const result = await mergePullRequest({ repo: 'acme/widgets', token: 't', number: 11, method: 'squash', sha: 'head-sha' }, request);
+    expect(result).toMatchObject({ ok: true, merged: true, sha: 'merge-sha' });
+    expect(request.mock.calls[0][0]).toContain('/repos/acme/widgets/pulls/11/merge');
+    expect(request.mock.calls[0][1]?.method).toBe('PUT');
+    expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toEqual({ merge_method: 'squash', sha: 'head-sha' });
+  });
+
+  it('requires a token and surfaces GitHub merge failures without calling twice', async () => {
+    const request = vi.fn(async () => response(409, { message: 'Merge conflict' }));
+    const missing = await mergePullRequest({ repo: 'acme/widgets', number: 11 }, request);
+    expect(missing.ok).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+    const failed = await mergePullRequest({ repo: 'acme/widgets', token: 't', number: 11 }, request);
+    expect(failed.ok).toBe(false);
+    expect(failed.message).toContain('Merge conflict');
+  });
+
   it('summarizes check runs by failure, pending and passing conclusions', () => {
     expect(summarizeCheckRuns({ check_runs: [
       { name: 'build', status: 'completed', conclusion: 'success' },

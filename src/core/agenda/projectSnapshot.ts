@@ -161,10 +161,14 @@ export async function readProjectSnapshot(
   const normalizedRoot = rootTrimmed.split(/[\\/]/).filter(Boolean).pop() ?? 'project';
 
   const walk = async (dirPath: string, depth: number, prefix: string): Promise<void> => {
-    if (dirsVisited >= maxDirs || entries >= maxEntries) {
+    if (dirsVisited >= maxDirs) {
       truncated = true;
       return;
     }
+    // Reserve the directory slot before awaiting IPC. Without this reservation
+    // concurrent child walks could all observe the same counter and exceed the
+    // configured bound.
+    dirsVisited += 1;
     let listing: SnapshotDirEntry[];
     try {
       listing = await fs.readDir(dirPath);
@@ -172,7 +176,10 @@ export async function readProjectSnapshot(
       if (notes.length < 5) notes.push(`unreadable:${prefix || '.'}`);
       return;
     }
-    dirsVisited += 1;
+    if (entries >= maxEntries) {
+      truncated = true;
+      return;
+    }
     const sorted = [...listing]
       .filter((entry) => entry && typeof entry.name === 'string' && !IGNORED_NAMES.has(entry.name))
       .sort((a, b) => {
@@ -182,10 +189,11 @@ export async function readProjectSnapshot(
         return a.name.localeCompare(b.name);
       });
 
+    const childDirs: Array<{ path: string; depth: number; prefix: string }> = [];
     for (const entry of sorted) {
       if (entries >= maxEntries) {
         truncated = true;
-        return;
+        break;
       }
       const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
       const entryPath = entry.path ?? fs.join(dirPath, entry.name);
@@ -197,7 +205,7 @@ export async function readProjectSnapshot(
         }
         tree.push(`${relative}/`);
         entries += 1;
-        await walk(entryPath, depth + 1, relative);
+        childDirs.push({ path: entryPath, depth: depth + 1, prefix: relative });
       } else {
         tree.push(relative);
         files.push(relative);
@@ -205,38 +213,38 @@ export async function readProjectSnapshot(
         if (depth === 0) rootFiles.push({ name: entry.name, path: entryPath });
       }
     }
+    // Directory reads are independent. Run them together to keep a large
+    // project snapshot bounded while avoiding the old depth-first network of
+    // sequential IPC calls.
+    await Promise.all(childDirs.map((child) => walk(child.path, child.depth, child.prefix)));
   };
 
   await walk(rootTrimmed, 0, '');
 
   const manifests: ProjectSnapshot['manifests'] = [];
   let readme: ProjectSnapshot['readme'] = null;
-  for (const file of rootFiles.slice(0, 120)) {
-    if (MANIFEST_NAMES.has(file.name)) {
-      detectManifestStack(file.name, stack);
-      let raw: string | null = null;
-      try {
-        raw = await fs.readFile(file.path);
-      } catch {
-        if (notes.length < 5) notes.push(`unreadable:${file.name}`);
-      }
-      if (typeof raw === 'string' && raw.trim()) {
-        const clipped = clip(raw, file.name === 'AGENTS.md' ? 2000 : maxManifestChars);
-        if (file.name === 'package.json') detectPackageDependencies(raw, stack);
-        manifests.push({ name: file.name, content: clipped.content });
-      }
-    } else if (!readme && README_NAMES.has(file.name)) {
-      let raw: string | null = null;
-      try {
-        raw = await fs.readFile(file.path);
-      } catch {
-        if (notes.length < 5) notes.push(`unreadable:${file.name}`);
-      }
-      if (typeof raw === 'string' && raw.trim()) {
-        const clipped = clip(raw, maxReadmeChars);
-        readme = { name: file.name, content: clipped.content };
-      }
+  const rootFilesToRead = rootFiles.slice(0, 120);
+  const rootReads = await Promise.all(rootFilesToRead.map(async (file) => {
+    if (!MANIFEST_NAMES.has(file.name) && !README_NAMES.has(file.name)) return null;
+    detectManifestStack(file.name, stack);
+    let raw: string | null = null;
+    try {
+      raw = await fs.readFile(file.path);
+    } catch {
+      if (notes.length < 5) notes.push(`unreadable:${file.name}`);
     }
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    if (MANIFEST_NAMES.has(file.name)) {
+      const clipped = clip(raw, file.name === 'AGENTS.md' ? 2000 : maxManifestChars);
+      if (file.name === 'package.json') detectPackageDependencies(raw, stack);
+      return { kind: 'manifest' as const, name: file.name, content: clipped.content };
+    }
+    return { kind: 'readme' as const, name: file.name, content: clip(raw, maxReadmeChars).content };
+  }));
+  for (const result of rootReads) {
+    if (!result) continue;
+    if (result.kind === 'manifest') manifests.push({ name: result.name, content: result.content });
+    else if (!readme) readme = { name: result.name, content: result.content };
   }
 
   return {
@@ -244,7 +252,7 @@ export async function readProjectSnapshot(
     name: normalizedRoot,
     stack: [...stack].sort(),
     fileCount: files.length,
-    tree,
+    tree: [...tree].sort((a, b) => a.localeCompare(b)),
     manifests,
     readme,
     notes,

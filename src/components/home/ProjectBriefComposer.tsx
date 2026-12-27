@@ -7,7 +7,7 @@ export default function ProjectBriefComposer() {
   const { t, locale } = useLanguageStore();
   const model = useModelStore((s) => s.getSelectedModel());
   const rootPath = useWorkspaceStore((s) => s.rootPath);
-  const { idea, brief, prompt, generating, starting, projectContext, projectReadError, error, errorDetail, directory, setIdea, setPrompt, generate, start, cancel } = useProjectBriefStore();
+  const { idea, brief, prompt, generating, starting, projectContext, projectReadError, error, errorDetail, directory, generationProgress, setIdea, setPrompt, generate, start, cancel } = useProjectBriefStore();
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const outputRef = useRef<HTMLTextAreaElement>(null);
@@ -92,6 +92,28 @@ export default function ProjectBriefComposer() {
       {generating && (
         <div role="status" className="mt-3 flex items-center gap-2 text-xs text-[var(--text-secondary)]">
           <FiLoader size={13} className="animate-spin text-[var(--accent)] shrink-0" />{t('briefThinking')}
+        </div>
+      )}
+      {generationProgress && (generating || generationProgress.stage === 'done' || generationProgress.stage === 'error') && (
+        <div className="mt-3 rounded-lg border border-[var(--glass-border)] bg-[color-mix(in_srgb,var(--glass-surface)_70%,transparent)] px-3 py-2" aria-label={t(`briefProgress${generationProgress.stage[0].toUpperCase()}${generationProgress.stage.slice(1)}`)}>
+          <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+            <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+              {generating && <FiLoader size={11} className="animate-spin text-[var(--accent)] shrink-0" />}
+              <span className="truncate">{t(`briefProgress${generationProgress.stage[0].toUpperCase()}${generationProgress.stage.slice(1)}`)}</span>
+            </span>
+            <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">{generationProgress.percent}%</span>
+          </div>
+          <div
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={generationProgress.percent}
+            aria-valuetext={`${generationProgress.percent}%`}
+            className="h-1.5 overflow-hidden rounded-full bg-[var(--bg-3)]"
+          >
+            <div className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300" style={{ width: `${generationProgress.percent}%` }} />
+          </div>
+          <p className="m-0 mt-1.5 truncate text-[10px] text-[var(--text-muted)]">{generationProgress.detail}</p>
         </div>
       )}
       {brief && !generating && (

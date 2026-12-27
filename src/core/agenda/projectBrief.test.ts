@@ -3,7 +3,20 @@ import {
   BRIEF_CEILING_OUTPUT_TOKENS, BRIEF_FLOOR_OUTPUT_TOKENS, PROJECT_BRIEF_SYSTEM_PROMPT,
   EXISTING_PROJECT_ADDENDUM, briefFinishReason, briefHasText, briefMaxTokens, briefSystemPrompt,
   briefUserContent, parseProjectBrief, projectExecutionPrompt,
+  normalizePlainTextPrompt,
 } from './projectBrief';
+
+describe('normalizePlainTextPrompt', () => {
+  it('removes presentation-only Markdown while retaining the wording', () => {
+    const value = normalizePlainTextPrompt('# Title\n\n- Keep **the behavior**.\n\n```ts\nconst ok = true\n```');
+    expect(value).toContain('Title');
+    expect(value).toContain('Keep the behavior.');
+    expect(value).toContain('const ok = true');
+    expect(value).not.toMatch(/^\s*#/m);
+    expect(value).not.toMatch(/^\s*[-*+]\s/m);
+    expect(value).not.toContain('```');
+  });
+});
 
 describe('parseProjectBrief', () => {
   it('parses a clean JSON object', () => {

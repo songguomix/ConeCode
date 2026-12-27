@@ -261,10 +261,12 @@ function ChatView() {
         {isNewChat ? (
           <NewChatHero />
         ) : (
-          <div className={`${viewMode === 'work' && messages.length === 0 ? 'h-full max-w-[1560px] px-4 pt-0 sm:px-5' : 'max-w-[900px] px-4 sm:px-6'} mx-auto w-full`}>
-            {/* Nothing said yet — in Work mode, show the agent's own
-                reading of the workspace and offer concrete work to start. */}
-            {messages.length === 0 && (viewMode === 'work' ? <EnterpriseDashboard /> : <AgentHome />)}
+          <div className={`${viewMode === 'work' && messages.length === 0 ? 'work-home-frame h-full max-w-[1560px] px-4 pt-3 pb-3 sm:px-5' : 'max-w-[900px] px-4 sm:px-6'} mx-auto w-full`}>
+            {/* Keep the empty Work view inside the same app surface instead of
+                letting the dashboard look like a separate page. */}
+            {messages.length === 0 && (viewMode === 'work'
+              ? <div className="work-home-surface"><EnterpriseDashboard /></div>
+              : <AgentHome />)}
 
         {hasMoreAbove && (
           <div ref={topSentinelRef} className="py-2 text-center text-[11px] text-[var(--text-muted)]">

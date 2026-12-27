@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Cpu, Package, Pencil, Plus, Settings2, Trash2 } from 'lucide-react';
+import { Check, Cpu, Package, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react';
 import type { CloudWorkspace, GroupSharedModel, GroupSharedSkill } from './enterpriseStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,6 +19,7 @@ interface ModelDraft {
   provider: string;
   model: string;
   endpoint: string;
+  enabled: boolean;
   assignedUserIds: string[];
 }
 
@@ -30,7 +31,7 @@ interface SkillDraft {
   assignedUserIds: string[];
 }
 
-const EMPTY_MODEL: ModelDraft = { name: '', provider: '', model: '', endpoint: '', assignedUserIds: [] };
+const EMPTY_MODEL: ModelDraft = { name: '', provider: '', model: '', endpoint: '', enabled: true, assignedUserIds: [] };
 const EMPTY_SKILL: SkillDraft = { name: '', description: '', content: '', assignedUserIds: [] };
 
 interface GroupResourcesPanelProps {
@@ -59,6 +60,8 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
   const [skillDraft, setSkillDraft] = useState<SkillDraft>(EMPTY_SKILL);
   const [saving, setSaving] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const [pendingRemoval, setPendingRemoval] = useState<{ id: string; name: string } | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
   const items = kind === 'model' ? models : skills;
   const noun = kind === 'model' ? '共享模型' : '共享 Skill';
@@ -112,6 +115,19 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
     else setSkillDraft((d) => ({ ...d, assignedUserIds: ids }));
   };
 
+  const confirmRemoval = async () => {
+    if (!pendingRemoval || removingId) return;
+    const { id } = pendingRemoval;
+    setRemovingId(id);
+    try {
+      if (kind === 'model') await props.onRemoveModel(id);
+      else await props.onRemoveSkill(id);
+      setPendingRemoval(null);
+    } finally {
+      setRemovingId(null);
+    }
+  };
+
   return (
     <section className="mx-auto w-full max-w-[1180px] px-6 py-6" aria-label={kind === 'model' ? '群共享模型' : '群共享 Skill'}>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -162,6 +178,7 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="truncate text-[16px] font-semibold text-foreground">{model.name}</h3>
+                  {!model.enabled && <Badge variant="outline">已停用</Badge>}
                   {model.assignedUserIds.length > 0 && (
                     <Badge variant="secondary">{scopeLabel(model.assignedUserIds)}</Badge>
                   )}
@@ -179,23 +196,31 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                       aria-label={`编辑共享模型 ${model.name}`}
                       title="编辑"
                       onClick={() => {
-                        setModelDraft({ id: model.id, name: model.name, provider: model.provider, model: model.model, endpoint: model.endpoint || '', assignedUserIds: model.assignedUserIds || [] });
+                        setModelDraft({ id: model.id, name: model.name, provider: model.provider, model: model.model, endpoint: model.endpoint || '', enabled: model.enabled !== false, assignedUserIds: model.assignedUserIds || [] });
                         setEditorOpen(true);
                       }}
                     >
                       <Pencil />
                     </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`移除共享模型 ${model.name}`}
-                      title="从群内移除"
-                      className="text-muted-foreground hover:text-[var(--error)]"
-                      onClick={() => void props.onRemoveModel(model.id)}
-                    >
-                      <Trash2 />
-                    </Button>
+                    {pendingRemoval?.id === model.id ? (
+                      <div className="flex items-center gap-1 rounded-lg bg-destructive/10 px-1.5 py-1">
+                        <span className="px-1 text-[11px] font-medium text-destructive">确认移除？</span>
+                        <Button type="button" variant="ghost" size="icon-xs" disabled={removingId === model.id} aria-label={`确认移除共享模型 ${model.name}`} title="确认移除" className="text-destructive hover:bg-destructive/10" onClick={() => void confirmRemoval()}><Check /></Button>
+                        <Button type="button" variant="ghost" size="icon-xs" disabled={removingId === model.id} aria-label="取消移除" title="取消" onClick={() => setPendingRemoval(null)}><X /></Button>
+                      </div>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`移除共享模型 ${model.name}`}
+                        title="从群内移除"
+                        className="text-muted-foreground hover:text-[var(--error)]"
+                        onClick={() => setPendingRemoval({ id: model.id, name: model.name })}
+                      >
+                        <Trash2 />
+                      </Button>
+                    )}
                   </>
                 )}
               </div>
@@ -249,17 +274,25 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                       >
                         <Pencil />
                       </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`移除共享 Skill ${skill.name}`}
-                        title="从群内移除"
-                        className="text-muted-foreground hover:text-[var(--error)]"
-                        onClick={() => void props.onRemoveSkill(skill.id)}
-                      >
-                        <Trash2 />
-                      </Button>
+                      {pendingRemoval?.id === skill.id ? (
+                        <div className="flex items-center gap-1 rounded-lg bg-destructive/10 px-1.5 py-1">
+                          <span className="px-1 text-[11px] font-medium text-destructive">确认移除？</span>
+                          <Button type="button" variant="ghost" size="icon-xs" disabled={removingId === skill.id} aria-label={`确认移除共享 Skill ${skill.name}`} title="确认移除" className="text-destructive hover:bg-destructive/10" onClick={() => void confirmRemoval()}><Check /></Button>
+                          <Button type="button" variant="ghost" size="icon-xs" disabled={removingId === skill.id} aria-label="取消移除" title="取消" onClick={() => setPendingRemoval(null)}><X /></Button>
+                        </div>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`移除共享 Skill ${skill.name}`}
+                          title="从群内移除"
+                          className="text-muted-foreground hover:text-[var(--error)]"
+                          onClick={() => setPendingRemoval({ id: skill.id, name: skill.name })}
+                        >
+                          <Trash2 />
+                        </Button>
+                      )}
                     </>
                   )}
                 </div>
@@ -309,6 +342,19 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                       <FieldLabel htmlFor="gm-endpoint">API 地址（可选）</FieldLabel>
                       <Input id="gm-endpoint" className="h-11 text-[15px]" value={modelDraft.endpoint} onChange={(e) => setModelDraft({ ...modelDraft, endpoint: e.target.value })} placeholder="默认使用 Provider 地址" />
                     </Field>
+                    <label htmlFor="gm-enabled" className="flex cursor-pointer items-center gap-3 rounded-lg border border-border bg-muted/30 px-3.5 py-3">
+                      <input
+                        id="gm-enabled"
+                        type="checkbox"
+                        checked={modelDraft.enabled}
+                        onChange={(event) => setModelDraft({ ...modelDraft, enabled: event.target.checked })}
+                        className="size-4 accent-[var(--accent)]"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-[14px] font-medium text-foreground">启用共享模型</span>
+                        <span className="block text-[12px] leading-relaxed text-muted-foreground">停用后会从成员的模型选择器中隐藏，管理员仍可在这里重新启用。</span>
+                      </span>
+                    </label>
                   </>
                 ) : (
                   <>

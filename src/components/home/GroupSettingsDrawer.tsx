@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Cpu, Package, Plus, Search, ShieldCheck, Trash2, Users, X } from 'lucide-react';
-import type { CloudWorkspace } from './enterpriseStore';
+import { Check, Cpu, Package, Plus, RefreshCw, Search, ShieldCheck, Trash2, UserCheck, Users, X } from 'lucide-react';
+import type { CloudWorkspace, GroupJoinRequest } from './enterpriseStore';
 import { GroupAvatar, MemberAvatar } from './groupUi';
 import { GROUP_ROLE_OPTIONS, groupMemberRole, groupRoleBadgeLabel, parseGroupRoleInput, resolveGroupRoleTarget } from './teamPermissions';
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Spinner } from '@/components/ui/spinner';
+import { qrSvg } from '../../core/remote/qr';
 
 interface GroupSettingsDrawerProps {
   open: boolean;
@@ -26,6 +27,13 @@ interface GroupSettingsDrawerProps {
   onClose: () => void;
   onSaveProfile: (name: string, announcement: string) => Promise<void>;
   onInvite: (value: string) => Promise<void>;
+  joinQr?: { joinUrl: string; expiresAt: number };
+  joinQrBusy?: boolean;
+  onCreateJoinQr?: () => Promise<void>;
+  joinRequests: GroupJoinRequest[];
+  joinRequestsBusy: boolean;
+  onRefreshJoinRequests: () => Promise<void>;
+  onReviewJoinRequest: (requestId: string, decision: 'approve' | 'reject') => Promise<void>;
   onRemoveMember: (memberId: string) => Promise<void>;
   onChangeRole: (memberId: string, role: 'admin' | 'member') => Promise<void>;
   onOpenTab: (tab: 'chat' | 'tasks' | 'models' | 'skills') => void;
@@ -43,16 +51,26 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
   const [roleError, setRoleError] = useState('');
   const [roleBusyId, setRoleBusyId] = useState<string | null>(null);
   const [memberSearch, setMemberSearch] = useState('');
+  const [pendingRemovalMember, setPendingRemovalMember] = useState<string | null>(null);
+  const [joinRequestBusyId, setJoinRequestBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setName(group.name);
     setAnnouncement(group.announcement || '');
     setMemberSearch('');
+    setPendingRemovalMember(null);
   }, [open, group.id, group.name, group.announcement]);
 
-  const members = group.members || [];
-  const memberCount = group.memberIds?.length || members.length || 1;
+  const members = useMemo(() => {
+    const base = group.members?.length ? [...group.members] : [];
+    if (group.ownerId && !base.some((member) => member.id === group.ownerId)) {
+      base.unshift({ id: group.ownerId, name: group.owner });
+    }
+    if (!base.length) base.push({ id: group.ownerId || 'owner', name: group.owner });
+    return base;
+  }, [group.members, group.ownerId, group.owner]);
+  const memberCount = Math.max(group.memberIds?.length || 0, members.length, 1);
   const visibleMembers = useMemo(() => {
     const query = memberSearch.trim().toLowerCase();
     if (!query) return members;
@@ -60,6 +78,17 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
   }, [memberSearch, members]);
   const canInvite = props.remoteConnected ? inviteValue.trim().length >= 3 : inviteValue.trim().length > 0;
   const profileDirty = name.trim() !== group.name || announcement.trim() !== (group.announcement || '');
+  const joinRequestMethodLabel = (request: GroupJoinRequest) => request.method === 'qr' ? '二维码' : request.method === 'email' ? '邮箱' : '账号 ID';
+
+  const reviewJoinRequest = async (request: GroupJoinRequest, decision: 'approve' | 'reject') => {
+    if (joinRequestBusyId) return;
+    setJoinRequestBusyId(request.id);
+    try {
+      await props.onReviewJoinRequest(request.id, decision);
+    } finally {
+      setJoinRequestBusyId(null);
+    }
+  };
 
   const submitInvite = async () => {
     if (!canInvite || inviting) return;
@@ -87,11 +116,12 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
     }
   };
 
-  const handleRemoveMember = async (memberId: string) => {
+  const confirmRemoveMember = async (memberId: string) => {
     if (roleBusyId) return;
     setRoleBusyId(memberId);
     try {
       await props.onRemoveMember(memberId);
+      setPendingRemovalMember(null);
     } catch {
       // Parent notifies on failure.
     } finally {
@@ -219,7 +249,83 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                   邀请
                 </Button>
               </div>
+              {!!group.invitedCount && group.invitedCount > 0 && (
+                <div className="mt-2 flex items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-[12px] text-muted-foreground" role="status">
+                  <Users className="size-3.5" />
+                  <span>有 {group.invitedCount} 个未注册邀请，注册后仍需审核通过</span>
+                </div>
+              )}
             </Field>
+
+            {props.remoteConnected && canManage && props.onCreateJoinQr && (
+              <section aria-label="二维码入群" className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="m-0 text-[15px] font-semibold text-foreground">二维码入群</h3>
+                    <p className="mt-1 text-[12px] text-muted-foreground">扫码后提交申请，必须经过群主或管理员审核。</p>
+                  </div>
+                  <Button type="button" variant="outline" size="sm" disabled={props.joinQrBusy} onClick={() => void props.onCreateJoinQr!()}>
+                    {props.joinQrBusy && <Spinner data-icon="inline-start" />}
+                    {props.joinQr ? '刷新二维码' : '生成二维码'}
+                  </Button>
+                </div>
+                {props.joinQr && (
+                  <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border bg-background p-3">
+                    <div className="size-32 shrink-0 overflow-hidden rounded-md bg-white p-1" aria-label="群聊入群二维码" dangerouslySetInnerHTML={{ __html: qrSvg(props.joinQr.joinUrl) }} />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <p className="m-0 break-all text-[11px] leading-relaxed text-muted-foreground">{props.joinQr.joinUrl}</p>
+                      <Button type="button" variant="outline" size="sm" onClick={() => { void navigator.clipboard?.writeText(props.joinQr!.joinUrl); }}>复制入群链接</Button>
+                      <p className="m-0 text-[11px] text-muted-foreground">有效期 {new Date(props.joinQr.expiresAt).toLocaleString()}</p>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {props.remoteConnected && canManage && (
+              <section aria-label="待审核入群申请" className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <UserCheck className="size-4 text-muted-foreground" />
+                    <h3 className="m-0 text-[15px] font-semibold text-foreground">入群申请</h3>
+                    {(group.pendingJoinCount || props.joinRequests.length) > 0 && (
+                      <Badge variant="secondary">{group.pendingJoinCount || props.joinRequests.length}</Badge>
+                    )}
+                  </div>
+                  <Button type="button" variant="ghost" size="sm" disabled={props.joinRequestsBusy} onClick={() => void props.onRefreshJoinRequests()}>
+                    <RefreshCw className={props.joinRequestsBusy ? 'animate-spin' : ''} data-icon="inline-start" />刷新
+                  </Button>
+                </div>
+                {props.joinRequestsBusy && props.joinRequests.length === 0 ? (
+                  <div className="py-3 text-center text-[12px] text-muted-foreground">正在加载申请…</div>
+                ) : props.joinRequests.length === 0 ? (
+                  <div className="rounded-lg bg-background/60 px-3 py-4 text-center text-[12px] text-muted-foreground">暂无待审核申请</div>
+                ) : (
+                  <div className="space-y-2">
+                    {props.joinRequests.map((request) => (
+                      <div key={request.id} className="rounded-lg border border-border bg-background px-3 py-2.5">
+                        <div className="flex flex-wrap items-start gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13px] font-medium text-foreground">{request.requesterName || request.requesterEmail || request.requesterAccountId || '待确认成员'}</div>
+                            <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                              {joinRequestMethodLabel(request)}{request.identifier ? ` · ${request.identifier}` : ''}
+                              {request.requesterEmail && request.requesterEmail !== request.identifier ? ` · ${request.requesterEmail}` : ''}
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <Button type="button" size="sm" disabled={!!joinRequestBusyId} onClick={() => void reviewJoinRequest(request, 'approve')}>
+                              {joinRequestBusyId === request.id && <Spinner data-icon="inline-start" />}通过
+                            </Button>
+                            <Button type="button" variant="outline" size="sm" disabled={!!joinRequestBusyId} onClick={() => void reviewJoinRequest(request, 'reject')}>拒绝</Button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">二维码、邮箱和账号 ID 入群都需要群主或管理员审核。</p>
+              </section>
+            )}
 
             <Separator />
 
@@ -247,7 +353,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                 </div>
               )}
 
-              {canManage && (
+              {isOwner && (
                 <form
                   className="mb-5 space-y-3 rounded-xl border border-border bg-muted/40 p-3.5"
                   aria-label="直接分配团队角色"
@@ -299,7 +405,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                   </div>
                   {roleError && <p role="alert" className="m-0 text-[12px] text-[var(--error)]">{roleError}</p>}
                   <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">
-                    分管理员拥有与总管理员相同的功能：分配角色、移除成员、指派任务、免审核直达已完成。
+                    群主负责设置分管理员。群主和分管理员都可以审核入群申请、移除成员、指派任务和免审直达已完成。
                   </p>
                 </form>
               )}
@@ -318,7 +424,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                         )}
                       </div>
                       <Badge variant={role === 'owner' ? 'soft' : role === 'admin' ? 'secondary' : 'outline'}>{label}</Badge>
-                      {canManage && role !== 'owner' && (
+                      {isOwner && role !== 'owner' && (
                         <div className="flex items-center gap-1.5">
                           <Select
                             value={role === 'admin' ? 'admin' : 'member'}
@@ -337,18 +443,26 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                               </SelectGroup>
                             </SelectContent>
                           </Select>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            disabled={roleBusyId === member.id}
-                            className="text-muted-foreground hover:text-[var(--error)]"
-                            aria-label={`移除成员 ${member.name}`}
-                            title="移除团队成员"
-                            onClick={() => void handleRemoveMember(member.id)}
-                          >
-                            <Trash2 />
-                          </Button>
+                          {pendingRemovalMember === member.id ? (
+                            <div className="flex items-center gap-1 rounded-lg bg-destructive/10 px-1.5 py-1">
+                              <span className="px-1 text-[11px] font-medium text-destructive">确认移除？</span>
+                              <Button type="button" variant="ghost" size="icon-xs" disabled={roleBusyId === member.id} aria-label={`确认移除成员 ${member.name}`} title="确认移除" className="text-destructive hover:bg-destructive/10" onClick={() => void confirmRemoveMember(member.id)}><Check /></Button>
+                              <Button type="button" variant="ghost" size="icon-xs" disabled={roleBusyId === member.id} aria-label="取消移除成员" title="取消" onClick={() => setPendingRemovalMember(null)}><X /></Button>
+                            </div>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              disabled={roleBusyId === member.id}
+                              className="text-muted-foreground hover:text-[var(--error)]"
+                              aria-label={`移除成员 ${member.name}`}
+                              title="移除团队成员"
+                              onClick={() => setPendingRemovalMember(member.id)}
+                            >
+                              <Trash2 />
+                            </Button>
+                          )}
                         </div>
                       )}
                       {role === 'owner' && isOwner && (

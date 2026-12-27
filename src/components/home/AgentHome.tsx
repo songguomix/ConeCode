@@ -8,6 +8,7 @@ import {
   useAgendaStore, useChatStore, useLanguageStore, useModelStore, useWorkspaceStore,
 } from '../../stores';
 import { type SuggestedTask, type TaskKind } from '../../core/agenda/agenda';
+import { normalizePlainTextPrompt } from '../../core/agenda/projectBrief';
 import AppIcon from '../common/AppIcon';
 import ProjectIdeas from './ProjectIdeas';
 import ProjectBriefComposer from './ProjectBriefComposer';
@@ -82,7 +83,7 @@ export default function AgentHome() {
 
   const start = async (prompt: string) => {
     if (!model) return;
-    await sendMessage(prompt, model.providerId, model.id);
+    await sendMessage(normalizePlainTextPrompt(prompt), model.providerId, model.id);
   };
 
   const busy = scanning || suggesting;

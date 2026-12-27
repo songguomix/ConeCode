@@ -1,4 +1,4 @@
-import type { CloudWorkspace, EnterpriseTask } from './enterpriseStore';
+import type { CloudWorkspace, EnterpriseTask, TaskWorkspaceRef } from './enterpriseStore';
 
 export type GroupPermissionRole = 'owner' | 'admin' | 'member';
 
@@ -109,6 +109,24 @@ export function isTaskAssignedToSelf(
 ): boolean {
   if (userId && task.assigneeId) return task.assigneeId === userId;
   return !!selfName && task.assignee === selfName;
+}
+
+/**
+ * Controls whether the pending-review entry/count is exposed for a task.
+ * Review permissions remain separate in isTaskReviewer so group sub-admins
+ * keep their existing ability to act on a review card.
+ */
+export function canDisplayTaskReview(
+  task: Pick<EnterpriseTask, 'workspaceId'>,
+  workspace: TaskWorkspaceRef,
+  viewer: { userId?: string; platformRole?: string; isRemoteConnected?: boolean },
+): boolean {
+  if (viewer.platformRole === 'admin') return true;
+  // Local tasks have no remote team identity and belong to the current user.
+  if (!workspace) return viewer.isRemoteConnected === false;
+  if (workspace.isPersonal) return viewer.isRemoteConnected === false || (!!viewer.userId && viewer.userId === workspace.ownerId);
+  if (workspace.role === 'owner') return true;
+  return !!viewer.userId && !!workspace.ownerId && workspace.ownerId === viewer.userId;
 }
 
 /** 管理员自己的任务可免审核直接完成。 */

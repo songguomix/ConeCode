@@ -21,6 +21,10 @@ import {
 
 const SESSION_EVENT = 'conecode:enterprise-session-sync';
 export const OPEN_GROUP_EVENT = 'conecode:enterprise-open-group';
+/** The group whose resources are active in the composer. Kept outside the
+ * dashboard so the model picker remains scoped after the dashboard unmounts. */
+export const ACTIVE_GROUP_KEY = 'conecode.enterprise.activeGroup';
+export const ACTIVE_GROUP_EVENT = 'conecode.enterprise-active-group';
 const OWNER_KEY = 'conecode.enterprise.remote.owner';
 
 interface SessionBroadcast {
@@ -53,10 +57,57 @@ function broadcast(detail: SessionBroadcast): void {
   }
 }
 
-export function openGroupInWorkspace(groupId: string, targetTab: 'chat' | 'tasks' = 'chat'): void {
+export type EnterpriseGroupTab = 'chat' | 'tasks' | 'models' | 'skills';
+
+export function openGroupInWorkspace(groupId: string, targetTab: EnterpriseGroupTab = 'chat'): void {
   const ui = window;
+  setActiveGroupId(groupId);
   try { ui.localStorage.setItem('conecode.enterprise.pendingGroup', JSON.stringify({ groupId, targetTab })); } catch {}
-  ui.dispatchEvent(new CustomEvent<{ groupId: string; targetTab: 'chat' | 'tasks' }>(OPEN_GROUP_EVENT, { detail: { groupId, targetTab } }));
+  ui.dispatchEvent(new CustomEvent<{ groupId: string; targetTab: EnterpriseGroupTab }>(OPEN_GROUP_EVENT, { detail: { groupId, targetTab } }));
+}
+
+function readActiveGroupId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const value = window.localStorage.getItem(ACTIVE_GROUP_KEY)?.trim();
+    return value || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Publish the selected organization group to lightweight consumers such as
+ * the composer model selector. A null value clears the scope. */
+export function setActiveGroupId(groupId: string | null): void {
+  if (typeof window === 'undefined') return;
+  const value = groupId?.trim() || null;
+  try {
+    if (value) window.localStorage.setItem(ACTIVE_GROUP_KEY, value);
+    else window.localStorage.removeItem(ACTIVE_GROUP_KEY);
+  } catch {}
+  window.dispatchEvent(new CustomEvent<{ groupId: string | null }>(ACTIVE_GROUP_EVENT, { detail: { groupId: value } }));
+}
+
+/** Read the active group without mounting the full enterprise dashboard. */
+export function useActiveGroupId(): string | null {
+  const [groupId, setGroupId] = useState<string | null>(readActiveGroupId);
+  useEffect(() => {
+    const update = (next?: string | null) => setGroupId(next === undefined ? readActiveGroupId() : next);
+    const onActiveGroup = (event: Event) => {
+      const value = (event as CustomEvent<{ groupId?: unknown }>).detail?.groupId;
+      update(typeof value === 'string' ? value : null);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === ACTIVE_GROUP_KEY) update();
+    };
+    window.addEventListener(ACTIVE_GROUP_EVENT, onActiveGroup);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(ACTIVE_GROUP_EVENT, onActiveGroup);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+  return groupId;
 }
 
 /**
@@ -177,7 +228,10 @@ export function useEnterpriseSession() {
         setRawRemote(nextConfig);
         broadcast({ source: instanceIdRef.current, remote: nextConfig });
       }
-      setState((prev) => applyRemoteSync(prev, payload, Date.now(), { silent: opts?.silent }));
+      setState((prev) => applyRemoteSync(prev, payload, Date.now(), {
+        silent: opts?.silent,
+        authoritativeWorkspaces: true,
+      }));
       setCloudProbeState('reachable');
       return true;
     } catch (error) {

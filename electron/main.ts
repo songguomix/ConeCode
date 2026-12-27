@@ -1,6 +1,6 @@
 import { createDomainLookup, reviewSearch, testVirusTotalKey } from './aegis';
 import { publishGithubRelease, type ReleaseOptions } from './githubRelease';
-import { checkPullRequests, getReplyThread, listReplyThreads, postReply, pullBotTasks } from './githubReply';
+import { checkPullRequests, getReplyThread, listReplyThreads, mergePullRequest, postReply, pullBotTasks } from './githubReply';
 import { createGithubAuth } from './githubAuth';
 import { commitLocalGithubProject, createGithubBranch, listGithubBranches, listGithubRemoteBranches, pullGithubProject, pushGithubProject } from './githubProject';
 import type { GithubCommitLocalOptions, GithubCreateBranchOptions, GithubPullOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
@@ -1925,6 +1925,7 @@ function registerIPC() {
   ipcMain.handle('github-reply:context', async (_, options) => getReplyThread({ ...options, token: await githubToken(options?.token) }));
   ipcMain.handle('github-reply:post', async (_, options) => postReply({ ...options, token: await githubToken(options?.token) }));
   ipcMain.handle('github-reply:check-prs', async (_, options) => checkPullRequests({ ...options, token: await githubToken(options?.token) }));
+  ipcMain.handle('github-reply:merge-pr', async (_, options) => mergePullRequest({ ...options, token: await githubToken(options?.token) }));
   ipcMain.handle('github-reply:pull-tasks', async (_, options) => pullBotTasks({ ...options, token: await githubToken(options?.token) }));
 
   ipcMain.handle('git:branches', async (_, cwd?: string) => {

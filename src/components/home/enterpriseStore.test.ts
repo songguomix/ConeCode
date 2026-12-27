@@ -168,6 +168,62 @@ describe('organization group helpers', async () => {
     expect(merged.groupSkills['ws-g'][0].id).toBe('gs1');
     expect(merged.groupMessages['ws-g'][0].id).toBe('msg-1');
   });
+
+  it('clears resources and workspace data outside an authoritative remote visibility set', () => {
+    const base = loadEnterpriseState(null, GT);
+    const visible = {
+      id: 'ws-visible', name: '可见群', rootPath: '', owner: '群主', deviceLabel: '组织群聊',
+      lastSyncedAt: GT, updatedAt: GT, ownerId: 'u-owner', memberIds: ['u-owner'], isPersonal: false as const,
+    };
+    const hidden = { ...visible, id: 'ws-hidden', name: '已退群', updatedAt: GT + 1 };
+    const staleVisibleModel = { id: 'stale-visible-model', workspaceId: visible.id, name: '已移除模型', provider: 'openai', model: 'gpt-stale', enabled: true, assignedUserIds: [], updatedAt: GT + 1 };
+    const visibleModel = { id: 'visible-model', workspaceId: visible.id, name: '可见模型', provider: 'openai', model: 'gpt-visible', enabled: true, assignedUserIds: [], updatedAt: GT + 2 };
+    const hiddenModel = { id: 'hidden-model', workspaceId: hidden.id, name: '不可见模型', provider: 'openai', model: 'gpt-hidden', enabled: true, assignedUserIds: [], updatedAt: GT + 2 };
+    const withResources = upsertGroupModel(
+      upsertGroupModel({
+        ...base,
+        cloudWorkspaces: [visible, hidden],
+        groupMessages: {
+          [hidden.id]: [{ id: 'hidden-message', workspaceId: hidden.id, senderId: 'u', senderName: 'U', body: 'private', createdAt: GT }],
+        },
+      }, hiddenModel),
+      visibleModel,
+    );
+    const withStaleVisible = upsertGroupModel(withResources, staleVisibleModel);
+
+    const merged = applyRemoteSync(withStaleVisible, {
+      tasks: [],
+      workspaces: [visible],
+      models: [visibleModel, hiddenModel],
+      messages: [],
+    }, GT + 10, { authoritativeWorkspaces: true, silent: true });
+
+    expect(merged.cloudWorkspaces.map((workspace) => workspace.id)).toEqual([visible.id]);
+    expect(merged.groupModels[hidden.id]).toBeUndefined();
+    expect(merged.groupModels[visible.id]?.map((model) => model.id)).toEqual([visibleModel.id]);
+    expect(merged.groupMessages[hidden.id]).toBeUndefined();
+  });
+
+  it('filters E2E group resources by member scope before caching them', () => {
+    const base = loadEnterpriseState(null, GT);
+    const group = {
+      id: 'ws-scoped', name: '权限群', rootPath: '', owner: '群主', deviceLabel: '端到端加密',
+      lastSyncedAt: GT, updatedAt: GT, ownerId: 'u-owner', memberIds: ['u-owner', 'u-bob', 'u-carol'],
+      adminIds: ['u-owner'], isPersonal: false as const,
+    };
+    const scoped = (id: string, assignedUserIds: string[], enabled = true) => ({
+      id, workspaceId: group.id, name: id, provider: 'openai', model: id, enabled, assignedUserIds, updatedAt: GT + 1,
+    });
+    const stale = upsertGroupModel(base, scoped('only-alice', ['u-alice']));
+    const merged = applyRemoteSync(stale, {
+      tasks: [],
+      workspaces: [group],
+      models: [scoped('only-bob', ['u-bob']), scoped('only-alice', ['u-alice']), scoped('disabled', [], false)],
+      user: { id: 'u-bob', email: 'bob@example.com', name: 'Bob', role: 'member' },
+    }, GT + 2, { authoritativeWorkspaces: true, silent: true });
+
+    expect(merged.groupModels[group.id]?.map((model) => model.id)).toEqual(['only-bob']);
+  });
 });
 
 describe('团队任务审核状态机与二次编辑权限', () => {

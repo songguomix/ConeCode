@@ -375,6 +375,19 @@ textarea { scrollbar-gutter: stable; }
 .ed-two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 340px); gap: 14px; align-items: start; }
 .ed-team-grid { grid-template-columns: minmax(0, 360px) minmax(0, 1fr); }
 .ed-team-skills { grid-column: 1 / -1; }
+.ed-team-skill-form { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-bottom: 1px solid var(--glass-border); background: color-mix(in srgb, var(--bg-1) 42%, transparent); }
+.ed-team-skill-form .ed-field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ed-team-skill-form .ed-btn { align-self: flex-start; }
+.ed-team-skill-list { display: flex; flex-direction: column; }
+.ed-team-skill-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; border-bottom: 1px solid var(--glass-border); }
+.ed-team-skill-row:last-child { border-bottom: 0; }
+.ed-team-skill-row:hover { background: color-mix(in srgb, var(--bg-1) 35%, transparent); }
+.ed-team-skill-main { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.ed-team-skill-main .ed-label-strong { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 680px) {
+  .ed-team-skill-form .ed-field-grid { grid-template-columns: 1fr; }
+  .ed-team-skill-row { align-items: flex-start; flex-direction: column; gap: 10px; }
+}
 .ed-feed { list-style: none; }
 .ed-feed-item { display: flex; align-items: center; gap: 10px; padding: 11px 16px; border-bottom: 1px solid var(--glass-border); font-size: 12px; }
 .ed-feed-item:last-child { border-bottom: 0; }
@@ -2049,4 +2062,108 @@ input.search-input:focus-visible { outline: none; box-shadow: none; }
 @media (max-width: 820px) {
   .org-rail { width: 176px; }
   .org-rail .ed-rail-pad { padding-left: 10px; padding-right: 10px; }
+}
+
+/* Work dashboard integration. The work surface lives inside the same chat
+   column as the conversation view, so keep its frame quiet and use the app's
+   existing glass tokens instead of introducing a second visual language. */
+.org-workspace {
+  --org-line: color-mix(in srgb, var(--glass-border) 88%, transparent);
+  --org-rail: color-mix(in srgb, var(--bg-1) 72%, var(--bg-0));
+  --org-panel: color-mix(in srgb, var(--glass-card) 90%, transparent);
+  isolation: isolate;
+}
+
+.org-workspace .org-shell {
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.org-workspace .org-rail {
+  width: 232px;
+  background: var(--org-rail);
+  border-right-color: var(--org-line);
+}
+
+.org-workspace .org-rail > div:first-child {
+  padding-top: 16px;
+}
+
+.org-workspace .org-rail h1,
+.org-workspace main > header h2 {
+  font-family: var(--font-serif);
+  letter-spacing: -0.02em;
+}
+
+.org-workspace .org-rail .border-border,
+.org-workspace main .border-border {
+  border-color: var(--org-line);
+}
+
+.org-workspace .org-rail .bg-muted {
+  background: color-mix(in srgb, var(--bg-3) 56%, transparent);
+}
+
+.org-workspace main {
+  min-width: 0;
+  background: var(--bg-0);
+}
+
+.org-workspace main > header {
+  background: var(--org-panel);
+  border-bottom-color: var(--org-line);
+  backdrop-filter: blur(14px);
+}
+
+.org-workspace main > header .border-border {
+  border-color: var(--org-line);
+}
+
+.org-workspace main > .border-border {
+  border-color: var(--org-line);
+}
+
+/* Keep the Work controls inside the same quiet surface as the rest of the
+   application. The frame supplies the breathing room that the conversation
+   view uses, while the dashboard keeps its own scroll area and interactions. */
+.work-home-frame {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.work-home-surface {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.work-home-surface > .org-workspace {
+  height: 100%;
+}
+
+@media (max-width: 1100px) {
+  .org-workspace .org-rail {
+    width: 200px;
+  }
+}
+
+@media (max-width: 760px) {
+  .org-workspace .org-rail {
+    width: 196px;
+  }
+}
+
+@media (max-width: 560px) {
+  .org-workspace .org-rail {
+    width: 176px;
+  }
 }

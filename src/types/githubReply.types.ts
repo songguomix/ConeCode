@@ -99,6 +99,25 @@ export interface PrCheckListResult {
   message?: string;
 }
 
+export type PrMergeMethod = 'merge' | 'squash' | 'rebase';
+
+export interface PrMergeRequest {
+  repo: string;
+  token?: string;
+  number: number;
+  /** GitHub merge strategy. The UI defaults to squash to keep the target branch clean. */
+  method?: PrMergeMethod;
+  /** Optional head SHA prevents merging a PR after its head changed. */
+  sha?: string;
+}
+
+export interface PrMergeResult {
+  ok: boolean;
+  merged?: boolean;
+  sha?: string;
+  message: string;
+}
+
 /** Open GitHub issue (or PR when requested) pulled into the local Bot task queue. */
 export interface BotTaskCandidate {
   number: number;

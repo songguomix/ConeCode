@@ -10,6 +10,8 @@ import type {
 import type {
   PrCheckListResult,
   PrCheckRequest,
+  PrMergeRequest,
+  PrMergeResult,
   PullTasksRequest,
   PullTasksResult,
   ReplyContextRequest,
@@ -381,6 +383,7 @@ export interface ElectronAPI {
     context: (options: ReplyContextRequest) => Promise<ReplyContextResult>;
     post: (options: ReplyPostRequest) => Promise<ReplyPostResult>;
     checkPrs: (options: PrCheckRequest) => Promise<PrCheckListResult>;
+    mergePr: (options: PrMergeRequest) => Promise<PrMergeResult>;
     pullTasks: (options: PullTasksRequest) => Promise<PullTasksResult>;
   };
   worktree: {

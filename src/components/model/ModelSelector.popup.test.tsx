@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { useLanguageStore, useModelStore, useProviderStore, useUIStore } from '../../stores';
-import ModelSelector, { groupModels } from './ModelSelector';
+import ModelSelector, { groupModels, resolveSharedModels } from './ModelSelector';
 import type { AIModel } from '../../types';
+import type { GroupSharedModel } from '../home/enterpriseStore';
 
 vi.mock('../../stores/theme.store', () => ({ useThemeStore: () => ({ resolved: 'dark' }) }));
 vi.mock('../../stores', async (importOriginal) => {
@@ -99,5 +100,23 @@ describe('Model selector popup layout and empty card', () => {
       '', ['fav-1'], [], [{ id: 'fav-provider', name: '收藏' }], () => '收藏',
     );
     expect(new Set(sameName.map((g) => g.id)).size).toBe(sameName.length);
+  });
+
+  it('scopes shared models to the active user and keeps unresolved entries visible', () => {
+    const local = makeModel('gpt-team', 'custom', 'Team GPT');
+    const shared = (patch: Partial<GroupSharedModel>): GroupSharedModel => ({
+      id: patch.id || 'shared-1', workspaceId: 'group-a', name: 'Team GPT', provider: 'custom', model: 'gpt-team',
+      enabled: true, assignedUserIds: [], updatedAt: 1, ...patch,
+    });
+    const visible = resolveSharedModels(
+      [shared({}), shared({ id: 'shared-2', model: 'missing', name: 'Missing' }), shared({ id: 'hidden', assignedUserIds: ['other'] }), shared({ id: 'disabled', enabled: false })],
+      new Map([['custom', [local]]]),
+      [{ id: 'custom', name: 'Custom API' }],
+      'self',
+      '',
+    );
+    expect(visible).toHaveLength(2);
+    expect(visible[0].model).toBe(local);
+    expect(visible[1].model).toBeNull();
   });
 });
