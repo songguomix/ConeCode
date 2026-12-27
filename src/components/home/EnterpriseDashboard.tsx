@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   FiCloud,
   FiRefreshCw,
@@ -16,6 +16,7 @@ import {
   RefreshCw as LucideRefreshCw,
   Search as LucideSearch,
   ShieldCheck as LucideShieldCheck,
+  Star as LucideStar,
   Settings2,
   UserPlus as LucideUserPlus,
   Workflow as LucideWorkflow,
@@ -101,13 +102,14 @@ import {
 import { selectConversationError } from '../../stores/chat.store';
 import { openAccountSettingsTab } from './AccountSettingsPanel';
 import GroupChatPanel from './GroupChatPanel';
+import GroupOverviewPanel from './GroupOverviewPanel';
 import GroupResourcesPanel from './GroupResourcesPanel';
 import GroupSettingsDrawer from './GroupSettingsDrawer';
 import TaskEditorDrawer, { type TaskEditorValues } from './TaskEditorDrawer';
 import { GroupAvatar, MemberAvatar } from './groupUi';
 import { canManageGroup, canSkipReviewForTask, canManageTaskWorkspace, isGroupOwner, isTaskAssignedToSelf } from './teamPermissions';
 
-type DashboardTab = 'chat' | 'tasks' | 'models' | 'skills';
+type DashboardTab = 'overview' | 'chat' | 'tasks' | 'models' | 'skills';
 const STATUS_SEQUENCE: TaskStatus[] = ['todo', 'doing', 'review', 'done'];
 type TaskFilter = 'all' | 'mine' | 'toReview' | 'todo' | 'doing' | 'review' | 'done';
 type TaskView = 'list' | 'board';
@@ -148,6 +150,10 @@ export default function EnterpriseDashboard() {
   const [taskView, setTaskView] = useState<TaskView>('board');
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<TaskStatus | null>(null);
+  // Keep the active drag in a ref as well as state. Native drag events can be
+  // delivered before React has committed the state update, especially after a
+  // quick drag from a card into an empty column.
+  const draggingTaskRef = useRef<string | null>(null);
   const [filter, setFilter] = useState<TaskFilter>('all');
   const [priorityFilter, setPriorityFilter] = useState<'all' | TaskPriority>('all');
   const [workspaceFilter, setWorkspaceFilter] = useState<string>('all');
@@ -155,6 +161,26 @@ export default function EnterpriseDashboard() {
   const [groupDrawerOpen, setGroupDrawerOpen] = useState(false);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [groupSearch, setGroupSearch] = useState('');
+  const [groupReadAt, setGroupReadAt] = useState<Record<string, number>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem('conecode.enterprise.groupReadAt');
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const [pinnedGroupIds, setPinnedGroupIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem('conecode.enterprise.pinnedGroups');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
   const [newGroup, setNewGroup] = useState({ name: '', announcement: '' });
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [groupResourcesBusy, setGroupResourcesBusy] = useState(false);
@@ -338,6 +364,25 @@ export default function EnterpriseDashboard() {
     }
     changeTaskStatus(taskId, targetStatus);
   }, [stateRef, isReviewerForTask, notify, handleSubmitTaskReview, handleReviewDecision, changeTaskStatus]);
+
+  const startTaskDrag = useCallback((event: DragEvent<HTMLDivElement>, taskId: string) => {
+    draggingTaskRef.current = taskId;
+    setDraggingTaskId(taskId);
+    setDragOverStatus(null);
+    // Chromium/Electron can drop custom MIME types during a native drag. Keep
+    // a plain-text copy as a portable fallback while retaining the namespaced
+    // type for same-window drops.
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.clearData();
+    event.dataTransfer.setData('text/plain', taskId);
+    event.dataTransfer.setData('text/task-id', taskId);
+  }, []);
+
+  const finishTaskDrag = useCallback(() => {
+    draggingTaskRef.current = null;
+    setDraggingTaskId(null);
+    setDragOverStatus(null);
+  }, []);
 
   // Auto-pull interval (15s) hits remote /api/sync when connected, local snapshot otherwise.
   useEffect(() => {
@@ -693,17 +738,49 @@ export default function EnterpriseDashboard() {
   const filteredGroups = useMemo(() => {
     const q = groupSearch.trim().toLowerCase();
     return groups
-      .filter((group) => !q || `${group.name} ${group.announcement || ''}`.toLowerCase().includes(q))
+      .filter((group) => {
+        if (!q) return true;
+        const latestMessage = state.groupMessages[group.id]?.slice(-1)[0];
+        const memberNames = (group.members || []).map((member) => member.name).join(' ');
+        return `${group.name} ${group.announcement || ''} ${memberNames} ${latestMessage?.body || ''}`.toLowerCase().includes(q);
+      })
       .sort((a, b) => {
+        const pinnedA = pinnedGroupIds.includes(a.id) ? 1 : 0;
+        const pinnedB = pinnedGroupIds.includes(b.id) ? 1 : 0;
+        if (pinnedA !== pinnedB) return pinnedB - pinnedA;
         const lastA = state.groupMessages[a.id]?.slice(-1)[0]?.createdAt || a.lastSyncedAt || a.updatedAt;
         const lastB = state.groupMessages[b.id]?.slice(-1)[0]?.createdAt || b.lastSyncedAt || b.updatedAt;
         return lastB - lastA;
       });
-  }, [groups, groupSearch, state.groupMessages]);
+  }, [groups, groupSearch, state.groupMessages, pinnedGroupIds]);
+
+  const togglePinnedGroup = useCallback((groupId: string) => {
+    setPinnedGroupIds((current) => {
+      const next = current.includes(groupId) ? current.filter((id) => id !== groupId) : [...current, groupId];
+      try { window.localStorage.setItem('conecode.enterprise.pinnedGroups', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, []);
+
+  const markGroupRead = useCallback((groupId: string) => {
+    const latest = stateRef.current.groupMessages[groupId]?.slice(-1)[0]?.createdAt || 0;
+    if (!latest) return;
+    setGroupReadAt((current) => {
+      if ((current[groupId] || 0) >= latest) return current;
+      const next = { ...current, [groupId]: latest };
+      try { window.localStorage.setItem('conecode.enterprise.groupReadAt', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, [setGroupReadAt, stateRef]);
+
+  useEffect(() => {
+    if (tab === 'chat' && activeGroupId) markGroupRead(activeGroupId);
+  }, [activeGroupId, activeMessages, markGroupRead, tab]);
 
   const handleGroupSelect = (groupId: string) => {
     setSelectedGroupId(groupId);
     setWorkspaceFilter(groupId === 'all' ? 'all' : groupId);
+    if (groupId !== 'all') markGroupRead(groupId);
     if (groupId === 'all' && tab === 'chat') setTab('tasks');
   };
 
@@ -1277,9 +1354,29 @@ export default function EnterpriseDashboard() {
                 <section
                   key={status}
                   aria-label={STATUS_LABEL[status]}
-                  onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; if (draggingTaskId) setDragOverStatus(status); }}
+                  onDragEnter={(event) => {
+                    event.preventDefault();
+                    if (draggingTaskRef.current || draggingTaskId) setDragOverStatus(status);
+                  }}
+                  onDragOver={(event) => {
+                    // Preventing the default is required for drop to fire. Do
+                    // this on every child hover so scrolling and empty columns
+                    // behave the same as populated columns.
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'move';
+                    if (draggingTaskRef.current || draggingTaskId) setDragOverStatus(status);
+                  }}
                   onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOverStatus((current) => current === status ? null : current); }}
-                  onDrop={(event) => { event.preventDefault(); const id = event.dataTransfer.getData('text/task-id') || draggingTaskId; if (id) requestTaskStatus(id, status); setDraggingTaskId(null); setDragOverStatus(null); }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const id = event.dataTransfer.getData('text/task-id')
+                      || event.dataTransfer.getData('text/plain')
+                      || draggingTaskRef.current
+                      || draggingTaskId;
+                    if (id) requestTaskStatus(id, status);
+                    finishTaskDrag();
+                  }}
                   className={`flex min-h-0 min-w-0 flex-col rounded-lg bg-[var(--bg-1)] p-1.5 transition-shadow ${dragOverStatus === status ? 'ring-2 ring-[var(--accent)]' : ''}`}
                 >
                   <header className="mb-1 flex items-center justify-between px-1 py-0.5">
@@ -1305,9 +1402,10 @@ export default function EnterpriseDashboard() {
                       <Card
                         key={task.id}
                         draggable
-                        onDragStart={(event) => { setDraggingTaskId(task.id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/task-id', task.id); }}
-                        onDragEnd={() => { setDraggingTaskId(null); setDragOverStatus(null); }}
-                        className={`cursor-grab gap-1.5 p-2.5 transition-shadow hover:shadow-sm active:cursor-grabbing ${draggingTaskId === task.id ? 'opacity-50' : ''}`}
+                        aria-grabbed={draggingTaskId === task.id}
+                        onDragStart={(event) => startTaskDrag(event, task.id)}
+                        onDragEnd={finishTaskDrag}
+                        className={`cursor-grab select-none gap-1.5 p-2.5 transition-shadow hover:shadow-sm active:cursor-grabbing ${draggingTaskId === task.id ? 'opacity-50' : ''}`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <Badge variant="secondary" className={`h-5 px-2 text-[11px] ${priorityBadgeClass[task.priority]}`}>{task.priority}</Badge>
@@ -1422,19 +1520,25 @@ export default function EnterpriseDashboard() {
   );
 
   const groupTabItems: Array<{ id: DashboardTab; label: string; meta?: number }> = activeGroup ? [
+    { id: 'overview', label: '概览' },
     { id: 'chat', label: '群聊' },
     { id: 'tasks', label: '看板', meta: groupTasks.filter((t) => t.status !== 'done').length },
     { id: 'models', label: '共享模型', meta: activeSharedModels.length },
     { id: 'skills', label: '共享 Skill', meta: activeSharedSkills.length },
   ] : [];
-  const validTabValues: DashboardTab[] = activeGroup ? ['chat', 'tasks', 'models', 'skills'] : ['tasks'];
+  const validTabValues: DashboardTab[] = activeGroup ? ['overview', 'chat', 'tasks', 'models', 'skills'] : ['tasks'];
 
   return (
     <div className="org-workspace flex h-full min-h-0 w-full flex-col overflow-hidden bg-transparent text-foreground">
       <div className="org-shell flex min-h-0 flex-1">
         <aside className="org-rail flex w-[232px] shrink-0 flex-col border-r border-border bg-card" aria-label="组织群列表">
           <div className="px-3 pt-4 pb-2">
-            <h1 className="text-[18px] font-semibold tracking-tight text-foreground">工作台</h1>
+            <div className="flex items-center justify-between gap-2">
+              <h1 className="text-[18px] font-semibold tracking-tight text-foreground">工作台</h1>
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground" aria-label={`${groups.length} 个组织群`}>
+                {groups.length} 个群
+              </span>
+            </div>
             <Button type="button" size="default" className="mt-3 w-full rounded-lg" onClick={() => setCreateGroupOpen(true)} aria-expanded={createGroupOpen}>
               <LucidePlus data-icon="inline-start" />
               新建组织
@@ -1466,19 +1570,52 @@ export default function EnterpriseDashboard() {
               const preview = lastMessage
                 ? `${lastMessage.kind === 'system' ? '' : `${lastMessage.senderName}：`}${lastMessage.body}`
                 : group.announcement || `${group.memberIds?.length || group.members?.length || 1} 位成员`;
+              const selfId = remote.userId || 'local-self';
+              const unreadCount = groupMsgs.filter((message) => message.createdAt > (groupReadAt[group.id] || 0) && message.senderId !== selfId).length;
+              const memberCount = Math.max(group.memberIds?.length || 0, group.members?.length || 0, 1);
+              const taskCount = state.tasks.filter((task) => task.workspaceId === group.id).length;
+              const pinned = pinnedGroupIds.includes(group.id);
               return (
-                <button
+                <div
                   key={group.id}
-                  type="button"
-                  onClick={() => handleGroupSelect(group.id)}
-                  className={`mb-1 flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${selectedGroupId === group.id ? 'bg-muted text-foreground' : 'text-foreground hover:bg-muted/60'}`}
+                  className={`group mb-1 flex w-full items-center gap-1 rounded-lg px-1.5 py-1 transition-colors ${selectedGroupId === group.id ? 'bg-muted text-foreground' : 'text-foreground hover:bg-muted/60'}`}
                 >
+                  <button
+                    type="button"
+                    onClick={() => handleGroupSelect(group.id)}
+                    aria-current={selectedGroupId === group.id ? 'page' : undefined}
+                    title={`${group.name} · ${memberCount} 位成员 · ${taskCount} 项任务`}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 py-1 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
+                  >
                   <GroupAvatar group={group} size={38} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] font-semibold leading-5">{group.name}</span>
+                    <span className="flex min-w-0 items-center gap-1.5 leading-5">
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{group.name}</span>
+                      {unreadCount > 0 && (
+                        <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-semibold text-white tabular-nums" aria-label={`${unreadCount} 条未读消息`}>
+                          {unreadCount > 99 ? '99+' : unreadCount}
+                        </span>
+                      )}
+                    </span>
                     <span className="block truncate text-[11px] leading-4 text-muted-foreground">{preview}</span>
+                    <span className="mt-0.5 flex items-center gap-1.5 text-[10px] leading-4 text-muted-foreground/80">
+                      <span>{memberCount} 位成员</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{taskCount} 项任务</span>
+                    </span>
                   </span>
-                </button>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => togglePinnedGroup(group.id)}
+                    aria-pressed={pinned}
+                    aria-label={pinned ? `取消置顶 ${group.name}` : `置顶 ${group.name}`}
+                    title={pinned ? '取消置顶' : '置顶组织群'}
+                    className={`flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring ${pinned ? 'opacity-100 text-[var(--accent)]' : 'opacity-0 group-hover:opacity-100'}`}
+                  >
+                    <LucideStar className="size-3.5" fill={pinned ? 'currentColor' : 'none'} />
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -1554,6 +1691,20 @@ export default function EnterpriseDashboard() {
           )}
 
           <div className={`flex min-h-0 flex-1 flex-col ${(tab === 'chat' && activeGroup) || tab === 'tasks' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
+            {tab === 'overview' && activeGroup && (
+              <GroupOverviewPanel
+                group={activeGroup}
+                members={activeGroupMembers}
+                tasks={groupTasks}
+                messages={activeMessages}
+                modelCount={activeSharedModels.length}
+                skillCount={activeSharedSkills.length}
+                canManage={canManageActiveGroup}
+                onOpenTab={(nextTab) => setTab(nextTab)}
+                onOpenSettings={() => setGroupDrawerOpen(true)}
+              />
+            )}
+
             {tab === 'chat' && activeGroup && (
               <GroupChatPanel
                 group={activeGroup}

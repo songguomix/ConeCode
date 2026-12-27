@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Cpu, Package, Plus, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Cpu, Package, Plus, Search, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import type { CloudWorkspace } from './enterpriseStore';
 import { GroupAvatar, MemberAvatar } from './groupUi';
 import { GROUP_ROLE_OPTIONS, groupMemberRole, groupRoleBadgeLabel, parseGroupRoleInput, resolveGroupRoleTarget } from './teamPermissions';
@@ -42,15 +42,22 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
   const [roleTextInput, setRoleTextInput] = useState('分管理员');
   const [roleError, setRoleError] = useState('');
   const [roleBusyId, setRoleBusyId] = useState<string | null>(null);
+  const [memberSearch, setMemberSearch] = useState('');
 
   useEffect(() => {
     if (!open) return;
     setName(group.name);
     setAnnouncement(group.announcement || '');
+    setMemberSearch('');
   }, [open, group.id, group.name, group.announcement]);
 
   const members = group.members || [];
   const memberCount = group.memberIds?.length || members.length || 1;
+  const visibleMembers = useMemo(() => {
+    const query = memberSearch.trim().toLowerCase();
+    if (!query) return members;
+    return members.filter((member) => `${member.name} ${member.email || ''} ${member.accountId || ''}`.toLowerCase().includes(query));
+  }, [memberSearch, members]);
   const canInvite = props.remoteConnected ? inviteValue.trim().length >= 3 : inviteValue.trim().length > 0;
   const profileDirty = name.trim() !== group.name || announcement.trim() !== (group.announcement || '');
 
@@ -222,6 +229,24 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                 <span className="text-[15px] text-muted-foreground">{memberCount}</span>
               </div>
 
+              {members.length > 6 && (
+                <div className="mb-3 flex items-center gap-2 rounded-lg border border-border bg-muted/30 px-3">
+                  <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <Input
+                    value={memberSearch}
+                    onChange={(event) => setMemberSearch(event.target.value)}
+                    placeholder="搜索姓名、邮箱或账号 ID"
+                    aria-label="搜索群成员"
+                    className="h-9 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
+                  />
+                  {memberSearch && (
+                    <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label="清空成员搜索" onClick={() => setMemberSearch('')}>
+                      <X />
+                    </Button>
+                  )}
+                </div>
+              )}
+
               {canManage && (
                 <form
                   className="mb-5 space-y-3 rounded-xl border border-border bg-muted/40 p-3.5"
@@ -280,7 +305,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
               )}
 
               <div className="flex flex-col">
-                {(members.length ? members : [{ id: group.ownerId || 'owner', name: group.owner }]).map((member) => {
+                {(visibleMembers.length ? visibleMembers : (members.length ? [] : [{ id: group.ownerId || 'owner', name: group.owner }])).map((member) => {
                   const role = groupMemberRole(group, member.id, member.name);
                   const label = groupRoleBadgeLabel(role);
                   return (
@@ -332,6 +357,9 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                     </div>
                   );
                 })}
+                {members.length > 0 && visibleMembers.length === 0 && (
+                  <div className="rounded-lg bg-muted/40 px-3 py-6 text-center text-[13px] text-muted-foreground">没有找到匹配的成员</div>
+                )}
               </div>
             </section>
           </FieldGroup>

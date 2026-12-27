@@ -35,7 +35,11 @@ export function canManageGroup(
       || (!!userId && group.ownerId === userId)
       || (!!userId && !!group.adminIds?.includes(userId));
   }
-  return group.role !== 'member' || group.ownerId === 'local-self' || !group.ownerId || (!!userId && !!group.adminIds?.includes(userId));
+  return group.role === 'owner'
+    || group.role === 'admin'
+    || group.ownerId === 'local-self'
+    || !group.ownerId
+    || (!!userId && !!group.adminIds?.includes(userId));
 }
 
 /** 解析直接输入的角色文本：分管理员 / 管理员 / admin / 普通成员 / 成员 等。 */
