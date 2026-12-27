@@ -3,7 +3,8 @@ import type { Conversation, Message } from './chat.types';
 import type { SubAgentRun } from './subAgent.types';
 import type { ProviderConfig } from './provider.types';
 import type {
-  GithubAccountStatus, GithubBranches, GithubCreateBranchOptions, GithubLocalBranches, GithubPullOptions,
+  GithubAccountStatus, GithubBranches, GithubCommitLocalOptions, GithubCommitLocalResult,
+  GithubCreateBranchOptions, GithubLocalBranches, GithubPullOptions,
   GithubPushOptions, GithubRemoteOptions,
 } from './github.types';
 import type {
@@ -322,6 +323,12 @@ export interface ElectronAPI {
   };
   account: {
     beginAuth: () => Promise<{ ok: boolean; token?: string; user?: { id: string; email: string; name: string; role?: string }; error?: string }>;
+    getToken: () => Promise<string>;
+    setToken: (token: string) => Promise<boolean>;
+    clearToken: () => Promise<boolean>;
+    getE2EPassphrase?: () => Promise<string>;
+    setE2EPassphrase?: (passphrase: string) => Promise<boolean>;
+    clearE2EPassphrase?: () => Promise<boolean>;
   };
   /** Self-update: metadata from agibase, installer fetched by Chromium. */
   update: {
@@ -340,6 +347,8 @@ export interface ElectronAPI {
     localBranches: (cwd: string) => Promise<GithubLocalBranches>;
     remoteBranches: (opts: GithubRemoteOptions) => Promise<GithubBranches>;
     createBranch: (opts: GithubCreateBranchOptions) => Promise<{ ok: boolean; message: string }>;
+    commitLocal: (opts: GithubCommitLocalOptions) =>
+      Promise<GithubCommitLocalResult>;
     pushProject: (opts: GithubPushOptions) =>
       Promise<{ ok: boolean; message: string }>;
     pullProject: (opts: GithubPullOptions) =>

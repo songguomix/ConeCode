@@ -257,11 +257,11 @@ function ChatView() {
           onDismiss={() => setDismissedHealthAlerts((previous) => new Set(previous).add(healthAlertKey))}
         />
       )}
-      <div ref={containerRef} className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-6 ${isNewChat ? 'flex flex-col' : ''} ${suppressEnterAnim ? 'suppress-enter-anim' : ''}`}>
+      <div ref={containerRef} className={`flex-1 min-h-0 overflow-x-hidden ${viewMode === 'work' && messages.length === 0 ? 'overflow-hidden py-0' : 'overflow-y-auto py-6'} ${isNewChat ? 'flex flex-col' : ''} ${suppressEnterAnim ? 'suppress-enter-anim' : ''}`}>
         {isNewChat ? (
           <NewChatHero />
         ) : (
-          <div className={`${viewMode === 'work' && messages.length === 0 ? 'max-w-[1120px] pt-1' : 'max-w-[900px]'} mx-auto w-full px-4 sm:px-6`}>
+          <div className={`${viewMode === 'work' && messages.length === 0 ? 'h-full max-w-[1560px] px-4 pt-0 sm:px-5' : 'max-w-[900px] px-4 sm:px-6'} mx-auto w-full`}>
             {/* Nothing said yet — in Work mode, show the agent's own
                 reading of the workspace and offer concrete work to start. */}
             {messages.length === 0 && (viewMode === 'work' ? <EnterpriseDashboard /> : <AgentHome />)}

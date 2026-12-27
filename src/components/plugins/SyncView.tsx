@@ -1,4 +1,3 @@
-import GithubAccountPanel from './GithubAccountPanel';
 import GithubReleaseView from './GithubReleaseView';
 import ReplyAssistantView from './ReplyAssistantView';
 import { useEffect, useState } from 'react';
@@ -157,7 +156,12 @@ export default function SyncView() {
         {repoError && <p role="alert" className="text-xs text-[var(--error)]">{t('githubRepoInvalid')}</p>}
       </div>
 
-      <GithubAccountPanel />
+      <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-2)] px-3 py-2 text-xs">
+        <span className="min-w-0 text-[var(--text-secondary)]">{t('githubAccountSettingsHint')}</span>
+        <button type="button" onClick={() => useUIStore.getState().openSettings('account')} className={buttonClass}>
+          {t('githubOpenAccountSettings')}
+        </button>
+      </div>
 
       <div role="tablist" aria-label={t('githubPluginSections')}
         className="mb-2 flex gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg-2)] p-0.5">

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  commitLocalGithubProject,
   createGithubBranch,
   listGithubBranches,
   listGithubRemoteBranches,
@@ -258,5 +259,34 @@ describe('GitHub plugin branch operations', () => {
     expect(git(['for-each-ref', 'refs/heads'], other)).toBe('');
     expect(git(['for-each-ref', 'refs/heads'], remote)).toBe('');
     expect(git(['status', '--porcelain'])).toBe('M notes.txt');
+  });
+});
+
+describe('commitLocalGithubProject', () => {
+  it('commits nested new folders locally without pushing to origin', async () => {
+    const base = commit('initial');
+    git(['push', '--quiet', 'origin', 'main']);
+    mkdirSync(join(workspace, 'features', 'demo-task'), { recursive: true });
+    writeFileSync(join(workspace, 'features', 'demo-task', 'TASK.md'), '# demo');
+    writeFileSync(join(workspace, 'notes.txt'), 'updated by task');
+
+    const result = await commitLocalGithubProject(runGit, { cwd: workspace, message: 'feat: 新建任务目录' });
+    expect(result).toMatchObject({ ok: true, committed: true });
+    expect(git(['status', '--porcelain'])).toBe('');
+    expect(git(['log', '-1', '--pretty=%s'])).toBe('feat: 新建任务目录');
+    expect(git(['rev-parse', 'HEAD'])).not.toBe(base);
+    expect(git(['rev-parse', 'origin/main'])).toBe(base);
+  });
+
+  it('is a no-op on a clean worktree and rejects non-git folders', async () => {
+    const base = commit('initial');
+    await expect(commitLocalGithubProject(runGit, { cwd: workspace, message: 'noop' }))
+      .resolves.toMatchObject({ ok: true, committed: false });
+    expect(git(['rev-parse', 'HEAD'])).toBe(base);
+
+    const plain = join(fixture, 'plain-folder');
+    mkdirSync(plain);
+    await expect(commitLocalGithubProject(runGit, { cwd: plain, message: 'nope' }))
+      .resolves.toMatchObject({ ok: false, committed: false });
   });
 });

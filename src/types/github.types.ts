@@ -24,6 +24,17 @@ export interface GithubPushOptions extends GithubRemoteOptions, GithubPushBranch
   message?: string;
 }
 
+export interface GithubCommitLocalOptions {
+  cwd: string;
+  message?: string;
+}
+
+export interface GithubCommitLocalResult {
+  ok: boolean;
+  committed: boolean;
+  message: string;
+}
+
 export interface GithubPullOptions extends GithubRemoteOptions {
   branch?: string;
   /** Fingerprint of the origin push URL shown during review. */

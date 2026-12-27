@@ -2,8 +2,8 @@ import { createDomainLookup, reviewSearch, testVirusTotalKey } from './aegis';
 import { publishGithubRelease, type ReleaseOptions } from './githubRelease';
 import { getReplyThread, listReplyThreads, postReply } from './githubReply';
 import { createGithubAuth } from './githubAuth';
-import { createGithubBranch, listGithubBranches, listGithubRemoteBranches, pullGithubProject, pushGithubProject } from './githubProject';
-import type { GithubCreateBranchOptions, GithubPullOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
+import { commitLocalGithubProject, createGithubBranch, listGithubBranches, listGithubRemoteBranches, pullGithubProject, pushGithubProject } from './githubProject';
+import type { GithubCommitLocalOptions, GithubCreateBranchOptions, GithubPullOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
 import { DshMarketService } from './dsh-market/market-service';
 import { registerDshMarketIpc } from './dsh-market/ipc';
 import { registerUpdateIpc } from './updates/ipc';
@@ -198,6 +198,54 @@ function getScreenshotDisplay(): Electron.Display {
   } catch {
     return screen.getPrimaryDisplay();
   }
+}
+
+const ENTERPRISE_ACCOUNT_TOKEN_FILE = 'enterprise-account-token.json';
+const ENTERPRISE_E2E_PASSPHRASE_FILE = 'enterprise-e2e-passphrase.json';
+
+function secureAccountStorageAvailable(): boolean {
+  return safeStorage.isEncryptionAvailable()
+    && !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text');
+}
+
+function readEnterpriseAccountToken(): string {
+  const cipher = readJSON(ENTERPRISE_ACCOUNT_TOKEN_FILE, '');
+  if (!cipher || typeof cipher !== 'string' || !secureAccountStorageAvailable()) return '';
+  try {
+    return safeStorage.decryptString(Buffer.from(cipher, 'base64'));
+  } catch {
+    return '';
+  }
+}
+
+function writeEnterpriseAccountToken(token: string): boolean {
+  const cleanToken = typeof token === 'string' ? token.trim() : '';
+  if (cleanToken && !secureAccountStorageAvailable()) return false;
+  writeJSON(
+    ENTERPRISE_ACCOUNT_TOKEN_FILE,
+    cleanToken ? safeStorage.encryptString(cleanToken).toString('base64') : '',
+  );
+  return true;
+}
+
+function readEnterpriseE2EPassphrase(): string {
+  const cipher = readJSON(ENTERPRISE_E2E_PASSPHRASE_FILE, '');
+  if (!cipher || typeof cipher !== 'string' || !secureAccountStorageAvailable()) return '';
+  try {
+    return safeStorage.decryptString(Buffer.from(cipher, 'base64'));
+  } catch {
+    return '';
+  }
+}
+
+function writeEnterpriseE2EPassphrase(passphrase: string): boolean {
+  const clean = typeof passphrase === 'string' ? passphrase : '';
+  if (clean && (clean.length < 12 || !secureAccountStorageAvailable())) return false;
+  writeJSON(
+    ENTERPRISE_E2E_PASSPHRASE_FILE,
+    clean ? safeStorage.encryptString(clean).toString('base64') : '',
+  );
+  return true;
 }
 
 type ScreenCapture = { dataUrl: string; width: number; height: number };
@@ -1757,6 +1805,12 @@ function registerIPC() {
   // memory straight from Electron, plus host pressure). Polled, never pushed.
   ipcMain.handle('app:getVersion', () => app.getVersion());
   ipcMain.handle('account:begin-auth', () => beginAccountAuth());
+  ipcMain.handle('account:get-token', () => readEnterpriseAccountToken());
+  ipcMain.handle('account:set-token', (_, token: string) => writeEnterpriseAccountToken(token));
+  ipcMain.handle('account:clear-token', () => writeEnterpriseAccountToken(''));
+  ipcMain.handle('account:get-e2e-passphrase', () => readEnterpriseE2EPassphrase());
+  ipcMain.handle('account:set-e2e-passphrase', (_, passphrase: string) => writeEnterpriseE2EPassphrase(passphrase));
+  ipcMain.handle('account:clear-e2e-passphrase', () => writeEnterpriseE2EPassphrase(''));
   ipcMain.handle('app:getAppMetrics', async () => {
     let processes: { pid: number; type: string; cpu: number; memory: number }[] = [];
     try {
@@ -1833,6 +1887,8 @@ function registerIPC() {
   ipcMain.handle('git:remoteBranches', async (_, opts: GithubRemoteOptions) =>
     listGithubRemoteBranches(runGit, { ...opts, token: await githubToken(opts?.token) }));
   ipcMain.handle('git:createBranch', (_, opts: GithubCreateBranchOptions) => createGithubBranch(runGit, opts));
+  ipcMain.handle('git:commitLocal', (_, opts: GithubCommitLocalOptions) =>
+    commitLocalGithubProject(runGit, opts));
   ipcMain.handle('git:pushProject', async (_, opts: GithubPushOptions) =>
     pushGithubProject(runGit, { ...opts, token: await githubToken(opts?.token) }));
   ipcMain.handle('git:pullProject', async (_, opts: GithubPullOptions) =>

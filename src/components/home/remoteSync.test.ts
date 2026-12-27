@@ -3,6 +3,7 @@ import {
   DEFAULT_REMOTE_URL,
   loadRemoteConfig,
   listRemoteTeamModels,
+  saveRemoteConfig,
   saveRemoteAdminModel,
   assignRemoteTask,
   claimRemoteTask,
@@ -99,10 +100,14 @@ describe('enterprise remote sync merge', () => {
     expect(() => normalizeBaseUrl('http://example.com')).toThrow('HTTPS');
     expect(normalizeBaseUrl('http://localhost:3002/')).toBe('http://localhost:3002');
     expect(normalizeBaseUrl('https://teams.agibase.dev/')).toBe(DEFAULT_REMOTE_URL);
-    expect(loadRemoteConfig({
+    const storage = {
+      value: '',
       getItem: () => JSON.stringify({ baseUrl: 'https://teams.agibase.dev', email: 'old@example.com', token: 'old-token' }),
-      setItem: () => {},
-    }).baseUrl).toBe(DEFAULT_REMOTE_URL);
+      setItem: (_key: string, value: string) => { storage.value = value; },
+    };
+    expect(loadRemoteConfig(storage).baseUrl).toBe(DEFAULT_REMOTE_URL);
+    saveRemoteConfig({ baseUrl: DEFAULT_REMOTE_URL, email: 'old@example.com', token: 'secret-token' }, storage);
+    expect(JSON.parse(storage.value)).not.toHaveProperty('token');
     await expect(pullRemoteSync({ baseUrl: DEFAULT_REMOTE_URL, email: '', token: '' })).rejects.toThrow('尚未登录');
   });
 
@@ -127,6 +132,66 @@ describe('enterprise remote sync merge', () => {
     ]);
     expect(calls.every((call) => call.token === 'desktop-token')).toBe(true);
   });
+
+  it('assigns tasks to a chosen review/done status and supports self-assignee ids', async () => {
+    const bodies: unknown[] = [];
+    const transport = async (url: string, _method: 'GET' | 'POST', _token: string, body?: unknown) => {
+      if (url.endsWith('/api/admin/tasks/assign')) bodies.push(body);
+      return { ok: true, status: 200, data: { ok: true, task: { id: 'task-9', title: '任务', prompt: 'p', assignee: '我', functionName: '研发', status: 'done', priority: '中', updatedAt: T0 } } };
+    };
+    const cfg = { baseUrl: DEFAULT_REMOTE_URL, email: 'sub@example.com', token: 'tok', role: 'member' };
+    const assigned = await assignRemoteTask(cfg, 'task-9', 'u-self', '自己来', { status: 'done', transport });
+    expect(assigned.status).toBe('done');
+    expect(bodies).toEqual([{ taskId: 'task-9', assigneeId: 'u-self', assignmentPrompt: '自己来', status: 'done' }]);
+  });
+
+  it('encrypts enterprise snapshots before sending them to the E2E endpoint', async () => {
+    const calls: Array<{ url: string; body: any }> = [];
+    const transport = async (url: string, _method: 'GET' | 'POST', _token: string, body?: unknown) => {
+      calls.push({ url, body });
+      const request = body as any;
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          ok: true,
+          encrypted: true,
+          revision: 9,
+          workspaces: request?.workspaces || [],
+          deletedIds: {},
+          deletedWorkspaceIds: {},
+        },
+      };
+    };
+    const cfg = { baseUrl: DEFAULT_REMOTE_URL, email: 'a@b.co', token: 'tok', encryption: 'e2e' as const, e2ePassphrase: 'team-passphrase-123' };
+    const workspace: CloudWorkspace = { id: 'ws-e2e', name: '加密群', rootPath: '', owner: 'Alice', deviceLabel: 'Desktop', updatedAt: T0, lastSyncedAt: T0, ownerId: 'u-1', memberIds: ['u-1'], isPersonal: false };
+    const task: EnterpriseTask = { id: 'task-e2e', title: '仅客户端可见', prompt: '秘密提示词', assignee: 'Alice', functionName: '研发', status: 'todo', priority: '高', workspaceId: 'ws-e2e', updatedAt: T0 };
+    const result = await pushRemoteSync(cfg, { tasks: [task], workspaces: [workspace], deletedIds: {} }, transport);
+    expect(calls[0].url).toBe(`${DEFAULT_REMOTE_URL}/api/e2e/sync`);
+    expect(calls[0].body.workspaces[0].ciphertext).toMatch(/^e2e-teams:v1:/);
+    expect(calls[0].body.workspaces[0].ciphertext).not.toContain('秘密提示词');
+    expect(result.tasks[0].prompt).toBe('秘密提示词');
+  });
 });
 
 function remoteTasksFix(t: EnterpriseTask) { return [t]; }
+
+describe('group remote api client', () => {
+  it('calls group message and resource endpoints with bearer config and parses responses', async () => {
+    const { listRemoteGroupMessages, sendRemoteGroupMessage, listRemoteGroupModels, saveRemoteGroupSkill } = await import('./remoteSync');
+    const calls: Array<{ url: string; method: string; body: unknown }> = [];
+    const transport = async (url: string, method: 'GET' | 'POST', _token: string, body?: unknown) => {
+      calls.push({ url, method, body });
+      if (url.includes('/messages') && method === 'GET') return { ok: true, status: 200, data: { ok: true, messages: [{ id: 'm1' }] } };
+      if (url.includes('/messages')) return { ok: true, status: 201, data: { ok: true, message: { id: 'm2' } } };
+      if (url.includes('/models')) return { ok: true, status: 200, data: { ok: true, models: [{ id: 'gm1' }], canManage: true } };
+      return { ok: true, status: 200, data: { ok: true, skill: { id: 'gs1' } } };
+    };
+    const cfg = { baseUrl: 'https://account.example.com', email: 'a@b.co', token: 'tok' };
+    expect(await listRemoteGroupMessages(cfg, 'ws 1', transport)).toHaveLength(1);
+    expect(await sendRemoteGroupMessage(cfg, { workspaceId: 'ws 1', body: 'hi' }, transport)).toMatchObject({ id: 'm2' });
+    expect((await listRemoteGroupModels(cfg, 'ws 1', transport)).canManage).toBe(true);
+    expect((await saveRemoteGroupSkill(cfg, { workspaceId: 'ws 1', name: 'S', content: 'body' }, transport)).skill.id).toBe('gs1');
+    expect(calls[0].url).toBe('https://account.example.com/api/groups/messages?workspaceId=ws%201');
+  });
+});

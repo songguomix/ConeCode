@@ -1,0 +1,333 @@
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useWorkspaceStore } from '../../stores';
+import {
+  ENTERPRISE_STORAGE_KEY,
+  applyRemoteSync,
+  buildLocalWorkspace,
+  loadEnterpriseState,
+  saveEnterpriseState,
+  type EnterpriseState,
+} from './enterpriseStore';
+import {
+  DEFAULT_REMOTE_URL,
+  REMOTE_CONFIG_KEY,
+  loadRemoteConfig,
+  pullRemoteSync,
+  pushRemoteSync,
+  saveRemoteConfig,
+  type RemoteConfig,
+  type RemoteTeamModel,
+} from './remoteSync';
+
+const SESSION_EVENT = 'conecode:enterprise-session-sync';
+export const OPEN_GROUP_EVENT = 'conecode:enterprise-open-group';
+const OWNER_KEY = 'conecode.enterprise.remote.owner';
+
+interface SessionBroadcast {
+  source: string;
+  state?: EnterpriseState;
+  remote?: RemoteConfig;
+}
+
+let instanceSeq = 0;
+let secureReadPromise: Promise<{ token: string; e2ePassphrase: string }> | null = null;
+
+function readSecureCredentials(): Promise<{ token: string; e2ePassphrase: string }> {
+  if (!secureReadPromise) {
+    secureReadPromise = (async () => {
+      try {
+        const token = (await window.electronAPI?.account?.getToken?.()) || '';
+        const e2ePassphrase = (await window.electronAPI?.account?.getE2EPassphrase?.()) || '';
+        return { token, e2ePassphrase };
+      } catch {
+        return { token: '', e2ePassphrase: '' };
+      }
+    })().finally(() => { secureReadPromise = null; });
+  }
+  return secureReadPromise;
+}
+
+function broadcast(detail: SessionBroadcast): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<SessionBroadcast>(SESSION_EVENT, { detail }));
+  }
+}
+
+export function openGroupInWorkspace(groupId: string, targetTab: 'chat' | 'tasks' = 'chat'): void {
+  const ui = window;
+  try { ui.localStorage.setItem('conecode.enterprise.pendingGroup', JSON.stringify({ groupId, targetTab })); } catch {}
+  ui.dispatchEvent(new CustomEvent<{ groupId: string; targetTab: 'chat' | 'tasks' }>(OPEN_GROUP_EVENT, { detail: { groupId, targetTab } }));
+}
+
+/**
+ * Shared enterprise workspace + remote session state. Any mounted consumer
+ * (Workbench dashboard or Settings → Account & Team) receives live updates when
+ * another consumer changes tasks, profile, organizations or the cloud session,
+ * while the secure bearer token and E2E passphrase stay in memory only.
+ */
+export function useEnterpriseSession() {
+  const rootPath = useWorkspaceStore((s) => s.rootPath);
+  const [state, setRawState] = useState<EnterpriseState>(loadEnterpriseState);
+  const [remote, setRawRemote] = useState<RemoteConfig>(loadRemoteConfig);
+  const stateRef = useRef(state);
+  const remoteRef = useRef(remote);
+  stateRef.current = state;
+  remoteRef.current = remote;
+
+  const instanceIdRef = useRef('');
+  if (!instanceIdRef.current) instanceIdRef.current = `es-${Date.now().toString(36)}-${++instanceSeq}`;
+
+  const [remoteBusy, setRemoteBusy] = useState(false);
+  const [cloudProbeState, setCloudProbeState] = useState<'checking' | 'reachable' | 'offline'>('checking');
+  const [remoteModels, setRemoteModels] = useState<RemoteTeamModel[]>([]);
+  const remoteRevisionRef = useRef(0);
+
+  const setState = useCallback<Dispatch<SetStateAction<EnterpriseState>>>((action) => {
+    const prev = stateRef.current;
+    const next = typeof action === 'function' ? action(prev) : action;
+    if (Object.is(prev, next)) return;
+    stateRef.current = next;
+    saveEnterpriseState(next);
+    setRawState(next);
+    broadcast({ source: instanceIdRef.current, state: next });
+  }, []);
+
+  const setRemote = useCallback<Dispatch<SetStateAction<RemoteConfig>>>((action) => {
+    const prev = remoteRef.current;
+    const next = typeof action === 'function' ? action(prev) : action;
+    if (Object.is(prev, next)) return;
+    remoteRef.current = next;
+    saveRemoteConfig(next);
+    setRawRemote(next);
+    broadcast({ source: instanceIdRef.current, remote: next });
+  }, []);
+
+  useEffect(() => {
+    const onSession = (event: Event) => {
+      const detail = (event as CustomEvent<SessionBroadcast>).detail;
+      if (!detail || detail.source === instanceIdRef.current) return;
+      if (detail.state) {
+        stateRef.current = detail.state;
+        setRawState(detail.state);
+      }
+      if (detail.remote) {
+        remoteRef.current = detail.remote;
+        setRawRemote(detail.remote);
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === ENTERPRISE_STORAGE_KEY) {
+        const next = loadEnterpriseState();
+        if (JSON.stringify(next) !== JSON.stringify(stateRef.current)) {
+          stateRef.current = next;
+          setRawState(next);
+        }
+      } else if (event.key === REMOTE_CONFIG_KEY) {
+        const metadata = loadRemoteConfig();
+        const prev = remoteRef.current;
+        const merged: RemoteConfig = {
+          ...metadata,
+          token: prev.email === metadata.email ? prev.token : '',
+          ...(prev.email === metadata.email && prev.e2ePassphrase ? { e2ePassphrase: prev.e2ePassphrase } : {}),
+        };
+        remoteRef.current = merged;
+        setRawRemote(merged);
+      }
+    };
+    window.addEventListener(SESSION_EVENT, onSession);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(SESSION_EVENT, onSession);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const runRemoteSync = useCallback(async (
+    direction: 'both' | 'pull',
+    cfgOverride?: RemoteConfig,
+    opts?: { silent?: boolean },
+  ): Promise<boolean> => {
+    const cfg = cfgOverride || remoteRef.current;
+    if (!cfg.token) return false;
+    if (!opts?.silent) setRemoteBusy(true);
+    try {
+      const current = stateRef.current;
+      const localWs = rootPath ? buildLocalWorkspace(rootPath, current.profile.name, Date.now()) : null;
+      const payload = direction === 'both'
+        ? await pushRemoteSync(cfg, {
+            tasks: current.tasks,
+            workspaces: localWs ? [localWs, ...current.cloudWorkspaces.filter((ws) => ws.id !== localWs.id)] : current.cloudWorkspaces,
+            deletedIds: current.deletedTasks,
+            deletedWorkspaceIds: current.deletedWorkspaceIds,
+            messages: Object.values(current.groupMessages).flat(),
+            models: Object.values(current.groupModels).flat(),
+            skills: Object.values(current.groupSkills).flat(),
+          })
+        : await pullRemoteSync(cfg);
+      remoteRevisionRef.current = payload.revision || remoteRevisionRef.current;
+      if (Array.isArray(payload.models)) setRemoteModels((payload.models as RemoteTeamModel[]).filter((model) => !model.workspaceId));
+      if (payload.user?.id || payload.user?.role) {
+        const nextConfig = {
+          ...cfg,
+          ...(payload.user?.id ? { userId: payload.user.id } : {}),
+          ...(payload.user?.role ? { role: payload.user.role } : {}),
+        };
+        remoteRef.current = nextConfig;
+        saveRemoteConfig(nextConfig);
+        setRawRemote(nextConfig);
+        broadcast({ source: instanceIdRef.current, remote: nextConfig });
+      }
+      setState((prev) => applyRemoteSync(prev, payload, Date.now(), { silent: opts?.silent }));
+      setCloudProbeState('reachable');
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '云端同步失败';
+      if (message.includes('重新连接') || message.includes('邮箱或密码')) {
+        const cleared: RemoteConfig = { ...cfg, token: '' };
+        void window.electronAPI?.account?.clearToken?.();
+        saveRemoteConfig(cleared);
+        remoteRef.current = cleared;
+        setRawRemote(cleared);
+        broadcast({ source: instanceIdRef.current, remote: cleared });
+      }
+      setCloudProbeState('offline');
+      return false;
+    } finally {
+      if (!opts?.silent) setRemoteBusy(false);
+    }
+  }, [rootPath, setState]);
+
+  const connectRemote = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    setRemoteBusy(true);
+    try {
+      if (!window.electronAPI?.account?.beginAuth) {
+        throw new Error('请在 ConeCode 桌面软件中完成账号授权');
+      }
+      const result = await window.electronAPI.account.beginAuth();
+      if (!result.ok || !result.token) throw new Error(result.error || '账号授权未完成');
+      const cfg: RemoteConfig = {
+        baseUrl: DEFAULT_REMOTE_URL,
+        email: result.user?.email || '',
+        token: result.token,
+        userName: result.user?.name,
+        userId: result.user?.id,
+        role: result.user?.role,
+      };
+      const savedPassphrase = await window.electronAPI.account.getE2EPassphrase?.();
+      if (savedPassphrase) {
+        cfg.encryption = 'e2e';
+        cfg.e2ePassphrase = savedPassphrase;
+      }
+      const persistedSecurely = await window.electronAPI.account.setToken(result.token);
+      saveRemoteConfig(cfg);
+      remoteRef.current = cfg;
+      setRawRemote(cfg);
+      broadcast({ source: instanceIdRef.current, remote: cfg });
+      setCloudProbeState('reachable');
+
+      let previousOwner = '';
+      try { previousOwner = window.localStorage.getItem(OWNER_KEY) || ''; window.localStorage.setItem(OWNER_KEY, cfg.email); } catch {}
+      if (previousOwner && previousOwner !== cfg.email) {
+        // Never carry the previous account's local profile, members or tasks
+        // into another account session.
+        setState((prev) => ({
+          ...prev,
+          tasks: [],
+          cloudTasks: [],
+          cloudWorkspaces: [],
+          deletedTasks: {},
+          deletedWorkspaceIds: {},
+          members: [{ id: 'm-self', name: cfg.userName || cfg.email, role: '工作区管理员', color: '#99442E' }],
+          profile: { name: cfg.userName || cfg.email, email: cfg.email, role: '工作区管理员' },
+          sharedModels: {},
+          groupMessages: {},
+          groupModels: {},
+          groupSkills: {},
+          activity: [{ id: `act-account-${Date.now()}`, text: `已切换到 ${cfg.email} 的企业账号`, time: Date.now() }],
+        }));
+      }
+      const pullOk = await runRemoteSync('pull', cfg, { silent: true });
+      const pushOk = pullOk ? await runRemoteSync('both', cfg, { silent: true }) : false;
+      if (pushOk) {
+        return { ok: true, message: `欢迎回来，${cfg.userName || cfg.email}！已加载你的云端工作区` };
+      }
+      return {
+        ok: false,
+        message: persistedSecurely
+          ? `已连接 ${cfg.baseUrl}，云端同步稍后可在设置中重试`
+          : '账号已连接，但系统安全存储不可用；云端同步稍后重试',
+      };
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : '连接远端失败' };
+    } finally {
+      setRemoteBusy(false);
+    }
+  }, [runRemoteSync, setState]);
+
+  const disconnectRemote = useCallback((): void => {
+    const cleared: RemoteConfig = { ...remoteRef.current, token: '' };
+    void window.electronAPI?.account?.clearToken?.();
+    saveRemoteConfig(cleared);
+    remoteRef.current = cleared;
+    setRawRemote(cleared);
+    broadcast({ source: instanceIdRef.current, remote: cleared });
+  }, []);
+
+  // Restore secure token + E2E passphrase on mount so Settings works standalone
+  // even when the Workbench dashboard is not mounted.
+  const hydratedRef = useRef(false);
+  useEffect(() => {
+    if (hydratedRef.current) return;
+    hydratedRef.current = true;
+    let active = true;
+    const hydrate = async () => {
+      const creds = await readSecureCredentials();
+      if (!active) return;
+      const metadata = remoteRef.current;
+      const token = creds.token || metadata.token || '';
+      if (token && !creds.token && window.electronAPI?.account?.setToken) {
+        await window.electronAPI.account.setToken(token);
+      }
+      const saved: RemoteConfig = {
+        ...metadata,
+        token,
+        ...(creds.e2ePassphrase ? { e2ePassphrase: creds.e2ePassphrase, encryption: 'e2e' as const } : {}),
+      };
+      remoteRef.current = saved;
+      setRawRemote(saved);
+      if (token) {
+        saveRemoteConfig(saved);
+        await runRemoteSync('pull', saved, { silent: true });
+        return;
+      }
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 8000);
+      fetch(`${saved.baseUrl}/api/auth/me`, { signal: controller.signal, headers: { Accept: 'application/json' } })
+        .then((res) => { if (active) setCloudProbeState(res.status > 0 && res.status < 500 ? 'reachable' : 'offline'); })
+        .catch(() => { if (active) setCloudProbeState('offline'); })
+        .finally(() => window.clearTimeout(timer));
+    };
+    void hydrate();
+    return () => { active = false; };
+  }, [runRemoteSync]);
+
+  return {
+    state,
+    setState,
+    stateRef,
+    remote,
+    setRemote,
+    remoteRef,
+    isRemoteConnected: !!remote.token,
+    remoteBusy,
+    setRemoteBusy,
+    cloudProbeState,
+    setCloudProbeState,
+    remoteModels,
+    setRemoteModels,
+    remoteRevisionRef,
+    runRemoteSync,
+    connectRemote,
+    disconnectRemote,
+  };
+}

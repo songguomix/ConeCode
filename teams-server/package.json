@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Standalone ConeCode Teams collaboration & sync backend (zero external dependencies)",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "test": "node --test server.test.mjs account-id.test.mjs"
   }
 }

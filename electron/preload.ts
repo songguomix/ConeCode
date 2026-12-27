@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { SubAgentRun } from '../src/types/subAgent.types';
 import type { ComputerPreviewAppearance } from '../src/core/computer/preview';
 import type { UpdateDownloadProgress } from '../src/core/updates/updateClient';
-import type { GithubCreateBranchOptions, GithubPullOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
+import type { GithubCommitLocalOptions, GithubCreateBranchOptions, GithubPullOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
 
 contextBridge.exposeInMainWorld('electronAPI', {
   // File.path was removed in modern Electron; dropped Files resolve via webUtils.
@@ -125,6 +125,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   account: {
     beginAuth: () => ipcRenderer.invoke('account:begin-auth'),
+    getToken: () => ipcRenderer.invoke('account:get-token'),
+    setToken: (token: string) => ipcRenderer.invoke('account:set-token', token),
+    clearToken: () => ipcRenderer.invoke('account:clear-token'),
+    getE2EPassphrase: () => ipcRenderer.invoke('account:get-e2e-passphrase'),
+    setE2EPassphrase: (passphrase: string) => ipcRenderer.invoke('account:set-e2e-passphrase', passphrase),
+    clearE2EPassphrase: () => ipcRenderer.invoke('account:clear-e2e-passphrase'),
   },
   git: {
     publishRelease: (options: any) => ipcRenderer.invoke('git:publishRelease', options),
@@ -140,6 +146,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     localBranches: (cwd: string) => ipcRenderer.invoke('git:localBranches', cwd),
     remoteBranches: (opts: GithubRemoteOptions) => ipcRenderer.invoke('git:remoteBranches', opts),
     createBranch: (opts: GithubCreateBranchOptions) => ipcRenderer.invoke('git:createBranch', opts),
+    commitLocal: (opts: GithubCommitLocalOptions) => ipcRenderer.invoke('git:commitLocal', opts),
     pushProject: (opts: GithubPushOptions) => ipcRenderer.invoke('git:pushProject', opts),
     pullProject: (opts: GithubPullOptions) => ipcRenderer.invoke('git:pullProject', opts),
     review: (cwd: string, options: any) => ipcRenderer.invoke('git:review', cwd, options),

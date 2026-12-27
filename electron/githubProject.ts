@@ -1,6 +1,8 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type {
   GithubBranches,
+  GithubCommitLocalOptions,
+  GithubCommitLocalResult,
   GithubCreateBranchOptions,
   GithubLocalBranches,
   GithubPushOptions,
@@ -245,6 +247,28 @@ export async function listGithubRemoteBranches(runGit: GithubGitRunner, options:
   const destination = await resolveDestination(runGit, cwd, options);
   if (typeof destination === 'string') return { ok: false, branches: [], message: destination };
   return remoteBranches(runGit, cwd, destination);
+}
+
+/** Stage and commit local worktree changes without requiring a remote or pushing.
+ * Shares editWorktree's per-worktree lock with push/pull so concurrent operations
+ * cannot stage half of an in-flight task.
+ */
+export function commitLocalGithubProject(
+  runGit: GithubGitRunner,
+  options: GithubCommitLocalOptions,
+): Promise<GithubCommitLocalResult> {
+  let committed = false;
+  return editWorktree(runGit, options?.cwd, async (cwd) => {
+    const status = await runGit(['status', '--porcelain'], cwd);
+    if (status.code !== 0) return { ok: false, message: gitError(status, 'Could not read Git status.') };
+    if (!status.stdout.trim()) return { ok: true, message: 'No local changes to commit.' };
+    const add = await runGit(['add', '-A'], cwd);
+    if (add.code !== 0) return { ok: false, message: gitError(add, 'git add failed.') };
+    const commit = await runGit(['commit', '-m', clean(options?.message) || 'Update via ConeCode'], cwd);
+    if (commit.code !== 0) return { ok: false, message: gitError(commit, 'git commit failed.') };
+    committed = true;
+    return { ok: true, message: 'Committed local changes.' };
+  }).then((result) => ({ ...result, committed }));
 }
 
 export function pushGithubProject(runGit: GithubGitRunner, options: GithubPushOptions): Promise<OperationResult> {

@@ -8,6 +8,7 @@
 - GitHub 使用桌面端的 GitHub CLI 登录状态，通过主进程调用本机 Git，把当前工作区提交、推送到用户自己的仓库，也可以从该仓库快进拉取。代码文件、提交历史和 GitHub token 不会写入 Teams 服务。
 - `localStorage` 只保存 GitHub 仓库、分支和文件路径等偏好。OAuth refresh token、GitHub token 和 client secret 不经过 renderer，也不会写入 teams JSON 数据库。
 - Teams 服务只保存协作数据和连接器元数据，包括 provider、目标、作用域和更新时间。`POST /api/connectors` 不接受 token 字段，也没有代码上传或代码拉取接口。
+- 企业版启用端到端加密后，连接器目标也只留在桌面端本机，协作服务器不创建连接器记录。
 
 ## 快照结构
 
