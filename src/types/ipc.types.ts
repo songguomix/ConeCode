@@ -325,7 +325,6 @@ export interface ElectronAPI {
   };
   exec: {
     run: (command: string, cwd?: string, sandbox?: SandboxRequest) => Promise<ExecResult>;
-    spawn: (command: string, args: string[], cwd?: string) => Promise<ExecResult>;
   };
   app: {
     open: (appName: string) => Promise<boolean>;
@@ -346,7 +345,7 @@ export interface ElectronAPI {
   /** Self-update: metadata from agibase, installer fetched by Chromium. */
   update: {
     check: () => Promise<import('../core/updates/updateClient').UpdateCheckResult>;
-    download: (url: string, fileName?: string) => Promise<import('../core/updates/updateClient').UpdateDownloadStart>;
+    download: (url: string, fileName?: string, sha256?: string | null) => Promise<import('../core/updates/updateClient').UpdateDownloadStart>;
     reveal: (filePath: string) => Promise<boolean>;
     onProgress: (callback: (progress: import('../core/updates/updateClient').UpdateDownloadProgress) => void) => () => void;
   };

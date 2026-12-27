@@ -42,7 +42,7 @@ export default function NewChatHero() {
   return (
     <div className="flex-1 flex flex-col items-center justify-center px-4 py-8 max-w-[840px] mx-auto w-full my-auto min-w-0">
       {/* Brand & Greeting */}
-      <div className="flex flex-col items-center text-center mb-6 select-none">
+      <div className="new-chat-hero__brand flex flex-col items-center text-center mb-6 select-none">
         <div className="w-12 h-12 shrink-0 rounded-2xl overflow-hidden border border-[var(--glass-border)] shadow-xs flex items-center justify-center mb-4">
           <AppIcon size={48} className="w-full h-full object-cover" />
         </div>
@@ -52,17 +52,17 @@ export default function NewChatHero() {
       </div>
 
       {/* Centered ChatInput */}
-      <div className="w-full">
+      <div className="new-chat-hero__composer w-full">
         <ChatInput centered />
       </div>
 
       {/* Quick Suggestion Chips */}
-      <div className="mt-4 flex flex-wrap items-center justify-center gap-2 max-w-[760px]">
+      <div className="new-chat-hero__suggestions mt-4 flex flex-wrap items-center justify-center gap-2 max-w-[760px]">
         {suggestions.map((item) => (
           <button
             key={item.labelKey}
             onClick={() => setInputContent(item.prompt)}
-            className="flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[12px] bg-[var(--glass-card)] hover:bg-[var(--bg-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--glass-border)] hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] shadow-2xs transition-colors cursor-pointer"
+            className="new-chat-hero__suggestion flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[12px] bg-[var(--glass-card)] hover:bg-[var(--bg-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--glass-border)] hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)] shadow-2xs transition-colors cursor-pointer"
           >
             {item.icon}
             <span className="font-medium">{t(item.labelKey)}</span>

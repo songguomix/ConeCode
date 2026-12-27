@@ -86,6 +86,14 @@ describe('parseUpdatePayload', () => {
     expect(JSON.stringify(result)).not.toContain('<script>');
   });
 
+  it('accepts only a canonical SHA-256 digest from release metadata', () => {
+    const digest = 'A'.repeat(64);
+    expect(parseUpdatePayload({ ...payload, latest: { ...payload.latest, sha256: `sha256:${digest}` } }, '2.4.11').latest?.sha256)
+      .toBe(digest.toLowerCase());
+    expect(parseUpdatePayload({ ...payload, latest: { ...payload.latest, sha256: 'signature-from-server' } }, '2.4.11').latest?.sha256)
+      .toBeNull();
+  });
+
   it('reports no_update when the server version is not newer', () => {
     const result = parseUpdatePayload(
       { ...payload, update_available: false, latest: { ...payload.latest, version: '2.4.11' } },

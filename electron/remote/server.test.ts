@@ -3,11 +3,11 @@ import type http from 'http';
 import { describe, expect, it, vi } from 'vitest';
 import { RemoteServer } from './server';
 
-function request(server: RemoteServer, path = '/cmd', method = 'POST', requestKey?: string) {
+function request(server: RemoteServer, path = '/cmd', method = 'POST', requestKey?: string, remoteAddress = '127.0.0.1', extraHeaders: Record<string, string> = {}) {
   server.token ??= 'test-token';
   const req = Object.assign(new EventEmitter(), {
-    url: path, method, headers: { host: 'localhost', 'x-remote-token': server.token, 'x-remote-client': requestKey },
-    socket: { remoteAddress: '127.0.0.1' }, setTimeout: vi.fn(), destroy: vi.fn(),
+    url: path, method, headers: { host: 'localhost', 'x-remote-token': server.token, 'x-remote-client': requestKey, ...extraHeaders },
+    socket: { remoteAddress }, setTimeout: vi.fn(), destroy: vi.fn(),
   });
   const res = Object.assign(new EventEmitter(), {
     destroyed: false, writableEnded: false, status: 0, body: '',
@@ -120,5 +120,22 @@ describe('native remote request replies', () => {
     expect(run).not.toHaveBeenCalled();
     request(server).send({ type: 'listDir', reqId: 'old-request' });
     expect(run).toHaveBeenCalledWith({ type: 'listDir', reqId: 'old-request' });
+  });
+});
+
+describe('remote authentication and kick boundaries', () => {
+  it('does not trust spoofed forwarded IP headers from a LAN peer after kick', () => {
+    const server = new RemoteServer();
+    server.setPassword('pw');
+    const stream = request(server, '/events', 'GET', undefined, '192.0.2.10', { 'x-forwarded-for': '198.51.100.20', 'x-remote-pass': 'pw' });
+    expect(stream.res.status).toBe(200);
+    expect(server.clientList()).toHaveLength(1);
+    server.kick('1');
+    expect((server as unknown as { blocked: Set<string> }).blocked.has('192.0.2.10')).toBe(true);
+    // The first connection is client id 1. A reconnect from the same socket must
+    // remain blocked even when it supplies a forged forwarded address.
+    const blocked = request(server, '/api/state', 'GET', undefined, '192.0.2.10', { 'x-forwarded-for': '198.51.100.20', 'x-remote-pass': 'pw' });
+    expect(blocked.res.status).toBe(403);
+    stream.res.emit('close');
   });
 });

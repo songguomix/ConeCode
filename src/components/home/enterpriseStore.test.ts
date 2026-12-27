@@ -42,6 +42,32 @@ describe('enterpriseStore', () => {
     expect(reloaded.tasks[0].id).toBe(next.tasks[0].id);
   });
 
+  it('persists, edits and imports a task working context path', () => {
+    const storage = memoryStorage();
+    const base = loadEnterpriseState(storage, 1000);
+    const created = addTask(base, {
+      title: '上下文任务',
+      prompt: '在指定工作上下文中执行',
+      assignee: '我',
+      functionName: '研发',
+      priority: '中',
+      contextPath: '  /workspaces/conecode  ',
+    }, 2000);
+    const createdTask = created.tasks[0];
+    expect(createdTask.contextPath).toBe('/workspaces/conecode');
+
+    const edited = updateTask(created, createdTask.id, { contextPath: ' /workspaces/feature-a ' }, 3000);
+    expect(edited.tasks[0].contextPath).toBe('/workspaces/feature-a');
+    saveEnterpriseState(edited, storage);
+    expect(loadEnterpriseState(storage, 4000).tasks[0].contextPath).toBe('/workspaces/feature-a');
+
+    const imported = importTasksBundle(edited, [{
+      id: 'context-import-1', title: '导入任务', prompt: '使用导入的上下文', assignee: '外部', functionName: 'QA',
+      status: 'todo', priority: '低', contextPath: ' /workspaces/imported ', updatedAt: 5000,
+    }], 5000);
+    expect(imported.state.tasks.find((task) => task.id === 'context-import-1')?.contextPath).toBe('/workspaces/imported');
+  });
+
   it('falls back to seed state on corrupted storage', () => {
     const storage = memoryStorage('{broken json');
     const state = loadEnterpriseState(storage, 5000);
@@ -70,6 +96,18 @@ describe('enterpriseStore', () => {
     expect(computeSyncDiff(remoteNewer)).toEqual({ toPush: 0, toPull: 1 });
     const pulledRemote = pullFromCloud(remoteNewer, 1_700_000_051_000).state;
     expect(pulledRemote.tasks.find((t) => t.id === 'task-workspace-audit')?.prompt).toBe('远端新提示词');
+  });
+
+  it('treats a same-timestamp context path edit as a sync change', () => {
+    const base = loadEnterpriseState(null, 1000);
+    const source = base.tasks[0];
+    const state = {
+      ...base,
+      tasks: [{ ...source, updatedAt: 2000, contextPath: '/workspaces/local' }],
+      cloudTasks: [{ ...source, updatedAt: 2000, contextPath: '/workspaces/remote' }],
+      cloudWorkspaces: [],
+    };
+    expect(computeSyncDiff(state)).toEqual({ toPush: 1, toPull: 0 });
   });
 
   it('supports status transitions, edits and deletion with monotonic timestamps', () => {
@@ -119,7 +157,7 @@ describe('enterpriseStore', () => {
 
 describe('organization group helpers', async () => {
   const GT = 1_760_000_000_000;
-  const { createLocalGroup, appendLocalGroupMessage, applyRemoteSync, mergeGroupMessages, upsertGroupModel, upsertGroupSkill, removeGroupResource } = await import('./enterpriseStore');
+  const { createLocalGroup, appendLocalGroupMessage, acknowledgeGroupBridgeMessage, applyRemoteSync, mergeGroupMessages, queueGroupBridgeMessage, upsertGroupModel, upsertGroupSkill, removeGroupResource } = await import('./enterpriseStore');
 
   it('creates an owned organization group with a welcome message and persists it locally', () => {
     const base = loadEnterpriseState(null, GT);
@@ -144,6 +182,20 @@ describe('organization group helpers', async () => {
     const next = appendLocalGroupMessage(appendLocalGroupMessage(withGroup, two), one);
     expect(mergeGroupMessages(next.groupMessages[group.id], [two]).slice(0, 2).map((m) => m.id)).toEqual(['m1', 'm2']);
     expect(next.groupMessages[group.id].slice(0, 2).map((m) => m.id)).toEqual(['m1', 'm2']);
+  });
+
+  it('deduplicates direct and server bridge copies by stable event ID and acknowledges the outbox', () => {
+    const base = loadEnterpriseState(null, GT);
+    const { state, group } = createLocalGroup(base, { name: '桥接群' }, GT);
+    const local = { id: 'local-copy', eventId: 'event-1', workspaceId: group.id, senderId: 'u1', senderName: 'A', body: '同一条消息', createdAt: 10, pending: true };
+    const server = { ...local, id: 'server-copy', pending: false, createdAt: 11 };
+    const queued = queueGroupBridgeMessage(appendLocalGroupMessage(state, local), local);
+    expect(mergeGroupMessages(queued.groupMessages[group.id], [server])).toHaveLength(2);
+    const storage = memoryStorage();
+    saveEnterpriseState(queued, storage);
+    expect(loadEnterpriseState(storage, GT + 1).groupOutbox?.[group.id]?.[0]?.eventId).toBe('event-1');
+    const acknowledged = acknowledgeGroupBridgeMessage(queued, group.id, 'event-1');
+    expect(acknowledged.groupOutbox?.[group.id]).toBeUndefined();
   });
 
   it('supports creating a task in a specific column and upserting group resources', () => {

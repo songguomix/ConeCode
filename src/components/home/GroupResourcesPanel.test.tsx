@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import GroupResourcesPanel from './GroupResourcesPanel';
+import GroupResourcesPanel, { groupLocalModelOptions } from './GroupResourcesPanel';
 import type { CloudWorkspace, GroupSharedModel } from './enterpriseStore';
 
 const group: CloudWorkspace = {
@@ -46,6 +46,7 @@ const baseProps = (canManage: boolean) => ({
     { id: 'member-1', name: '成员甲' },
   ],
   models: [model],
+  localModels: [{ providerId: 'openai', providerName: 'OpenAI', modelId: 'gpt-4.1', modelName: 'GPT-4.1' }],
   skills: [],
   installedSkillNames: [],
   busy: false,
@@ -59,25 +60,41 @@ const baseProps = (canManage: boolean) => ({
 });
 
 describe('GroupResourcesPanel shared model management entry', () => {
+  it('filters local models by provider or model text and groups them by provider', () => {
+    const groups = groupLocalModelOptions([
+      { providerId: 'openai', providerName: 'OpenAI', modelId: 'gpt-4.1', modelName: 'GPT-4.1' },
+      { providerId: 'openai', providerName: 'OpenAI', modelId: 'gpt-4o', modelName: 'GPT-4o' },
+      { providerId: 'anthropic', providerName: 'Anthropic', modelId: 'claude-3-7', modelName: 'Claude 3.7' },
+    ], 'anthropic');
+    expect(groups).toHaveLength(1);
+    expect(groups[0].providerName).toBe('Anthropic');
+    expect(groups[0].items.map((item) => item.modelId)).toEqual(['claude-3-7']);
+    expect(groupLocalModelOptions([
+      { providerId: 'openai', providerName: 'OpenAI', modelId: 'gpt-4.1', modelName: 'GPT-4.1' },
+      { providerId: 'openai', providerName: 'OpenAI', modelId: 'gpt-4o', modelName: 'GPT-4o' },
+      { providerId: 'anthropic', providerName: 'Anthropic', modelId: 'claude-3-7', modelName: 'Claude 3.7' },
+    ]).map((group) => group.providerId)).toEqual(['openai', 'anthropic']);
+  });
+
   it('shows the group model management entry, availability state and member scope to managers', () => {
     const html = renderToStaticMarkup(createElement(GroupResourcesPanel, {
       ...baseProps(true),
       models: [model, disabledModel],
     }));
-    expect(html).toContain('群共享模型');
-    expect(html).toContain('添加模型');
-    expect(html).toContain('本机模型');
+    expect(html).toMatch(/群共享模型|Shared models/);
+    expect(html).toMatch(/添加模型|Add model/);
+    expect(html).toMatch(/本机模型|Local models/);
     expect(html).toContain('成员甲');
-    expect(html).toContain('编辑共享模型 代码评审模型');
-    expect(html).toContain('已停用');
+    expect(html).toMatch(/编辑共享模型 代码评审模型|Edit shared model 代码评审模型/);
+    expect(html).toMatch(/已停用|Disabled/);
   });
 
   it('keeps management controls hidden for regular members while preserving use action', () => {
     const html = renderToStaticMarkup(createElement(GroupResourcesPanel, baseProps(false)));
-    expect(html).toContain('群共享模型');
-    expect(html).toContain('在群聊中使用');
-    expect(html).not.toContain('添加模型');
-    expect(html).not.toContain('编辑共享模型 代码评审模型');
-    expect(html).not.toContain('移除共享模型 代码评审模型');
+    expect(html).toMatch(/群共享模型|Shared models/);
+    expect(html).toMatch(/在群聊中使用|Use in group chat/);
+    expect(html).not.toMatch(/添加模型|Add model/);
+    expect(html).not.toMatch(/编辑共享模型 代码评审模型|Edit shared model 代码评审模型/);
+    expect(html).not.toMatch(/移除共享模型 代码评审模型|Remove shared model 代码评审模型/);
   });
 });

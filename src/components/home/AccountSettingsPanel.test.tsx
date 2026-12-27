@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AccountSettingsPanel from './AccountSettingsPanel';
+import { useLanguageStore } from '../../stores/language.store';
 
 vi.mock('../../stores/theme.store', () => ({
   useThemeStore: Object.assign(
@@ -19,6 +20,8 @@ describe('AccountSettingsPanel', () => {
       removeItem: (key: string) => { store.delete(key); },
       clear: () => store.clear(),
     });
+    // Keep the rendering assertions stable while the app supports multiple locales.
+    useLanguageStore.getState().setLocale('zh');
   });
 
   afterEach(() => {

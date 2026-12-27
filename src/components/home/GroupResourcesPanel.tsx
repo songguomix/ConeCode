@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Check, Cpu, Package, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react';
 import type { CloudWorkspace, GroupSharedModel, GroupSharedSkill } from './enterpriseStore';
 import { Button } from '@/components/ui/button';
@@ -9,9 +9,11 @@ import { Card } from '@/components/ui/card';
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Field, FieldGroup, FieldLabel, FieldSet, FieldLegend } from '@/components/ui/field';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
 import { MemberAvatar } from './groupUi';
+import { useLanguageStore } from '../../stores/language.store';
 
 interface ModelDraft {
   id?: string;
@@ -21,6 +23,34 @@ interface ModelDraft {
   endpoint: string;
   enabled: boolean;
   assignedUserIds: string[];
+}
+
+export interface LocalModelOption {
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  modelName: string;
+}
+
+export interface LocalModelGroup {
+  providerId: string;
+  providerName: string;
+  items: LocalModelOption[];
+}
+
+/** Filter the local catalog and keep the result grouped by provider. */
+export function groupLocalModelOptions(localModels: LocalModelOption[], search = ''): LocalModelGroup[] {
+  const query = search.trim().toLowerCase();
+  const filtered = query
+    ? localModels.filter((item) => `${item.providerName} ${item.providerId} ${item.modelName} ${item.modelId}`.toLowerCase().includes(query))
+    : localModels;
+  const groups = new Map<string, LocalModelGroup>();
+  for (const item of filtered) {
+    const current = groups.get(item.providerId);
+    if (current) current.items.push(item);
+    else groups.set(item.providerId, { providerId: item.providerId, providerName: item.providerName, items: [item] });
+  }
+  return [...groups.values()];
 }
 
 interface SkillDraft {
@@ -41,6 +71,7 @@ interface GroupResourcesPanelProps {
   remoteConnected: boolean;
   members: Array<{ id: string; name: string; email?: string }>;
   models: GroupSharedModel[];
+  localModels?: LocalModelOption[];
   skills: GroupSharedSkill[];
   installedSkillNames: string[];
   busy: boolean;
@@ -54,7 +85,9 @@ interface GroupResourcesPanelProps {
 }
 
 export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
-  const { kind, group, canManage, members, models, skills } = props;
+  const { kind, group, canManage, members, models, localModels = [], skills } = props;
+  const { t } = useLanguageStore();
+  const text = (key: string, values: Record<string, string> = {}) => Object.entries(values).reduce((value, [name, replacement]) => value.split(`{${name}}`).join(replacement), t(key));
   const [editorOpen, setEditorOpen] = useState(false);
   const [modelDraft, setModelDraft] = useState<ModelDraft>(EMPTY_MODEL);
   const [skillDraft, setSkillDraft] = useState<SkillDraft>(EMPTY_SKILL);
@@ -62,13 +95,15 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<{ id: string; name: string } | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [localModelSearch, setLocalModelSearch] = useState('');
 
   const items = kind === 'model' ? models : skills;
-  const noun = kind === 'model' ? '共享模型' : '共享 Skill';
+  const noun = kind === 'model' ? t('groupResourceSharedModels') : t('groupResourceSharedSkills');
 
   const openCreate = () => {
     setModelDraft(EMPTY_MODEL);
     setSkillDraft(EMPTY_SKILL);
+    setLocalModelSearch('');
     setEditorOpen(true);
   };
 
@@ -101,15 +136,19 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
   };
 
   const scopeLabel = (assigned: string[]) => {
-    if (!assigned.length) return '全员共享';
+    if (!assigned.length) return t('groupResourceAllMembers');
     if (assigned.length <= 2) {
       const names = assigned.map((id) => members.find((m) => m.id === id)?.name).filter(Boolean);
       if (names.length === assigned.length) return names.join('、');
     }
-    return `${assigned.length} 人可见`;
+    return text('groupResourceVisibleMembers', { count: String(assigned.length) });
   };
 
   const selectedScope = kind === 'model' ? modelDraft.assignedUserIds : skillDraft.assignedUserIds;
+  const localModelGroups = useMemo(() => groupLocalModelOptions(localModels, localModelSearch), [localModelSearch, localModels]);
+  const selectedLocalModelKey = localModels.some((item) => item.providerId === modelDraft.provider && item.modelId === modelDraft.model)
+    ? `${modelDraft.provider}::${modelDraft.model}`
+    : '';
   const setSelectedScope = (ids: string[]) => {
     if (kind === 'model') setModelDraft((d) => ({ ...d, assignedUserIds: ids }));
     else setSkillDraft((d) => ({ ...d, assignedUserIds: ids }));
@@ -129,7 +168,7 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
   };
 
   return (
-    <section className="mx-auto w-full max-w-[1180px] px-6 py-6" aria-label={kind === 'model' ? '群共享模型' : '群共享 Skill'}>
+    <section className="mx-auto w-full max-w-[1180px] px-6 py-6" aria-label={noun}>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <h2 className="text-[20px] font-semibold tracking-tight text-foreground">{noun}</h2>
@@ -139,13 +178,13 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
           {kind === 'model' && (
             <Button type="button" variant="outline" size="lg" onClick={props.onOpenLocalModels}>
               <Settings2 data-icon="inline-start" />
-              本机模型
+              {t('groupResourceLocalModels')}
             </Button>
           )}
           {canManage && (
             <Button type="button" size="lg" onClick={openCreate}>
               <Plus data-icon="inline-start" />
-              {kind === 'model' ? '添加模型' : '添加 Skill'}
+              {kind === 'model' ? t('groupResourceAddModel') : t('groupResourceAddSkill')}
             </Button>
           )}
         </div>
@@ -155,14 +194,14 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
         <Card className="py-12">
           <Empty>
             <EmptyHeader>
-              <EmptyTitle>还没有{noun}</EmptyTitle>
-              <EmptyDescription>{canManage ? `添加后，群成员可在「${group.name}」的群聊中直接使用。` : '群主添加后会自动同步到这里。'}</EmptyDescription>
+              <EmptyTitle>{text('groupResourceEmpty', { noun })}</EmptyTitle>
+              <EmptyDescription>{canManage ? text('groupResourceEmptyManageHint', { name: group.name }) : t('groupResourceEmptyMemberHint')}</EmptyDescription>
             </EmptyHeader>
             {canManage && (
               <EmptyContent>
                 <Button type="button" size="lg" onClick={openCreate}>
                   <Plus data-icon="inline-start" />
-                  立即添加
+                  {t('groupResourceAddNow')}
                 </Button>
               </EmptyContent>
             )}
@@ -171,14 +210,14 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
       ) : (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {kind === 'model' ? models.map((model) => (
-            <Card key={model.id} className="flex-row items-center gap-4 p-5 transition-shadow hover:shadow-sm">
+            <Card key={model.id} className="workbench-list-item-enter flex-row items-center gap-4 p-5 transition-shadow hover:shadow-sm">
               <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground">
                 <Cpu className="size-5" />
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="truncate text-[16px] font-semibold text-foreground">{model.name}</h3>
-                  {!model.enabled && <Badge variant="outline">已停用</Badge>}
+                  {!model.enabled && <Badge variant="outline">{t('groupResourceDisabled')}</Badge>}
                   {model.assignedUserIds.length > 0 && (
                     <Badge variant="secondary">{scopeLabel(model.assignedUserIds)}</Badge>
                   )}
@@ -186,15 +225,15 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                 <p className="mt-1 truncate text-[14px] text-muted-foreground">{model.provider} · {model.model}</p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                <Button type="button" variant="outline" size="sm" onClick={() => props.onUseInChat('model', model)}>在群聊中使用</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => props.onUseInChat('model', model)}>{t('groupResourceUseInChat')}</Button>
                 {canManage && (
                   <>
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`编辑共享模型 ${model.name}`}
-                      title="编辑"
+                      aria-label={text('groupResourceEditModelAria', { name: model.name })}
+                      title={t('groupResourceEdit')}
                       onClick={() => {
                         setModelDraft({ id: model.id, name: model.name, provider: model.provider, model: model.model, endpoint: model.endpoint || '', enabled: model.enabled !== false, assignedUserIds: model.assignedUserIds || [] });
                         setEditorOpen(true);
@@ -204,17 +243,17 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                     </Button>
                     {pendingRemoval?.id === model.id ? (
                       <div className="flex items-center gap-1 rounded-lg bg-destructive/10 px-1.5 py-1">
-                        <span className="px-1 text-[11px] font-medium text-destructive">确认移除？</span>
-                        <Button type="button" variant="ghost" size="icon-xs" disabled={removingId === model.id} aria-label={`确认移除共享模型 ${model.name}`} title="确认移除" className="text-destructive hover:bg-destructive/10" onClick={() => void confirmRemoval()}><Check /></Button>
-                        <Button type="button" variant="ghost" size="icon-xs" disabled={removingId === model.id} aria-label="取消移除" title="取消" onClick={() => setPendingRemoval(null)}><X /></Button>
+                        <span className="px-1 text-[11px] font-medium text-destructive">{t('groupResourceConfirmRemove')}</span>
+                        <Button type="button" variant="ghost" size="icon-xs" disabled={removingId === model.id} aria-label={text('groupResourceConfirmRemoveModelAria', { name: model.name })} title={t('groupResourceConfirmRemove')} className="text-destructive hover:bg-destructive/10" onClick={() => void confirmRemoval()}><Check /></Button>
+                        <Button type="button" variant="ghost" size="icon-xs" disabled={removingId === model.id} aria-label={t('groupResourceCancelRemove')} title={t('groupResourceCancel')} onClick={() => setPendingRemoval(null)}><X /></Button>
                       </div>
                     ) : (
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        aria-label={`移除共享模型 ${model.name}`}
-                        title="从群内移除"
+                        aria-label={text('groupResourceRemoveModelAria', { name: model.name })}
+                        title={t('groupResourceRemoveFromGroup')}
                         className="text-muted-foreground hover:text-[var(--error)]"
                         onClick={() => setPendingRemoval({ id: model.id, name: model.name })}
                       >
@@ -228,17 +267,17 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
           )) : skills.map((skill) => {
             const installed = props.installedSkillNames.includes(skill.name);
             return (
-              <Card key={skill.id} className="flex-row items-center gap-4 p-5 transition-shadow hover:shadow-sm">
+              <Card key={skill.id} className="workbench-list-item-enter flex-row items-center gap-4 p-5 transition-shadow hover:shadow-sm">
                 <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground">
                   <Package className="size-5" />
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="truncate text-[16px] font-semibold text-foreground">{skill.name}</h3>
-                    {installed && <Badge variant="soft">已安装</Badge>}
+                    {installed && <Badge variant="soft">{t('groupResourceInstalled')}</Badge>}
                     {skill.assignedUserIds.length > 0 && <Badge variant="secondary">{scopeLabel(skill.assignedUserIds)}</Badge>}
                   </div>
-                  <p className="mt-1 line-clamp-1 text-[14px] text-muted-foreground">{skill.description || '群内共享 Skill'}</p>
+                  <p className="mt-1 line-clamp-1 text-[14px] text-muted-foreground">{skill.description || t('groupResourceSharedSkillFallback')}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <Button
@@ -257,7 +296,7 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                     }}
                   >
                     {installingId === skill.id && <Spinner data-icon="inline-start" />}
-                    {installed ? '更新并引用' : '安装并引用'}
+                    {installed ? t('groupResourceUpdateAndUse') : t('groupResourceInstallAndUse')}
                   </Button>
                   {canManage && (
                     <>
@@ -265,8 +304,8 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        aria-label={`编辑共享 Skill ${skill.name}`}
-                        title="编辑"
+                        aria-label={text('groupResourceEditSkillAria', { name: skill.name })}
+                        title={t('groupResourceEdit')}
                         onClick={() => {
                           setSkillDraft({ id: skill.id, name: skill.name, description: skill.description, content: skill.content, assignedUserIds: skill.assignedUserIds || [] });
                           setEditorOpen(true);
@@ -276,17 +315,17 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                       </Button>
                       {pendingRemoval?.id === skill.id ? (
                         <div className="flex items-center gap-1 rounded-lg bg-destructive/10 px-1.5 py-1">
-                          <span className="px-1 text-[11px] font-medium text-destructive">确认移除？</span>
-                          <Button type="button" variant="ghost" size="icon-xs" disabled={removingId === skill.id} aria-label={`确认移除共享 Skill ${skill.name}`} title="确认移除" className="text-destructive hover:bg-destructive/10" onClick={() => void confirmRemoval()}><Check /></Button>
-                          <Button type="button" variant="ghost" size="icon-xs" disabled={removingId === skill.id} aria-label="取消移除" title="取消" onClick={() => setPendingRemoval(null)}><X /></Button>
+                        <span className="px-1 text-[11px] font-medium text-destructive">{t('groupResourceConfirmRemove')}</span>
+                        <Button type="button" variant="ghost" size="icon-xs" disabled={removingId === skill.id} aria-label={text('groupResourceConfirmRemoveSkillAria', { name: skill.name })} title={t('groupResourceConfirmRemove')} className="text-destructive hover:bg-destructive/10" onClick={() => void confirmRemoval()}><Check /></Button>
+                        <Button type="button" variant="ghost" size="icon-xs" disabled={removingId === skill.id} aria-label={t('groupResourceCancelRemove')} title={t('groupResourceCancel')} onClick={() => setPendingRemoval(null)}><X /></Button>
                         </div>
                       ) : (
                         <Button
                           type="button"
                           variant="ghost"
                           size="icon-sm"
-                          aria-label={`移除共享 Skill ${skill.name}`}
-                          title="从群内移除"
+                          aria-label={text('groupResourceRemoveSkillAria', { name: skill.name })}
+                          title={t('groupResourceRemoveFromGroup')}
                           className="text-muted-foreground hover:text-[var(--error)]"
                           onClick={() => setPendingRemoval({ id: skill.id, name: skill.name })}
                         >
@@ -307,8 +346,8 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
           <SheetHeader>
             <SheetTitle>
               {kind === 'model'
-                ? (modelDraft.id ? '编辑共享模型' : '新增共享模型')
-                : (skillDraft.id ? '编辑共享 Skill' : '新增共享 Skill')}
+                ? (modelDraft.id ? t('groupResourceEditModelTitle') : t('groupResourceNewModelTitle'))
+                : (skillDraft.id ? t('groupResourceEditSkillTitle') : t('groupResourceNewSkillTitle'))}
             </SheetTitle>
           </SheetHeader>
 
@@ -324,23 +363,69 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
               <FieldGroup>
                 {kind === 'model' ? (
                   <>
+                    {localModels.length > 0 && (
+                      <Field>
+                        <FieldLabel htmlFor="gm-local-model">{t('groupResourceSelectLocalModel')}</FieldLabel>
+                        <Input
+                          id="gm-local-model-search"
+                          className="mb-2 h-10 text-[14px]"
+                          value={localModelSearch}
+                          onChange={(event) => setLocalModelSearch(event.target.value)}
+                          placeholder={t('groupResourceSearchLocalModel')}
+                          aria-label={t('groupResourceSearchLocalModelAria')}
+                        />
+                        <Select
+                          value={selectedLocalModelKey}
+                          onValueChange={(value) => {
+                            if (typeof value !== 'string') return;
+                            const selected = localModels.find((item) => `${item.providerId}::${item.modelId}` === value);
+                            if (!selected) return;
+                            setModelDraft((draft) => ({
+                              ...draft,
+                              provider: selected.providerId,
+                              model: selected.modelId,
+                              name: draft.name.trim() || selected.modelName,
+                            }));
+                          }}
+                        >
+                          <SelectTrigger id="gm-local-model" className="h-11 w-full text-[15px]" aria-label={t('groupResourceSelectLocalModel')}>
+                            <SelectValue placeholder={t('groupResourceSelectConfiguredModel')} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {localModelGroups.length > 0 ? localModelGroups.map((group) => (
+                              <SelectGroup key={group.providerId}>
+                                <SelectLabel>{group.providerName}</SelectLabel>
+                                {group.items.map((item) => (
+                                  <SelectItem key={`${item.providerId}::${item.modelId}`} value={`${item.providerId}::${item.modelId}`}>
+                                    {item.modelName || item.modelId}
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                            )) : (
+                              <div className="px-2.5 py-3 text-[13px] text-muted-foreground">{t('groupResourceNoMatchingLocalModel')}</div>
+                            )}
+                          </SelectContent>
+                        </Select>
+                        <p className="m-0 text-[12px] text-muted-foreground">{t('groupResourceLocalModelHint')}</p>
+                      </Field>
+                    )}
                     <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                       <Field>
-                        <FieldLabel htmlFor="gm-name">显示名称</FieldLabel>
-                        <Input id="gm-name" className="h-11 text-[15px]" value={modelDraft.name} onChange={(e) => setModelDraft({ ...modelDraft, name: e.target.value })} placeholder="代码评审专用模型" />
+                        <FieldLabel htmlFor="gm-name">{t('groupResourceDisplayName')}</FieldLabel>
+                        <Input id="gm-name" className="h-11 text-[15px]" value={modelDraft.name} onChange={(e) => setModelDraft({ ...modelDraft, name: e.target.value })} placeholder={t('groupResourceModelNamePlaceholder')} />
                       </Field>
                       <Field>
-                        <FieldLabel htmlFor="gm-provider">Provider</FieldLabel>
+                        <FieldLabel htmlFor="gm-provider">{t('groupResourceProvider')}</FieldLabel>
                         <Input id="gm-provider" className="h-11 text-[15px]" value={modelDraft.provider} onChange={(e) => setModelDraft({ ...modelDraft, provider: e.target.value })} placeholder="openai / anthropic" />
                       </Field>
                     </div>
                     <Field>
-                      <FieldLabel htmlFor="gm-model">模型标识</FieldLabel>
-                      <Input id="gm-model" className="h-11 text-[15px]" value={modelDraft.model} onChange={(e) => setModelDraft({ ...modelDraft, model: e.target.value })} placeholder="claude-sonnet-4-5" />
+                      <FieldLabel htmlFor="gm-model">{t('groupResourceModelId')}</FieldLabel>
+                      <Input id="gm-model" className="h-11 text-[15px]" value={modelDraft.model} onChange={(e) => setModelDraft({ ...modelDraft, model: e.target.value })} placeholder={t('groupResourceModelPlaceholder')} />
                     </Field>
                     <Field>
-                      <FieldLabel htmlFor="gm-endpoint">API 地址（可选）</FieldLabel>
-                      <Input id="gm-endpoint" className="h-11 text-[15px]" value={modelDraft.endpoint} onChange={(e) => setModelDraft({ ...modelDraft, endpoint: e.target.value })} placeholder="默认使用 Provider 地址" />
+                      <FieldLabel htmlFor="gm-endpoint">{t('groupResourceApiAddress')}</FieldLabel>
+                      <Input id="gm-endpoint" className="h-11 text-[15px]" value={modelDraft.endpoint} onChange={(e) => setModelDraft({ ...modelDraft, endpoint: e.target.value })} placeholder={t('groupResourceEndpointPlaceholder')} />
                     </Field>
                     <label htmlFor="gm-enabled" className="flex cursor-pointer items-center gap-3 rounded-lg border border-border bg-muted/30 px-3.5 py-3">
                       <input
@@ -351,24 +436,24 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                         className="size-4 accent-[var(--accent)]"
                       />
                       <span className="min-w-0">
-                        <span className="block text-[14px] font-medium text-foreground">启用共享模型</span>
-                        <span className="block text-[12px] leading-relaxed text-muted-foreground">停用后会从成员的模型选择器中隐藏，管理员仍可在这里重新启用。</span>
+                        <span className="block text-[14px] font-medium text-foreground">{t('groupResourceEnableSharedModel')}</span>
+                        <span className="block text-[12px] leading-relaxed text-muted-foreground">{t('groupResourceEnableSharedModelHint')}</span>
                       </span>
                     </label>
                   </>
                 ) : (
                   <>
                     <Field>
-                      <FieldLabel htmlFor="gs-name">Skill 名称</FieldLabel>
-                      <Input id="gs-name" className="h-11 text-[15px]" value={skillDraft.name} onChange={(e) => setSkillDraft({ ...skillDraft, name: e.target.value })} placeholder="PR 安全审查规范" />
+                      <FieldLabel htmlFor="gs-name">{t('groupResourceSkillName')}</FieldLabel>
+                      <Input id="gs-name" className="h-11 text-[15px]" value={skillDraft.name} onChange={(e) => setSkillDraft({ ...skillDraft, name: e.target.value })} placeholder={t('groupResourceSkillNamePlaceholder')} />
                     </Field>
                     <Field>
-                      <FieldLabel htmlFor="gs-desc">一句话说明</FieldLabel>
-                      <Input id="gs-desc" className="h-11 text-[15px]" value={skillDraft.description} onChange={(e) => setSkillDraft({ ...skillDraft, description: e.target.value })} placeholder="这个 Skill 用来做什么" />
+                      <FieldLabel htmlFor="gs-desc">{t('groupResourceSkillDescription')}</FieldLabel>
+                      <Input id="gs-desc" className="h-11 text-[15px]" value={skillDraft.description} onChange={(e) => setSkillDraft({ ...skillDraft, description: e.target.value })} placeholder={t('groupResourceSkillDescriptionPlaceholder')} />
                     </Field>
                     <Field>
-                      <FieldLabel htmlFor="gs-content">Skill 指令内容</FieldLabel>
-                      <Textarea id="gs-content" className="min-h-44 text-[14px]" value={skillDraft.content} onChange={(e) => setSkillDraft({ ...skillDraft, content: e.target.value })} placeholder="输入完整的 Skill 提示词与执行规范" />
+                      <FieldLabel htmlFor="gs-content">{t('groupResourceSkillContent')}</FieldLabel>
+                      <Textarea id="gs-content" className="min-h-44 text-[14px]" value={skillDraft.content} onChange={(e) => setSkillDraft({ ...skillDraft, content: e.target.value })} placeholder={t('groupResourceSkillContentPlaceholder')} />
                     </Field>
                   </>
                 )}
@@ -376,12 +461,12 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                 {members.length > 0 && (
                   <FieldSet>
                     <div className="flex items-center justify-between">
-                      <FieldLegend variant="label" className="mb-0">可见成员</FieldLegend>
+                      <FieldLegend variant="label" className="mb-0">{t('groupResourceVisibleMembers')}</FieldLegend>
                       {selectedScope.length > 0 && (
-                        <Button type="button" variant="link" size="sm" onClick={() => setSelectedScope([])}>恢复全员共享</Button>
+                        <Button type="button" variant="link" size="sm" onClick={() => setSelectedScope([])}>{t('groupResourceRestoreAllMembers')}</Button>
                       )}
                     </div>
-                    <p className="text-[13px] text-muted-foreground">不选择成员时，默认全员共享。</p>
+                    <p className="text-[13px] text-muted-foreground">{t('groupResourceAllMembersHint')}</p>
                     <ToggleGroup multiple value={selectedScope} onValueChange={(ids) => setSelectedScope(ids as string[])} className="flex flex-wrap gap-2">
                       {members.map((member) => (
                         <ToggleGroupItem key={member.id} value={member.id} variant="outline" className="h-10 rounded-full px-3.5 text-[14px]">
@@ -396,7 +481,7 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
             </div>
 
             <SheetFooter>
-              <Button type="button" variant="outline" size="lg" onClick={() => setEditorOpen(false)}>取消</Button>
+              <Button type="button" variant="outline" size="lg" onClick={() => setEditorOpen(false)}>{t('groupResourceCancel')}</Button>
               <Button
                 type="submit"
                 size="lg"
@@ -405,7 +490,7 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                   : !(skillDraft.name.trim() && skillDraft.content.trim()))}
               >
                 {saving && <Spinner data-icon="inline-start" />}
-                保存并同步
+                {t('groupResourceSaveAndSync')}
               </Button>
             </SheetFooter>
           </form>

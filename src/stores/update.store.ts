@@ -191,7 +191,9 @@ export const useUpdateStore = create<UpdateStore>((set, get) => ({
     set({ downloadStarting: true, downloadError: null });
     attachProgressBridge(set);
     try {
-      const start = await bridge.download(latest.downloadUrl, latest.fileName ?? undefined);
+      const start = latest.sha256
+        ? await bridge.download(latest.downloadUrl, latest.fileName ?? undefined, latest.sha256)
+        : await bridge.download(latest.downloadUrl, latest.fileName ?? undefined);
       if (!start.ok) {
         set({ downloadStarting: false, downloadError: start.error ?? 'failed' });
         return;

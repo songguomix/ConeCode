@@ -120,11 +120,21 @@ class PreviewManager extends EventEmitter {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
         return;
       }
+      // Lexical containment does not stop a project symlink from escaping the
+      // preview root. Resolve both paths before reading so a generated page
+      // cannot use `link-to-home/secret.txt` to expose unrelated local files.
+      const rootReal = fs.realpathSync(root);
+      const fileReal = fs.realpathSync(file);
+      const rootWithSep = rootReal.endsWith(path.sep) ? rootReal : rootReal + path.sep;
+      if (fileReal !== rootReal && !fileReal.startsWith(rootWithSep)) {
+        res.writeHead(403).end('Forbidden');
+        return;
+      }
       res.writeHead(200, {
-        'Content-Type': contentTypeFor(file),
+        'Content-Type': contentTypeFor(fileReal),
         // Never cache: the whole point is that the next reload shows new edits.
         'Cache-Control': 'no-store, must-revalidate',
-      }).end(fs.readFileSync(file));
+      }).end(fs.readFileSync(fileReal));
     } catch (err: any) {
       res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }).end(String(err?.message || err));
     }

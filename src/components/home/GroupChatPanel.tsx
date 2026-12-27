@@ -17,6 +17,7 @@ import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Marker, MarkerContent } from '@/components/ui/marker';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { cn } from 'cn';
+import { useLanguageStore } from '../../stores/language.store';
 
 interface GroupChatPanelProps {
   group: CloudWorkspace;
@@ -56,6 +57,7 @@ export default function GroupChatPanel({
   const [messageQuery, setMessageQuery] = useState('');
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const { t } = useLanguageStore();
 
   const filteredMessages = useMemo(() => {
     const query = messageQuery.trim().toLowerCase();
@@ -64,7 +66,9 @@ export default function GroupChatPanel({
   }, [messageQuery, messages]);
 
   const copyMessage = async (message: GroupMessage) => {
-    const text = message.resourceRef ? `${message.body}\n引用资源：${message.resourceRef.name}` : message.body;
+    const text = message.resourceRef
+      ? `${message.body}\n${t('groupChatQuotedResource').replace('{name}', message.resourceRef.name)}`
+      : message.body;
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
@@ -131,7 +135,7 @@ export default function GroupChatPanel({
   );
 
   return (
-    <section className="flex h-full min-h-0 w-full flex-col bg-[var(--bg-0)]" aria-label={`${group.name} 群聊`}>
+    <section className="flex h-full min-h-0 w-full flex-col bg-[var(--bg-0)]" aria-label={t('groupChatAria').replace('{name}', group.name)}>
       {group.announcement?.trim() && (
         <div className="flex shrink-0 items-center gap-2.5 border-b border-border bg-card px-6 py-3 text-[14px] text-foreground" role="note">
           <Megaphone className="size-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
@@ -145,17 +149,17 @@ export default function GroupChatPanel({
           <Input
             value={messageQuery}
             onChange={(event) => setMessageQuery(event.target.value)}
-            placeholder="搜索群聊消息"
-            aria-label="搜索群聊消息"
+            placeholder={t('groupChatSearch')}
+            aria-label={t('groupChatSearch')}
             className="h-8 border-border bg-[var(--bg-0)] pl-9 pr-8 text-[13px]"
           />
           {messageQuery && (
-            <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground" aria-label="清空消息搜索" onClick={() => setMessageQuery('')}>
+            <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground" aria-label={t('groupChatClearSearch')} onClick={() => setMessageQuery('')}>
               <X className="size-3.5" />
             </button>
           )}
         </div>
-        {messageQuery && <span className="shrink-0 text-[12px] text-muted-foreground">{filteredMessages.length} 条结果</span>}
+        {messageQuery && <span className="shrink-0 text-[12px] text-muted-foreground">{t('groupChatResults').replace('{count}', String(filteredMessages.length))}</span>}
       </div>
 
       <div className="min-h-0 flex-1">
@@ -168,8 +172,8 @@ export default function GroupChatPanel({
                     <Empty className="max-w-md">
                       <div className="mb-2"><GroupAvatar group={group} size={64} /></div>
                       <EmptyHeader>
-                        <EmptyTitle className="text-[20px]">欢迎来到 {group.name}</EmptyTitle>
-                        <EmptyDescription>发一条消息开始协作，也可以直接引用群共享模型或 Skill。</EmptyDescription>
+                        <EmptyTitle className="text-[20px]">{t('groupChatWelcome').replace('{name}', group.name)}</EmptyTitle>
+                        <EmptyDescription>{t('groupChatWelcomeDesc')}</EmptyDescription>
                       </EmptyHeader>
                     </Empty>
                   </div>
@@ -177,8 +181,8 @@ export default function GroupChatPanel({
                   <div className="flex min-h-[320px] flex-1 items-center justify-center">
                     <Empty className="max-w-md">
                       <EmptyHeader>
-                        <EmptyTitle className="text-[18px]">没有匹配的消息</EmptyTitle>
-                        <EmptyDescription>换一个关键词，或清空搜索继续查看群聊。</EmptyDescription>
+                        <EmptyTitle className="text-[18px]">{t('groupChatNoMatches')}</EmptyTitle>
+                        <EmptyDescription>{t('groupChatNoMatchesDesc')}</EmptyDescription>
                       </EmptyHeader>
                     </Empty>
                   </div>
@@ -222,8 +226,8 @@ export default function GroupChatPanel({
                               variant="ghost"
                               size="icon-xs"
                               className="size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/message:opacity-100 focus-visible:opacity-100"
-                              aria-label={copiedMessageId === message.id ? '已复制消息' : '复制消息'}
-                              title={copiedMessageId === message.id ? '已复制' : '复制消息'}
+                              aria-label={copiedMessageId === message.id ? t('groupChatCopiedMessage') : t('groupChatCopyMessage')}
+                              title={copiedMessageId === message.id ? t('copied') : t('groupChatCopyMessage')}
                               onClick={() => void copyMessage(message)}
                             >
                               {copiedMessageId === message.id ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
@@ -232,7 +236,7 @@ export default function GroupChatPanel({
                           {message.kind === 'task' && message.taskId && (
                             <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => onOpenTask(message.taskId!)}>
                               <CheckSquare data-icon="inline-start" />
-                              查看关联任务
+                              {t('groupChatViewTask')}
                             </Button>
                           )}
                         </MessageContent>
@@ -242,7 +246,7 @@ export default function GroupChatPanel({
                 })}
               </MessageScrollerContent>
             </MessageScrollerViewport>
-            <MessageScrollerButton direction="end" title="滚动到最新消息" />
+            <MessageScrollerButton direction="end" title={t('groupChatScrollLatest')} />
           </MessageScroller>
         </MessageScrollerProvider>
       </div>
@@ -260,7 +264,7 @@ export default function GroupChatPanel({
                     <AttachmentTitle>{attachment.name}</AttachmentTitle>
                   </AttachmentContent>
                   <AttachmentActions>
-                    <AttachmentAction aria-label="移除引用资源" onClick={() => onAttachmentChange(null)}><X /></AttachmentAction>
+                    <AttachmentAction aria-label={t('groupChatRemoveAttachment')} onClick={() => onAttachmentChange(null)}><X /></AttachmentAction>
                   </AttachmentActions>
                 </Attachment>
               </div>
@@ -278,16 +282,16 @@ export default function GroupChatPanel({
                   void submit();
                 }
               }}
-              placeholder={`发消息给「${group.name}」…`}
-              aria-label="群聊消息输入框"
+              placeholder={t('groupChatInputPlaceholder').replace('{name}', group.name)}
+              aria-label={t('groupChatInputAria')}
               className="min-h-[92px] resize-none border-0 bg-transparent px-4 py-3 text-[15px] leading-relaxed shadow-none focus-visible:ring-0"
             />
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-1 pb-3">
               <div className="flex flex-wrap items-center gap-1">
                 <Popover open={openMenu === 'mention'} onOpenChange={(open) => setOpenMenu(open ? 'mention' : null)}>
-                  {toolButton('mention', '成员', <AtSign className="size-4" />)}
+                  {toolButton('mention', t('groupChatMembers'), <AtSign className="size-4" />)}
                   <PopoverContent side="top" align="start" className="w-64">
-                    <PopoverHeader className="pb-1"><PopoverTitle>提及成员</PopoverTitle></PopoverHeader>
+                    <PopoverHeader className="pb-1"><PopoverTitle>{t('groupChatMentionMember')}</PopoverTitle></PopoverHeader>
                     <div className="max-h-64 overflow-y-auto">
                       {visibleMembers.map((member) => optionButton(member.id, (
                         <>
@@ -300,9 +304,9 @@ export default function GroupChatPanel({
                 </Popover>
 
                 <Popover open={openMenu === 'model'} onOpenChange={(open) => setOpenMenu(open ? 'model' : null)}>
-                  {toolButton('model', '模型', <Cpu className="size-4" />)}
+                  {toolButton('model', t('groupChatModel'), <Cpu className="size-4" />)}
                   <PopoverContent side="top" align="start" className="w-80">
-                    <PopoverHeader className="pb-1"><PopoverTitle>引用共享模型</PopoverTitle></PopoverHeader>
+                    <PopoverHeader className="pb-1"><PopoverTitle>{t('groupChatQuoteModel')}</PopoverTitle></PopoverHeader>
                     <div className="max-h-72 overflow-y-auto">
                       {sharedModels.length ? sharedModels.map((model) => optionButton(model.id, (
                         <>
@@ -313,16 +317,16 @@ export default function GroupChatPanel({
                           </span>
                         </>
                       ), () => onAttachmentChange({ kind: 'model', id: model.id, name: model.name }))) : (
-                        <p className="px-3 py-4 text-[14px] text-muted-foreground">本群还没有共享模型</p>
+                        <p className="px-3 py-4 text-[14px] text-muted-foreground">{t('groupChatNoSharedModels')}</p>
                       )}
                     </div>
                   </PopoverContent>
                 </Popover>
 
                 <Popover open={openMenu === 'skill'} onOpenChange={(open) => setOpenMenu(open ? 'skill' : null)}>
-                  {toolButton('skill', 'Skill', <Package className="size-4" />)}
+                  {toolButton('skill', t('groupChatSkill'), <Package className="size-4" />)}
                   <PopoverContent side="top" align="start" className="w-80">
-                    <PopoverHeader className="pb-1"><PopoverTitle>引用共享 Skill</PopoverTitle></PopoverHeader>
+                    <PopoverHeader className="pb-1"><PopoverTitle>{t('groupChatQuoteSkill')}</PopoverTitle></PopoverHeader>
                     <div className="max-h-72 overflow-y-auto">
                       {sharedSkills.length ? sharedSkills.map((skill) => optionButton(skill.id, (
                         <>
@@ -333,7 +337,7 @@ export default function GroupChatPanel({
                           </span>
                         </>
                       ), () => onAttachmentChange({ kind: 'skill', id: skill.id, name: skill.name }))) : (
-                        <p className="px-3 py-4 text-[14px] text-muted-foreground">本群还没有共享 Skill</p>
+                        <p className="px-3 py-4 text-[14px] text-muted-foreground">{t('groupChatNoSharedSkills')}</p>
                       )}
                     </div>
                   </PopoverContent>
@@ -347,7 +351,7 @@ export default function GroupChatPanel({
                   className={cn('text-muted-foreground', asTask && 'bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent-soft)]')}
                 >
                   <CheckSquare data-icon="inline-start" />
-                  转为任务
+                  {t('groupChatConvertTask')}
                 </Button>
               </div>
 
@@ -359,7 +363,7 @@ export default function GroupChatPanel({
                 className="rounded-xl"
               >
                 {sending ? <Spinner data-icon="inline-start" /> : <Send data-icon="inline-start" />}
-                {sending ? '发送中' : asTask ? '发布任务' : '发送'}
+                {sending ? t('groupChatSending') : asTask ? t('groupChatPublishTask') : t('groupChatSend')}
               </Button>
             </div>
           </div>

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { app, BrowserWindow, ipcMain, net, session, shell } from 'electron';
 import {
   checkForUpdate,
@@ -18,7 +19,7 @@ import {
  */
 
 let downloadBridgeAttached = false;
-let pendingDownload: { url: string; fileName: string; expiresAt: number } | null = null;
+let pendingDownload: { url: string; fileName: string; expiresAt: number; sha256: string | null } | null = null;
 let activeDownload = false;
 let lastDownloadPath: string | null = null;
 
@@ -87,6 +88,22 @@ function canonicalDownloadUrl(raw: string): string | null {
   }
 }
 
+function normalizeSha256(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim().replace(/^sha256\s*[:=]\s*/i, '').replace(/\s+/g, '');
+  return /^[a-f0-9]{64}$/i.test(value) ? value.toLowerCase() : null;
+}
+
+function fileSha256(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.once('error', reject);
+    stream.once('end', () => resolve(hash.digest('hex')));
+  });
+}
+
 function attachDownloadBridge(downloads: Electron.Session): void {
   if (downloadBridgeAttached) return;
   downloadBridgeAttached = true;
@@ -94,10 +111,18 @@ function attachDownloadBridge(downloads: Electron.Session): void {
   downloads.on('will-download', (event, item) => {
     const pending = pendingDownload;
     const initialUrl = canonicalDownloadUrl(item.getURLChain()[0] ?? item.getURL());
+    const urlChain = item.getURLChain().map((entry) => canonicalDownloadUrl(entry));
+    const chainAllowed = urlChain.length > 0 && urlChain.every((entry) => entry !== null && isAllowedDownloadUrl(entry));
     if (!pending || Date.now() >= pending.expiresAt || initialUrl !== pending.url) {
       // This session is reserved for updates. Reject late or unexpected items
       // without consuming an outstanding request for the expected installer.
       event.preventDefault();
+      return;
+    }
+    if (!chainAllowed) {
+      pendingDownload = null;
+      event.preventDefault();
+      broadcast('update:download-progress', { state: 'error', message: 'blocked-redirect' } satisfies UpdateDownloadProgress);
       return;
     }
     pendingDownload = null;
@@ -124,22 +149,39 @@ function attachDownloadBridge(downloads: Electron.Session): void {
       } satisfies UpdateDownloadProgress);
     });
 
-    item.once('done', (_evt, state) => {
-      activeDownload = false;
-      if (state === 'completed') {
-        const filePath = item.getSavePath();
-        lastDownloadPath = filePath;
-        broadcast('update:download-progress', {
-          state: 'completed',
-          received: item.getReceivedBytes(),
-          total: item.getTotalBytes() || total,
-          path: filePath,
-        } satisfies UpdateDownloadProgress);
-      } else {
-        broadcast('update:download-progress', {
-          state: 'error',
-          message: state || 'failed',
-        } satisfies UpdateDownloadProgress);
+    item.once('done', async (_evt, state) => {
+      try {
+        if (state === 'completed') {
+          const filePath = item.getSavePath();
+          if (pending.sha256) {
+            try {
+              const actual = await fileSha256(filePath);
+              if (actual !== pending.sha256) {
+                try { fs.unlinkSync(filePath); } catch { /* best effort cleanup */ }
+                broadcast('update:download-progress', { state: 'error', message: 'integrity-mismatch' } satisfies UpdateDownloadProgress);
+                return;
+              }
+            } catch {
+              try { fs.unlinkSync(filePath); } catch { /* best effort cleanup */ }
+              broadcast('update:download-progress', { state: 'error', message: 'integrity-check-failed' } satisfies UpdateDownloadProgress);
+              return;
+            }
+          }
+          lastDownloadPath = filePath;
+          broadcast('update:download-progress', {
+            state: 'completed',
+            received: item.getReceivedBytes(),
+            total: item.getTotalBytes() || total,
+            path: filePath,
+          } satisfies UpdateDownloadProgress);
+        } else {
+          broadcast('update:download-progress', {
+            state: 'error',
+            message: state || 'failed',
+          } satisfies UpdateDownloadProgress);
+        }
+      } finally {
+        activeDownload = false;
       }
     });
   });
@@ -164,7 +206,7 @@ export function registerUpdateIpc(): void {
 
   ipcMain.handle(
     'update:download',
-    async (_, url: string, fileName?: string): Promise<UpdateDownloadStart> => {
+    async (_, url: string, fileName?: string, sha256?: string): Promise<UpdateDownloadStart> => {
       const initialUrl = typeof url === 'string' ? canonicalDownloadUrl(url) : null;
       if (!initialUrl || !isAllowedDownloadUrl(initialUrl)) return { ok: false, error: 'blocked' };
       if (activeDownload || (pendingDownload && Date.now() < pendingDownload.expiresAt)) return { ok: false, error: 'busy' };
@@ -176,7 +218,12 @@ export function registerUpdateIpc(): void {
         // error through `done` if it truly cannot write there.
       }
 
-      pendingDownload = { url: initialUrl, fileName: safeFileName(fileName || null, initialUrl), expiresAt: Date.now() + 60_000 };
+      pendingDownload = {
+        url: initialUrl,
+        fileName: safeFileName(fileName || null, initialUrl),
+        sha256: normalizeSha256(sha256),
+        expiresAt: Date.now() + 60_000,
+      };
       try {
         downloads.downloadURL(initialUrl);
       } catch {

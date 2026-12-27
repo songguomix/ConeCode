@@ -121,7 +121,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   exec: {
     run: (command: string, cwd?: string, sandbox?: any) => ipcRenderer.invoke('exec:run', command, cwd, sandbox),
-    spawn: (command: string, args: string[], cwd?: string) => ipcRenderer.invoke('exec:spawn', command, args, cwd),
   },
   app: {
     open: (appName: string) => ipcRenderer.invoke('app:open', appName),
@@ -336,7 +335,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   update: {
     check: () => ipcRenderer.invoke('update:check'),
-    download: (url: string, fileName?: string) => ipcRenderer.invoke('update:download', url, fileName),
+    download: (url: string, fileName?: string, sha256?: string | null) => ipcRenderer.invoke('update:download', url, fileName, sha256),
     reveal: (filePath: string) => ipcRenderer.invoke('update:reveal', filePath),
     onProgress: (callback: (progress: UpdateDownloadProgress) => void) => {
       const listener = (_: unknown, progress: UpdateDownloadProgress) => callback(progress);

@@ -90,6 +90,15 @@ function persistSoon() {
 }
 
 const nowMs = () => Date.now();
+// Client clocks are useful for conflict ordering, but accepting arbitrary
+// future values lets one member write a tombstone or route revision that can
+// suppress every later sync.  Keep a small skew allowance for normal clock
+// drift while bounding the damage from forged timestamps.
+const MAX_CLIENT_FUTURE_SKEW_MS = 5 * 60_000;
+function clientTimestamp(value, fallback = nowMs()) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return fallback;
+  return Math.min(value, nowMs() + MAX_CLIENT_FUTURE_SKEW_MS);
+}
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const userIdForEmail = (email) => 'u-' + sha256(email).slice(0, 16);
 const hashPassword = (password, salt) => crypto.scryptSync(password, salt, 64).toString('hex');
@@ -433,6 +442,7 @@ function newJoinRequest({ workspaceId, method, identifier, target }) {
 function publicMessage(message) {
   return {
     id: message.id,
+    ...(message.eventId ? { eventId: message.eventId } : {}),
     workspaceId: message.workspaceId,
     senderId: message.senderId || '',
     senderName: message.senderName || '',
@@ -594,11 +604,17 @@ function createSession(user) {
 }
 
 function readSessionCookie(req) {
+  return readCookie(req, 'teams_session');
+}
+
+function readCookie(req, name) {
   const raw = req.headers.cookie || '';
   for (const part of raw.split(';')) {
     const idx = part.indexOf('=');
     if (idx < 0) continue;
-    if (part.slice(0, idx).trim() === 'teams_session') return decodeURIComponent(part.slice(idx + 1).trim());
+    if (part.slice(0, idx).trim() === name) {
+      try { return decodeURIComponent(part.slice(idx + 1).trim()); } catch { return null; }
+    }
   }
   return null;
 }
@@ -607,6 +623,12 @@ function sessionCookieHeader(req, token, maxAge) {
   const forwardedProto = (req.headers['x-forwarded-proto'] || '').toString().split(',')[0].trim();
   const secure = PUBLIC_URL.startsWith('https://') || forwardedProto === 'https' ? '; Secure' : '';
   return `teams_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+}
+
+function oauthStateCookieHeader(req, state, maxAge = 600) {
+  const forwardedProto = (req.headers['x-forwarded-proto'] || '').toString().split(',')[0].trim();
+  const secure = PUBLIC_URL.startsWith('https://') || forwardedProto === 'https' ? '; Secure' : '';
+  return `oauth_state=${encodeURIComponent(state)}; Path=/api/auth/oauth; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
 function getAuthUser(req) {
@@ -652,15 +674,24 @@ function cleanAssignedUserIds(raw, ws, fallback = []) {
   return Array.from(new Set(raw.filter((entry) => typeof entry === 'string' && memberIds.has(entry)))).slice(0, 500);
 }
 
-function appendGroupMessage({ workspaceId, senderId = '', senderName = '群助手', body, kind = 'system', taskId = '', resourceRef = null }) {
+function appendGroupMessage({ workspaceId, senderId = '', senderName = '群助手', body, kind = 'system', taskId = '', resourceRef = null, eventId = '' }) {
   if (!isSafeRecordKey(workspaceId)) return null;
   // E2E workspaces carry group messages inside the client-encrypted payload.
   // Server-generated system messages would otherwise reintroduce plaintext.
   if (db.workspaces?.[workspaceId]?.e2e) return null;
   const cleanBody = typeof body === 'string' ? body.trim().slice(0, 4000) : '';
   if (!cleanBody) return null;
+  const cleanEventId = typeof eventId === 'string' && isSafeRecordKey(eventId) ? eventId.slice(0, 180) : '';
+  if (cleanEventId) {
+    const existing = Object.values(db.messages || {}).find((item) => item
+      && item.workspaceId === workspaceId
+      && item.senderId === senderId
+      && item.eventId === cleanEventId);
+    if (existing) return existing;
+  }
   const message = {
     id: `msg-${crypto.randomBytes(10).toString('hex')}`,
+    ...(cleanEventId ? { eventId: cleanEventId } : {}),
     workspaceId,
     senderId,
     senderName: String(senderName || '群助手').slice(0, 50),
@@ -736,8 +767,8 @@ function cleanE2ERoute(raw, workspaceId, now) {
     ...(STATUSES.has(raw.status) ? { status: raw.status } : {}),
     ...(PRIORITIES.has(raw.priority) ? { priority: raw.priority } : {}),
     ...(typeof raw.assigneeId === 'string' && isSafeRecordKey(raw.assigneeId) ? { assigneeId: raw.assigneeId.slice(0, 120) } : {}),
-    claimedAt: typeof raw.claimedAt === 'number' && Number.isFinite(raw.claimedAt) && raw.claimedAt > 0 ? raw.claimedAt : 0,
-    updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt > 0 ? raw.updatedAt : now,
+    claimedAt: clientTimestamp(raw.claimedAt, 0),
+    updatedAt: clientTimestamp(raw.updatedAt, now),
   };
   return route;
 }
@@ -905,7 +936,7 @@ function sanitizeTask(raw, fallbackWorkspaceId, now) {
   if (!title) return null;
   const status = STATUSES.has(raw.status) ? raw.status : 'todo';
   const priority = PRIORITIES.has(raw.priority) ? raw.priority : '中';
-  const ts = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt > 0 ? raw.updatedAt : now;
+  const ts = clientTimestamp(raw.updatedAt, now);
   return {
     id: raw.id,
     title,
@@ -914,15 +945,16 @@ function sanitizeTask(raw, fallbackWorkspaceId, now) {
     assignee: typeof raw.assignee === 'string' ? raw.assignee.slice(0, 80) : '',
     assigneeId: typeof raw.assigneeId === 'string' ? raw.assigneeId.slice(0, 120) : '',
     assignmentPrompt: typeof raw.assignmentPrompt === 'string' ? raw.assignmentPrompt.slice(0, 50000) : '',
-    claimedAt: typeof raw.claimedAt === 'number' && Number.isFinite(raw.claimedAt) && raw.claimedAt > 0 ? raw.claimedAt : 0,
+    claimedAt: clientTimestamp(raw.claimedAt, 0),
     notes: [],
     functionName: typeof raw.functionName === 'string' ? raw.functionName.slice(0, 80) : '',
     status,
     priority,
     workspaceId: fallbackWorkspaceId,
+    contextPath: typeof raw.contextPath === 'string' ? raw.contextPath.trim().slice(0, 2000) : '',
     reviewedBy: typeof raw.reviewedBy === 'string' ? raw.reviewedBy.slice(0, 80) : '',
     reviewedById: typeof raw.reviewedById === 'string' ? raw.reviewedById.slice(0, 120) : '',
-    reviewedAt: typeof raw.reviewedAt === 'number' && Number.isFinite(raw.reviewedAt) && raw.reviewedAt > 0 ? raw.reviewedAt : 0,
+    reviewedAt: clientTimestamp(raw.reviewedAt, 0),
     reviewNote: typeof raw.reviewNote === 'string' ? raw.reviewNote.slice(0, 2000) : '',
     updatedAt: ts,
   };
@@ -932,9 +964,15 @@ async function handleApi(req, res, url) {
   const method = req.method || 'GET';
   const origin = resolveCorsOrigin(req);
   const hasOriginHeader = typeof req.headers.origin === 'string' && req.headers.origin.trim() !== '';
-  // Nginx supplies X-Real-IP from the connecting client. Trusting the first
-  // X-Forwarded-For value lets a caller spoof the rate-limit bucket.
-  const ip = (req.headers['x-real-ip'] || req.socket.remoteAddress || 'unknown').toString().trim();
+  // Nginx supplies X-Real-IP from the connecting client. Only trust that
+  // header when Node received the request from a local reverse proxy. A direct
+  // client must not be able to spoof its rate-limit bucket.
+  const socketIp = normalizeClientIp(req.socket?.remoteAddress || '');
+  const fromLocalProxy = socketIp === '127.0.0.1' || socketIp === '::1';
+  const claimedIp = fromLocalProxy && typeof req.headers['x-real-ip'] === 'string'
+    ? req.headers['x-real-ip']
+    : socketIp || 'unknown';
+  const ip = String(claimedIp).trim() || 'unknown';
 
   if (method === 'OPTIONS') {
     if (hasOriginHeader && !origin) {
@@ -966,8 +1004,15 @@ async function handleApi(req, res, url) {
   if (method === 'GET' && oauthStartMatch) {
     const provider = oauthStartMatch[1];
     if (!oauthProviderConfigured(provider)) return sendJson(res, 503, { ok: false, error: `${providerLabel(provider)} 登录尚未配置` }, origin);
+    if (!rateLimit(ip, 'oauth-start', 30, 15 * 60_000)) {
+      return sendJson(res, 429, { ok: false, error: '第三方登录请求过于频繁，请稍后再试' }, origin);
+    }
     for (const [key, entry] of oauthStates) {
       if (!entry || entry.expiresAt <= nowMs()) oauthStates.delete(key);
+    }
+    // Bound memory even if many source IPs distribute the request flood.
+    if (oauthStates.size >= 10_000) {
+      return sendJson(res, 503, { ok: false, error: '第三方登录服务繁忙，请稍后再试' }, origin);
     }
     const state = crypto.randomBytes(32).toString('base64url');
     const returnParams = new URLSearchParams();
@@ -977,7 +1022,15 @@ async function handleApi(req, res, url) {
     }
     oauthStates.set(sha256(state), { provider, returnQuery: returnParams.toString(), expiresAt: nowMs() + OAUTH_STATE_TTL_MS });
     const target = oauthAuthorizationUrl(provider, state);
-    res.writeHead(302, { Location: target, 'Cache-Control': 'no-store' });
+    // Bind the OAuth state to the browser that initiated the flow. Without this
+    // cookie an attacker can start OAuth with their own account and send the
+    // callback URL to a victim, silently switching the victim into the attacker's
+    // session (login CSRF / session swapping).
+    res.writeHead(302, {
+      Location: target,
+      'Set-Cookie': oauthStateCookieHeader(req, state),
+      'Cache-Control': 'no-store',
+    });
     return res.end();
   }
 
@@ -989,15 +1042,30 @@ async function handleApi(req, res, url) {
     const state = url.searchParams.get('state') || '';
     const stateKey = state ? sha256(state) : '';
     const savedState = oauthStates.get(stateKey);
-    oauthStates.delete(stateKey);
+    const stateCookie = readCookie(req, 'oauth_state');
+    const stateMatchesCookie = !!state && !!stateCookie && state.length === stateCookie.length
+      && crypto.timingSafeEqual(Buffer.from(state), Buffer.from(stateCookie));
+    const clearOAuthStateCookie = oauthStateCookieHeader(req, '', 0);
     if (error) {
-      res.writeHead(302, { Location: redirectWithOAuthError(`${providerLabel(provider)} 登录已取消`, savedState?.returnQuery) });
+      if (savedState && stateMatchesCookie) oauthStates.delete(stateKey);
+      res.writeHead(302, {
+        Location: redirectWithOAuthError(`${providerLabel(provider)} 登录已取消`, savedState?.returnQuery),
+        'Set-Cookie': clearOAuthStateCookie,
+        'Cache-Control': 'no-store',
+      });
       return res.end();
     }
-    if (!savedState || savedState.provider !== provider || savedState.expiresAt <= nowMs() || !code) {
-      res.writeHead(302, { Location: redirectWithOAuthError('第三方登录校验已过期，请重新开始', savedState?.returnQuery) });
+    if (!savedState || !stateMatchesCookie || savedState.provider !== provider || savedState.expiresAt <= nowMs() || !code) {
+      res.writeHead(302, {
+        Location: redirectWithOAuthError('第三方登录校验已过期，请重新开始', savedState?.returnQuery),
+        'Set-Cookie': clearOAuthStateCookie,
+        'Cache-Control': 'no-store',
+      });
       return res.end();
     }
+    // Consume the state only after the browser-bound cookie has validated it.
+    // An unsolicited callback must not be able to burn a legitimate login flow.
+    oauthStates.delete(stateKey);
     try {
       const identity = await fetchOAuthIdentity(provider, code);
       const user = upsertOAuthUser(identity);
@@ -1011,13 +1079,20 @@ async function handleApi(req, res, url) {
       }
       res.writeHead(302, {
         Location: target.toString(),
-        'Set-Cookie': sessionCookieHeader(req, token, Math.floor(TOKEN_TTL_MS / 1000)),
+        'Set-Cookie': [
+          sessionCookieHeader(req, token, Math.floor(TOKEN_TTL_MS / 1000)),
+          clearOAuthStateCookie,
+        ],
         'Cache-Control': 'no-store',
       });
       return res.end();
     } catch (oauthError) {
       console.error(`[teams] ${provider} oauth error:`, oauthError?.message || oauthError);
-      res.writeHead(302, { Location: redirectWithOAuthError(oauthError?.message || '第三方登录失败', savedState.returnQuery) });
+      res.writeHead(302, {
+        Location: redirectWithOAuthError(oauthError?.message || '第三方登录失败', savedState.returnQuery),
+        'Set-Cookie': clearOAuthStateCookie,
+        'Cache-Control': 'no-store',
+      });
       return res.end();
     }
   }
@@ -1311,7 +1386,12 @@ async function handleApi(req, res, url) {
       if (existingWorkspace && (existingWorkspace.ownerId === user.id || user.role === 'admin') && Array.isArray(raw.adminIds)) {
         workspace.adminIds = Array.from(new Set(raw.adminIds.filter((mid) => typeof mid === 'string' && memberIds.includes(mid) && mid !== workspace.ownerId)));
       }
-      const routes = [];
+      // A workspace ciphertext is a client snapshot and may have been
+      // produced before another member added a task.  Keep previously known
+      // routing rows that are absent from this snapshot.  Explicit deletions
+      // are applied through deletedIds below, so retaining omitted rows here
+      // avoids silently losing concurrent work.
+      const routesById = new Map((existingRecord?.routes || []).map((route) => [route.id, route]));
       const seenRouteIds = new Set();
       for (const candidate of Array.isArray(raw.routes) ? raw.routes : []) {
         const route = cleanE2ERoute(candidate, id, now);
@@ -1331,9 +1411,10 @@ async function handleApi(req, res, url) {
           else if (previous?.status === 'review' && chosen.status !== 'review') chosen = previous;
           else if (previous?.status === 'done' && chosen.status !== 'done') chosen = previous;
         }
-        routes.push(chosen);
+        routesById.set(chosen.id, chosen);
       }
-      const incomingUpdatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now;
+      const routes = [...routesById.values()];
+      const incomingUpdatedAt = clientTimestamp(raw.updatedAt, now);
       if (!existingRecord || incomingUpdatedAt >= (existingRecord.updatedAt || 0)) {
         db.encryptedWorkspaces[id] = {
           id,
@@ -1354,12 +1435,15 @@ async function handleApi(req, res, url) {
     const deletedIdsInput = body.deletedIds && typeof body.deletedIds === 'object' ? body.deletedIds : {};
     for (const [taskId, tsRaw] of Object.entries(deletedIdsInput)) {
       if (!isSafeRecordKey(taskId)) continue;
-      const ts = typeof tsRaw === 'number' && Number.isFinite(tsRaw) ? tsRaw : now;
+      const ts = clientTimestamp(tsRaw, now);
       for (const record of Object.values(db.encryptedWorkspaces || {})) {
         const workspace = db.workspaces?.[record.id];
         if (!workspace || !isMemberOf(workspace, user)) continue;
         const route = record.routes?.find((item) => item.id === taskId);
         if (!route || ts < route.updatedAt) continue;
+        // Completion/review is an organizer-owned transition. A regular member
+        // must not bypass it by deleting the route through the sync tombstone.
+        if (!isTaskSyncReviewer(workspace, user) && (route.status === 'review' || route.status === 'done')) continue;
         record.routes = record.routes.filter((item) => item.id !== taskId);
         db.deletedTasks[taskId] = { at: ts, workspaceId: record.id };
         record.updatedAt = Math.max(record.updatedAt || 0, ts);
@@ -1371,7 +1455,7 @@ async function handleApi(req, res, url) {
       for (const [workspaceId, tsRaw] of Object.entries(body.deletedWorkspaceIds)) {
         const workspace = db.workspaces?.[workspaceId];
         if (!workspace || workspace.isPersonal || workspace.ownerId !== user.id) continue;
-        const ts = typeof tsRaw === 'number' && Number.isFinite(tsRaw) ? tsRaw : now;
+        const ts = clientTimestamp(tsRaw, now);
         delete db.encryptedWorkspaces[workspaceId];
         delete db.workspaces[workspaceId];
         db.deletedWorkspaces[workspaceId] = { at: ts, memberIds: [...(workspace.memberIds || []), workspace.ownerId] };
@@ -1478,6 +1562,7 @@ async function handleApi(req, res, url) {
         kind: body.kind === 'task' ? 'task' : 'text',
         taskId: typeof body.taskId === 'string' ? body.taskId : '',
         resourceRef: cleanResourceRef(body.resourceRef),
+        eventId: typeof body.eventId === 'string' ? body.eventId : '',
       });
       if (!message) return sendJson(res, 400, { ok: false, error: '消息内容无效' }, origin);
       db.revision++;
@@ -1864,7 +1949,7 @@ async function handleApi(req, res, url) {
               changed = true;
             }
           } else {
-            const incomingTs = typeof rawWs.updatedAt === 'number' ? rawWs.updatedAt : 0;
+            const incomingTs = clientTimestamp(rawWs.updatedAt, 0);
             const canManageExisting = existing.isPersonal || canManageWorkspace(existing, user);
             const freshEnough = incomingTs >= existing.updatedAt;
             if (typeof rawWs.name === 'string' && rawWs.name.trim() && freshEnough && canManageExisting) {
@@ -1882,7 +1967,7 @@ async function handleApi(req, res, url) {
           }
           continue;
         }
-        const ts = typeof rawWs.updatedAt === 'number' && Number.isFinite(rawWs.updatedAt) ? rawWs.updatedAt : now;
+        const ts = clientTimestamp(rawWs.updatedAt, now);
         const newId = incomingId.startsWith('ws-p-') ? `${user.id}-${crypto.randomBytes(4).toString('hex')}` : incomingId;
         db.workspaces[newId] = {
           id: newId,
@@ -1955,6 +2040,7 @@ async function handleApi(req, res, url) {
               clean.functionName = existingBeforeSync.functionName;
               clean.priority = existingBeforeSync.priority;
               clean.workspaceId = existingBeforeSync.workspaceId;
+              clean.contextPath = existingBeforeSync.contextPath || '';
             } else if (existingBeforeSync.status === 'done') {
               clean.status = 'done';
               clean.title = existingBeforeSync.title;
@@ -1963,6 +2049,7 @@ async function handleApi(req, res, url) {
               clean.functionName = existingBeforeSync.functionName;
               clean.priority = existingBeforeSync.priority;
               clean.workspaceId = existingBeforeSync.workspaceId;
+              clean.contextPath = existingBeforeSync.contextPath || '';
             } else if (clean.status === 'done') {
               clean.status = 'review';
             }
@@ -1993,11 +2080,16 @@ async function handleApi(req, res, url) {
     }
 
     for (const [taskId, tsRaw] of Object.entries(deletedTasksInput)) {
-      const ts = typeof tsRaw === 'number' && Number.isFinite(tsRaw) ? tsRaw : now;
+      const ts = clientTimestamp(tsRaw, now);
       if (!isSafeRecordKey(taskId)) continue;
       const existing = db.tasks[taskId];
       if (existing) {
         if (!visibleIds.has(existing.workspaceId)) continue; // Cannot delete others' tasks.
+        const workspace = db.workspaces[existing.workspaceId];
+        // Keep the review workflow meaningful. Members can submit edits, but
+        // only the workspace owner/manager may remove a task once it is in
+        // review or has been approved as done.
+        if (workspace && !isTaskSyncReviewer(workspace, user) && (existing.status === 'review' || existing.status === 'done')) continue;
         if (ts >= existing.updatedAt) {
           delete db.tasks[taskId];
           db.deletedTasks[taskId] = { at: ts, workspaceId: existing.workspaceId };
@@ -2018,7 +2110,7 @@ async function handleApi(req, res, url) {
         if (!isSafeRecordKey(wsId)) continue;
         const ws = db.workspaces[wsId];
         if (!ws || ws.isPersonal || ws.ownerId !== user.id) continue;
-        const ts = typeof tsRaw === 'number' ? tsRaw : now;
+        const ts = clientTimestamp(tsRaw, now);
         const membersSnapshot = Array.from(new Set([...(ws.memberIds || []), ws.ownerId]));
         for (const task of Object.values(db.tasks)) {
           if (task.workspaceId === wsId) {
@@ -2312,6 +2404,11 @@ async function handleApi(req, res, url) {
   }
 
   return sendJson(res, 404, { ok: false, error: '接口不存在' }, origin);
+}
+
+function normalizeClientIp(value) {
+  const trimmed = String(value || '').trim();
+  return trimmed.startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
 }
 
 

@@ -1,4 +1,4 @@
-import type { CloudWorkspace, EnterpriseTask, TaskWorkspaceRef } from './enterpriseStore';
+import type { CloudWorkspace, EnterpriseTask, TaskStatus, TaskWorkspaceRef } from './enterpriseStore';
 
 export type GroupPermissionRole = 'owner' | 'admin' | 'member';
 
@@ -138,4 +138,20 @@ export function canSkipReviewForTask(
   if (!canManageTaskWorkspace(task, groups, options)) return false;
   if (task.status === 'done') return false;
   return true;
+}
+
+/**
+ * Normalize the status selected while creating a task.
+ *
+ * A regular member may submit a task for review, but only a platform admin,
+ * group owner, or group admin may create a group task already marked done.
+ * Local and personal tasks retain the existing self-review behavior.
+ */
+export function normalizeTaskCreationStatus(
+  status: TaskStatus,
+  workspace: TaskWorkspaceRef,
+  viewer: { userId?: string; platformRole?: string; isRemoteConnected?: boolean },
+): TaskStatus {
+  if (status !== 'done' || !workspace || workspace.isPersonal) return status;
+  return canManageGroup(workspace, viewer.userId, viewer.platformRole, viewer.isRemoteConnected) ? status : 'review';
 }

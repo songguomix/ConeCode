@@ -34,7 +34,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Separator } from '../ui/separator';
 import { Spinner } from '../ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
-import { useUIStore, useWorkspaceStore } from '../../stores';
+import { useLanguageStore, useUIStore, useWorkspaceStore } from '../../stores';
 import {
   addMember,
   appendLocalGroupMessage,
@@ -65,7 +65,6 @@ import {
   GROUP_ROLE_OPTIONS,
   canManageGroup,
   groupMemberRole,
-  groupRoleBadgeLabel,
   parseGroupRoleInput,
   resolveGroupRoleTarget,
 } from './teamPermissions';
@@ -105,14 +104,27 @@ export function openAccountSettingsTab(tab: AccountTab): void {
 }
 
 function spaceRoleLabel(role: string | undefined, ownerId: string | undefined, selfId: string, connected: boolean): string {
-  if (!connected) return ownerId === 'local-self' || !ownerId ? '总管理员' : '普通成员';
-  if (ownerId && ownerId === selfId) return '总管理员';
-  if (role === 'owner') return '总管理员';
-  if (role === 'admin') return '分管理员';
-  return '普通成员';
+  if (!connected) return ownerId === 'local-self' || !ownerId ? 'groupSettingsOwnerRole' : 'accountMemberRole';
+  if (ownerId && ownerId === selfId) return 'groupSettingsOwnerRole';
+  if (role === 'owner') return 'groupSettingsOwnerRole';
+  if (role === 'admin') return 'accountSubAdminRole';
+  return 'accountMemberRole';
 }
 
 export default function AccountSettingsPanel({ initialTab = 'overview' }: { initialTab?: AccountSubTab }) {
+  const { t } = useLanguageStore();
+  const tr = (key: string, params: Record<string, string | number> = {}) => {
+    let message = t(key);
+    for (const [name, value] of Object.entries(params)) message = message.split(`{${name}}`).join(String(value));
+    return message;
+  };
+  const profileRoleLabel = (role: string) => ({
+    '工作区管理员': t('accountWorkspaceAdminRole'),
+    '项目负责人': t('accountProjectLeadRole'),
+    '开发成员': t('accountDeveloperRole'),
+    '设计成员': t('accountDesignerRole'),
+  }[role] || role);
+  const groupRoleLabel = (role: string) => role === '分管理员' ? t('accountSubAdminRole') : t('accountMemberRole');
   const rootPath = useWorkspaceStore((s) => s.rootPath);
   const openSettings = useUIStore((s) => s.openSettings);
   const {
@@ -184,13 +196,13 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
 
   const handleSaveProfile = () => {
     if (!profileDraft.name.trim()) {
-      setProfileError('请填写显示姓名');
+      setProfileError(t('accountDisplayNameRequired'));
       return;
     }
     if (profileEmailInvalid) return;
     setProfileError('');
     setState((current) => saveProfile(current, profileDraft));
-    notify('个人资料已保存');
+    notify(t('accountProfileSaved'));
   };
 
   const [memberDraft, setMemberDraft] = useState({ name: '', role: '' });
@@ -211,7 +223,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
     const value = inviteValue.trim();
     if (!value || inviting) return;
     if (isRemoteConnected && value.includes('@') && !EMAIL_RE.test(value)) {
-      notify('邮箱格式不正确，请检查后重试', true);
+      notify(t('accountEmailInvalid'), true);
       return;
     }
     setInviting(true);
@@ -222,7 +234,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
         notify(message);
       } else {
         const group = groups.find((item) => item.id === groupId);
-        if (!group) throw new Error('组织群不存在');
+        if (!group) throw new Error(t('accountGroupNotFound'));
         const memberId = `local-member-${Date.now().toString(36)}`;
         const members = [...(group.members || []), { id: memberId, name: value }];
         let next = updateLocalGroup(state, groupId, { members, memberIds: members.map((member) => member.id) });
@@ -230,24 +242,40 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
           id: `msg-sys-${Date.now().toString(36)}`,
           workspaceId: groupId,
           senderId: '',
-          senderName: '群助手',
-          body: `${state.profile.name} 邀请 ${value} 加入了群聊`,
+          senderName: t('accountGroupAssistant'),
+          body: t('accountInviteSystemMessage').replace('{sender}', state.profile.name).replace('{name}', value),
           kind: 'system',
           createdAt: Date.now(),
         });
         setState(next);
-        notify(`已将 ${value} 加入本机群聊`);
+        notify(t('accountLocalInviteSuccess').replace('{name}', value));
       }
       setInviteValue('');
       setInviteOpenId(null);
     } catch (error) {
-      notify(error instanceof Error ? error.message : '邀请失败，请稍后重试', true);
+      notify(error instanceof Error ? error.message : t('accountInviteFailed'), true);
     } finally {
       setInviting(false);
     }
   };
 
+  const requestCreateGroup = async () => {
+    if (isRemoteConnected) {
+      setNewGroupOpen((current) => !current);
+      return;
+    }
+    if (remoteBusy) return;
+    const result = await connectRemote();
+    const connected = result.ok || !!remoteRef.current.token;
+    notify(result.message, !connected);
+    if (connected) setNewGroupOpen(true);
+  };
+
   const handleCreateGroup = async () => {
+    if (!remote.token) {
+      await requestCreateGroup();
+      return;
+    }
     const name = newGroupName.trim();
     if (!name || creatingGroup) return;
     setCreatingGroup(true);
@@ -262,14 +290,10 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
       setState(created.state);
       setNewGroupName('');
       setNewGroupOpen(false);
-      if (remote.token) {
-        const synced = await runRemoteSync('both', undefined, { silent: true });
-        notify(synced ? `已创建组织群「${name}」并同步到云端` : `组织群「${name}」已在本机创建，云端同步稍后重试`);
-      } else {
-        notify(`已创建组织群「${name}」`);
-      }
+      const synced = await runRemoteSync('both', undefined, { silent: true });
+      notify((synced ? t('teamCreatedSynced') : t('teamCreatedPending')).replace('{name}', name));
     } catch (error) {
-      notify(error instanceof Error ? error.message : '创建组织群失败', true);
+      notify(error instanceof Error ? error.message : t('teamCreateFailed'), true);
     } finally {
       setCreatingGroup(false);
     }
@@ -297,9 +321,9 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
       } else {
         setState((current) => setLocalGroupMemberRole(current, group.id, memberId, role));
       }
-      notify(role === 'admin' ? '已分配为分管理员，拥有与总管理员相同的功能' : '已调整为普通成员');
+      notify(role === 'admin' ? t('accountRoleAdminAssigned') : t('accountRoleMemberAssigned'));
     } catch (error) {
-      notify(error instanceof Error ? error.message : '角色分配失败', true);
+      notify(error instanceof Error ? error.message : t('accountRoleAssignFailed'), true);
       throw error;
     } finally {
       setRoleBusyKey(null);
@@ -319,9 +343,9 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
         setState((current) => removeLocalGroupMember(current, group.id, memberId));
       }
       setConfirmGroupMemberKey(null);
-      notify('已移出团队成员');
+      notify(t('accountMemberRemoved'));
     } catch (error) {
-      notify(error instanceof Error ? error.message : '移除成员失败', true);
+      notify(error instanceof Error ? error.message : t('accountMemberRemoveFailed'), true);
     } finally {
       setRoleBusyKey(null);
     }
@@ -331,16 +355,16 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
     const draft = roleDrafts[group.id] || { member: '', role: '分管理员', error: '' };
     const role = parseGroupRoleInput(draft.role);
     if (!role) {
-      setRoleDrafts((current) => ({ ...current, [group.id]: { ...draft, error: '角色请直接输入「分管理员」或「普通成员」' } }));
+      setRoleDrafts((current) => ({ ...current, [group.id]: { ...draft, error: t('accountRoleInputError') } }));
       return;
     }
     const target = resolveGroupRoleTarget(group, draft.member);
     if (target.error || !target.memberId) {
-      setRoleDrafts((current) => ({ ...current, [group.id]: { ...draft, error: target.error || '未找到该成员' } }));
+      setRoleDrafts((current) => ({ ...current, [group.id]: { ...draft, error: t('accountMemberNotFound') } }));
       return;
     }
     if (target.memberId === group.ownerId) {
-      setRoleDrafts((current) => ({ ...current, [group.id]: { ...draft, error: '对方是总管理员（群主），角色固定且拥有最高权限' } }));
+      setRoleDrafts((current) => ({ ...current, [group.id]: { ...draft, error: t('accountOwnerRoleFixed') } }));
       return;
     }
     setRoleDrafts((current) => ({ ...current, [group.id]: { ...draft, error: '' } }));
@@ -370,7 +394,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
     try {
       setRemoteModels((await listRemoteTeamModels(remote)).filter((m) => !m.workspaceId));
     } catch (error) {
-      notify(error instanceof Error ? error.message : '平台模型刷新失败', true);
+      notify(error instanceof Error ? error.message : t('accountPlatformModelsRefreshFailed'), true);
     }
   }, [notify, remote, setRemoteModels]);
 
@@ -382,7 +406,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
   const handleSavePlatformModel = async () => {
     if (!remote.token || remote.role !== 'admin') return;
     if (!modelDraft.name.trim() || !modelDraft.provider.trim() || !modelDraft.model.trim()) {
-      notify('请填写模型名称、Provider 和模型标识', true);
+      notify(t('accountModelFieldsRequired'), true);
       return;
     }
     setModelSaving(true);
@@ -398,9 +422,9 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
       });
       setRemoteModels((current) => [...current.filter((item) => item.id !== saved.id), saved]);
       setModelDraft({ name: '', provider: '', model: '', endpoint: '' });
-      notify(`已分发模型「${saved.name}」`);
+      notify(t('accountModelDistributed').replace('{name}', saved.name));
     } catch (error) {
-      notify(error instanceof Error ? error.message : '模型分发失败', true);
+      notify(error instanceof Error ? error.message : t('accountModelDistributionFailed'), true);
     } finally {
       setModelSaving(false);
     }
@@ -414,7 +438,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
     setSyncing(true);
     try {
       const ok = await runRemoteSync(direction, undefined, { silent: true });
-      notify(ok ? (direction === 'both' ? '已与云端完成双向同步' : '已从云端拉取最新数据') : '云端同步失败，请检查网络或重新登录', !ok);
+      notify(ok ? (direction === 'both' ? t('accountCloudSyncBothSuccess') : t('accountCloudSyncPullSuccess')) : t('accountCloudSyncFailed'), !ok);
     } finally {
       setSyncing(false);
     }
@@ -424,11 +448,11 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
     setState((current) => {
       if (direction === 'push') {
         const result = pushToCloud(current);
-        notify(result.count ? `已推送 ${result.count} 项变更到本机团队快照` : '本机团队快照已是最新');
+        notify(result.count ? t('accountSnapshotPushed').replace('{count}', String(result.count)) : t('accountSnapshotUpToDate'));
         return result.state;
       }
       const result = pullFromCloud(current);
-      notify(result.count ? `已从本机团队快照拉取 ${result.count} 项更新` : '本机团队快照暂无新更新');
+      notify(result.count ? t('accountSnapshotPulled').replace('{count}', String(result.count)) : t('accountSnapshotNoUpdates'));
       return result.state;
     });
   };
@@ -439,36 +463,36 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
   const handleEnableE2E = async () => {
     const passphrase = e2ePassphraseInput.trim();
     if (passphrase.length < 12) {
-      notify('团队加密口令至少需要 12 个字符', true);
+      notify(t('accountPassphraseTooShort'), true);
       return;
     }
     if (!window.electronAPI?.account?.setE2EPassphrase) {
-      notify('当前环境没有系统安全存储，无法保存团队加密口令', true);
+      notify(t('accountSecureStorageUnavailable'), true);
       return;
     }
     setSyncing(true);
     try {
       const stored = await window.electronAPI.account.setE2EPassphrase(passphrase);
       if (!stored) {
-        notify('团队加密口令保存失败，请检查系统安全存储', true);
+        notify(t('accountPassphraseSaveFailed'), true);
         return;
       }
       const next = { ...remoteRef.current, encryption: 'e2e' as const, e2ePassphrase: passphrase };
       setRemote(next);
       setE2ePassphraseInput('');
       const synced = next.token ? await runRemoteSync('both', next, { silent: true }) : true;
-      notify(synced ? '端到端加密已启用，当前工作区已加密同步' : '端到端加密已启用，首次加密同步稍后重试', !synced);
+      notify(synced ? t('accountE2EEnabledSynced') : t('accountE2EEnabledPending'), !synced);
     } finally {
       setSyncing(false);
     }
   };
 
   const handleDisableE2E = async () => {
-    if (!window.confirm('关闭后，新同步内容会恢复为服务器可读格式。确认关闭端到端加密吗？')) return;
+    if (!window.confirm(t('accountDisableE2EConfirm'))) return;
     await window.electronAPI?.account?.clearE2EPassphrase?.();
     const next = { ...remoteRef.current, encryption: 'plain' as const, e2ePassphrase: undefined };
     setRemote(next);
-    notify('端到端加密已关闭，服务器不会自动解密已有密文');
+    notify(t('accountE2EDisabled'));
   };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -481,7 +505,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
     link.download = `conecode-tasks-${new Date().toISOString().slice(0, 10)}.json`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    notify('已导出团队任务包');
+    notify(t('accountExported'));
   };
 
   const handleImportFile = async (file: File | undefined) => {
@@ -491,9 +515,9 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
       const list = Array.isArray(parsed) ? parsed : parsed?.tasks;
       const result = importTasksBundle(state, list);
       setState(result.state);
-      notify(result.count > 0 ? `已导入 ${result.count} 项新任务` : '任务包中没有可新增的任务', result.count === 0 && !Array.isArray(list));
+      notify(result.count > 0 ? t('accountImported').replace('{count}', String(result.count)) : t('accountImportEmpty'), result.count === 0 && !Array.isArray(list));
     } catch {
-      notify('任务包格式无效，请选择 JSON 文件', true);
+      notify(t('accountImportInvalid'), true);
     }
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
@@ -532,7 +556,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
       sharedModels: snapshot.sharedModels,
       autoPull: snapshot.autoPull,
       lastSyncAt: Date.now(),
-      activity: [{ id: `act-connector-${Date.now()}`, text: `从 ${source} 恢复了团队工作台快照`, time: Date.now() }, ...(snapshot.activity.length ? snapshot.activity : current.activity)].slice(0, 50),
+      activity: [{ id: `act-connector-${Date.now()}`, text: t('accountConnectorActivity').replace('{source}', source), time: Date.now() }, ...(snapshot.activity.length ? snapshot.activity : current.activity)].slice(0, 50),
     }));
   };
 
@@ -543,10 +567,10 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
       setDriveStatus(status);
       if (status.state === 'connected') {
         updateConnectorSettings({ ...connectorSettings, googleDrive: { enabled: true } });
-        notify('Google Drive 已连接');
-      } else notify(status.detail || 'Google Drive 连接失败', true);
+        notify(t('accountDriveConnected'));
+      } else notify(status.detail || t('accountDriveConnectionFailed'), true);
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Google Drive 连接失败', true);
+      notify(error instanceof Error ? error.message : t('accountDriveConnectionFailed'), true);
     } finally { setConnectorBusy(null); }
   };
 
@@ -555,8 +579,8 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
     try {
       await disconnectGoogleDrive();
       updateConnectorSettings({ ...connectorSettings, googleDrive: { enabled: false } });
-      setDriveStatus({ state: 'signed-out', detail: '已断开 Google Drive' });
-      notify('Google Drive 已断开，云端数据不受影响');
+      setDriveStatus({ state: 'signed-out', detail: t('accountDriveDisconnectedDetail') });
+      notify(t('accountDriveDisconnected'));
     } finally { setConnectorBusy(null); }
   };
 
@@ -567,23 +591,23 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
       const snapshot = buildEnterpriseSnapshot(state, remote.email || state.profile.email);
       if (direction === 'push') {
         await pushGoogleDriveSnapshot(snapshot.owner.email, snapshot);
-        notify('已将工作台快照保存到 Google Drive');
+        notify(t('accountDriveSnapshotSaved'));
       } else {
         const incoming = await pullGoogleDriveSnapshot(snapshot.owner.email);
-        if (!incoming) notify('Google Drive 中还没有企业工作台快照', true);
-        else { applyConnectorSnapshot(incoming, 'Google Drive'); notify('已从 Google Drive 恢复工作台快照'); }
+        if (!incoming) notify(t('accountDriveNoSnapshot'), true);
+        else { applyConnectorSnapshot(incoming, 'Google Drive'); notify(t('accountDriveRestored')); }
       }
       await refreshConnectorStatuses();
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Google Drive 操作失败', true);
+      notify(error instanceof Error ? error.message : t('accountDriveOperationFailed'), true);
     } finally { setConnectorBusy(null); }
   };
 
   const pullLatestWorkspace = async () => {
-    if (!rootPath) throw new Error('请先打开要同步的本地 Git 工作区');
-    if (!window.electronAPI?.git) throw new Error('当前环境不支持 GitHub 工作区同步');
+    if (!rootPath) throw new Error(t('accountGitWorkspaceRequired'));
+    if (!window.electronAPI?.git) throw new Error(t('accountGitUnsupported'));
     const info = await window.electronAPI.git.info(rootPath);
-    if (!info.isRepo) throw new Error('当前工作区还不是 Git 仓库，请先克隆或初始化你的 GitHub 仓库');
+    if (!info.isRepo) throw new Error(t('accountGitRepoRequired'));
     const branches = await window.electronAPI.git.localBranches(rootPath);
     const branch = loadConnectorSettings().github.branch.trim() || connectorSettings.github.branch.trim() || branches.current || undefined;
     const result = await window.electronAPI.git.pullProject({ cwd: rootPath, branch, originKey: branches.originKey });
@@ -594,14 +618,14 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
   const runGithubProject = async (direction: 'push' | 'pull') => {
     if (connectorBusy) return;
     if (!rootPath) {
-      notify('请先打开一个本地 Git 工作区', true);
+      notify(t('accountGitWorkspaceNotOpen'), true);
       return;
     }
     setConnectorBusy('github');
     try {
       if (direction === 'push') {
         const info = await window.electronAPI.git.info(rootPath);
-        if (!info.isRepo) throw new Error('当前工作区还不是 Git 仓库，请先克隆或初始化你的 GitHub 仓库');
+        if (!info.isRepo) throw new Error(t('accountGitRepoRequired'));
         const result = await window.electronAPI.git.pushProject({
           cwd: rootPath,
           commitChanges: true,
@@ -611,10 +635,10 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
         notify(result.message);
       } else {
         await pullLatestWorkspace();
-        notify('已从 GitHub 拉取最新版工作区');
+        notify(t('accountGitPulled'));
       }
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'GitHub 工作区操作失败', true);
+      notify(error instanceof Error ? error.message : t('accountGitOperationFailed'), true);
     } finally { setConnectorBusy(null); }
   };
 
@@ -624,15 +648,15 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
         <TabsList className="w-full">
           <TabsTrigger value="overview" className="flex-1">
             <Users data-icon="inline-start" />
-            账号与资料
+            {t('accountTabProfile')}
           </TabsTrigger>
           <TabsTrigger value="orgs" className="flex-1">
             <Building2 data-icon="inline-start" />
-            组织与团队
+            {t('accountTabTeams')}
           </TabsTrigger>
           <TabsTrigger value="sync" className="flex-1">
             <Cloud data-icon="inline-start" />
-            同步与连接器
+            {t('accountTabSync')}
           </TabsTrigger>
         </TabsList>
       </Tabs>
@@ -640,7 +664,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
       {notice && (
         <div role="status" className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-[13px] font-medium ${noticeIsError ? 'border-[color-mix(in_srgb,var(--error)_25%,transparent)] bg-[var(--error-bg)] text-[var(--error)]' : 'border-border bg-muted text-foreground'}`}>
           <span className="min-w-0 break-words">{notice}</span>
-          <button type="button" aria-label="关闭提示" className="shrink-0 rounded-md p-1 text-muted-foreground hover:text-foreground" onClick={() => setNotice('')}><X className="size-3.5" /></button>
+          <button type="button" aria-label={t('accountCloseNotice')} className="shrink-0 rounded-md p-1 text-muted-foreground hover:text-foreground" onClick={() => setNotice('')}><X className="size-3.5" /></button>
         </div>
       )}
 
@@ -653,16 +677,16 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                 <div className="min-w-0 flex flex-col gap-1">
                   <CardTitle className="truncate">{isRemoteConnected ? (remote.userName || state.profile.name) : state.profile.name}</CardTitle>
                   <CardDescription className="truncate text-[13px]">
-                    {isRemoteConnected ? (remote.email || state.profile.email) : '当前使用本地离线工作区，登录后可跨设备同步与协作'}
+                    {isRemoteConnected ? (remote.email || state.profile.email) : t('accountOfflineDescription')}
                   </CardDescription>
                 </div>
               </div>
               <CardAction className="flex items-center gap-1.5">
                 <Badge variant={isRemoteConnected ? 'soft' : 'secondary'} className="h-6 text-[12px]">
-                  {isRemoteConnected ? '已登录' : '未登录'}
+                  {isRemoteConnected ? t('accountLoggedIn') : t('accountLoggedOut')}
                 </Badge>
                 {isRemoteConnected && remote.encryption === 'e2e' && (
-                  <Badge variant="outline" className="h-6 text-[12px]"><Lock />端到端加密</Badge>
+                  <Badge variant="outline" className="h-6 text-[12px]"><Lock />{t('accountE2EBadge')}</Badge>
                 )}
               </CardAction>
             </CardHeader>
@@ -670,12 +694,12 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
               <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
                   <Cloud className="size-3.5" />
-                  云端服务：{cloudProbeState === 'reachable' ? '连接正常' : cloudProbeState === 'offline' ? '暂时不可达' : '检测中'}
+                  {t('accountCloudService')}：{cloudProbeState === 'reachable' ? t('accountCloudReachable') : cloudProbeState === 'offline' ? t('accountCloudOffline') : t('accountCloudChecking')}
                 </span>
                 {lastSyncAt != null && lastSyncAt > 0 && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span>上次同步：{formatRelativeShort(lastSyncAt)}</span>
+                    <span>{t('accountLastSync').replace('{time}', formatRelativeShort(lastSyncAt))}</span>
                   </>
                 )}
               </div>
@@ -685,16 +709,16 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                 <>
                   <Button type="button" size="sm" disabled={remoteBusy} onClick={() => void handleCloudSync('both')}>
                     {remoteBusy ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
-                    立即同步
+                    {t('accountSyncNow')}
                   </Button>
-                  <Button type="button" variant="ghost" size="sm" disabled={remoteBusy} onClick={() => { disconnectRemote(); notify('已退出云端账号，本地数据保留在本机'); }}>
-                    <LogOut data-icon="inline-start" />退出登录
+                  <Button type="button" variant="ghost" size="sm" disabled={remoteBusy} onClick={() => { disconnectRemote(); notify(t('accountLogoutNotice')); }}>
+                    <LogOut data-icon="inline-start" />{t('accountLogout')}
                   </Button>
                 </>
               ) : (
                 <Button type="button" size="sm" disabled={remoteBusy || !hasElectron} onClick={async () => { const result = await connectRemote(); notify(result.message, !result.ok); }}>
                   {remoteBusy ? <Spinner data-icon="inline-start" /> : <Cloud data-icon="inline-start" />}
-                  {remoteBusy ? '授权中…' : '登录 / 连接企业账号'}
+                  {remoteBusy ? t('accountAuthorizing') : t('accountLogin')}
                 </Button>
               )}
             </CardFooter>
@@ -702,15 +726,15 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
 
           <Card>
             <CardHeader>
-              <CardTitle>个人资料</CardTitle>
-              <CardDescription>用于看板任务负责人展示与本机成员目录；保存后会同步到已打开的工作台。</CardDescription>
+              <CardTitle>{t('accountProfileTitle')}</CardTitle>
+              <CardDescription>{t('accountProfileDescription')}</CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={(event) => { event.preventDefault(); handleSaveProfile(); }}>
                 <FieldGroup className="gap-4">
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field data-invalid={!!profileError}>
-                      <FieldLabel htmlFor="acct-profile-name">显示姓名</FieldLabel>
+                      <FieldLabel htmlFor="acct-profile-name">{t('accountDisplayNameLabel')}</FieldLabel>
                       <Input
                         id="acct-profile-name"
                         value={profileDraft.name}
@@ -721,7 +745,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                       <FieldError>{profileError}</FieldError>
                     </Field>
                     <Field data-invalid={profileEmailInvalid}>
-                      <FieldLabel htmlFor="acct-profile-email">邮箱（可选）</FieldLabel>
+                      <FieldLabel htmlFor="acct-profile-email">{t('accountEmailLabel')}</FieldLabel>
                       <Input
                         id="acct-profile-email"
                         type="email"
@@ -730,17 +754,17 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                         aria-invalid={profileEmailInvalid}
                         onChange={(e) => setProfileDraft({ ...profileDraft, email: e.target.value })}
                       />
-                      <FieldError>{profileEmailInvalid ? '邮箱格式不正确，请检查后重试' : ''}</FieldError>
+                      <FieldError>{profileEmailInvalid ? t('accountEmailInvalid') : ''}</FieldError>
                     </Field>
                   </div>
                   <Field>
-                    <FieldLabel htmlFor="acct-profile-role">团队角色</FieldLabel>
+                    <FieldLabel htmlFor="acct-profile-role">{t('accountTeamRoleLabel')}</FieldLabel>
                     <Select value={profileDraft.role} onValueChange={(value) => { if (typeof value === 'string') setProfileDraft({ ...profileDraft, role: value }); }}>
                       <SelectTrigger id="acct-profile-role"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
                           {(ROLE_OPTIONS.includes(profileDraft.role) ? ROLE_OPTIONS : [profileDraft.role, ...ROLE_OPTIONS]).map((role) => (
-                            <SelectItem key={role} value={role}>{role}</SelectItem>
+                            <SelectItem key={role} value={role}>{profileRoleLabel(role)}</SelectItem>
                           ))}
                         </SelectGroup>
                       </SelectContent>
@@ -751,7 +775,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
             </CardContent>
             <CardFooter className="justify-end">
               <Button type="button" size="sm" disabled={!profileDirty || !profileDraft.name.trim() || profileEmailInvalid} onClick={handleSaveProfile}>
-                <Check data-icon="inline-start" />保存资料
+                <Check data-icon="inline-start" />{t('accountSaveProfile')}
               </Button>
             </CardFooter>
           </Card>
@@ -759,8 +783,8 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
           <Card>
             <CardHeader>
               <div>
-                <CardTitle>本机成员目录</CardTitle>
-                <CardDescription>用于本机看板的任务负责人选择；在线成员请通过「组织与团队」中的群邀请加入。</CardDescription>
+              <CardTitle>{t('accountMemberDirectoryTitle')}</CardTitle>
+              <CardDescription>{t('accountMemberDirectoryDescription')}</CardDescription>
               </div>
               <CardAction><Badge variant="secondary" className="h-6 text-[12px]">{state.members.length}</Badge></CardAction>
             </CardHeader>
@@ -770,20 +794,20 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                 if (!memberDraft.name.trim()) return;
                 setState((current) => addMember(current, memberDraft.name, memberDraft.role));
                 setMemberDraft({ name: '', role: '' });
-                notify('已添加成员目录条目');
+                notify(t('accountMemberAdded'));
               }}>
                 <FieldGroup className="gap-3">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
                     <Field className="flex-1">
-                      <FieldLabel htmlFor="acct-member-name">成员姓名</FieldLabel>
-                      <Input id="acct-member-name" value={memberDraft.name} placeholder="姓名" maxLength={30} onChange={(e) => setMemberDraft({ ...memberDraft, name: e.target.value })} />
+                      <FieldLabel htmlFor="acct-member-name">{t('accountMemberNameLabel')}</FieldLabel>
+                      <Input id="acct-member-name" value={memberDraft.name} placeholder={t('accountMemberNamePlaceholder')} maxLength={30} onChange={(e) => setMemberDraft({ ...memberDraft, name: e.target.value })} />
                     </Field>
                     <Field className="flex-1">
-                      <FieldLabel htmlFor="acct-member-role">职能（可选）</FieldLabel>
-                      <Input id="acct-member-role" value={memberDraft.role} placeholder="例如：前端工程" maxLength={40} onChange={(e) => setMemberDraft({ ...memberDraft, role: e.target.value })} />
+                      <FieldLabel htmlFor="acct-member-role">{t('accountMemberFunctionLabel')}</FieldLabel>
+                      <Input id="acct-member-role" value={memberDraft.role} placeholder={t('accountMemberFunctionPlaceholder')} maxLength={40} onChange={(e) => setMemberDraft({ ...memberDraft, role: e.target.value })} />
                     </Field>
                     <Button type="submit" variant="outline" size="sm" className="shrink-0" disabled={!memberDraft.name.trim()}>
-                      <Plus data-icon="inline-start" />添加
+                      <Plus data-icon="inline-start" />{t('accountAdd')}
                     </Button>
                   </div>
                 </FieldGroup>
@@ -799,19 +823,19 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-[14px] font-medium text-foreground">{member.name}</span>
-                          {isSelf && <Badge variant="soft" className="h-5 px-2 text-[11px]">我</Badge>}
+                          {isSelf && <Badge variant="soft" className="h-5 px-2 text-[11px]">{t('accountSelfBadge')}</Badge>}
                         </div>
-                        <p className="truncate text-[12px] text-muted-foreground">{member.role || '团队成员'} · {taskCount} 项任务</p>
+                        <p className="truncate text-[12px] text-muted-foreground">{t('accountMemberSummary').replace('{role}', member.role || t('accountMemberRole')).replace('{count}', String(taskCount))}</p>
                       </div>
                       {!isSelf && (
                         confirmDirectoryId === member.id ? (
                           <div className="flex items-center gap-1.5">
-                            <Button type="button" variant="destructive" size="xs" onClick={() => { setState((current) => removeMember(current, member.id)); setConfirmDirectoryId(null); }}>确认移除</Button>
-                            <Button type="button" variant="ghost" size="xs" onClick={() => setConfirmDirectoryId(null)}>取消</Button>
+                            <Button type="button" variant="destructive" size="xs" onClick={() => { setState((current) => removeMember(current, member.id)); setConfirmDirectoryId(null); }}>{t('accountConfirmRemove')}</Button>
+                            <Button type="button" variant="ghost" size="xs" onClick={() => setConfirmDirectoryId(null)}>{t('cancel')}</Button>
                           </div>
                         ) : (
-                          <Button type="button" variant="ghost" size="icon-xs" aria-label={`移除目录成员 ${member.name}`} title="从本机目录移除" onClick={() => { setConfirmDirectoryId(member.id); window.setTimeout(() => setConfirmDirectoryId((cur) => (cur === member.id ? null : cur)), 5000); }}>
-                            <Trash2 />
+                          <Button type="button" variant="ghost" size="icon-xs" aria-label={t('accountRemoveDirectoryMemberAria').replace('{name}', member.name)} title={t('accountRemoveDirectoryMemberTitle')} onClick={() => { setConfirmDirectoryId(member.id); window.setTimeout(() => setConfirmDirectoryId((cur) => (cur === member.id ? null : cur)), 5000); }}>
+                          <Trash2 />
                           </Button>
                         )
                       )}
@@ -829,12 +853,12 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
           <Card>
             <CardHeader>
               <div>
-                <CardTitle>组织群与团队空间</CardTitle>
-                <CardDescription>{isRemoteConnected ? '登录云端后创建的组织群支持跨账号邀请与实时同步。' : '本机模式可离线创建组织群；登录云端后支持邀请其他账号加入。'}</CardDescription>
+                <CardTitle>{t('accountTeamsTitle')}</CardTitle>
+                <CardDescription>{isRemoteConnected ? t('teamCreateConnectedHint') : t('teamCreateLoginHint')}</CardDescription>
               </div>
               <CardAction>
-                <Button type="button" variant="outline" size="sm" onClick={() => setNewGroupOpen((v) => !v)} aria-expanded={newGroupOpen}>
-                  <Plus data-icon="inline-start" />新建组织群
+                <Button type="button" variant="outline" size="sm" disabled={remoteBusy} onClick={() => void requestCreateGroup()} aria-expanded={newGroupOpen}>
+                  <Plus data-icon="inline-start" />{t('accountNewTeamButton')}
                 </Button>
               </CardAction>
             </CardHeader>
@@ -843,10 +867,10 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                 <form className="rounded-xl border border-border bg-muted/40 p-3.5" onSubmit={(e) => { e.preventDefault(); void handleCreateGroup(); }}>
                   <FieldGroup className="gap-3">
                     <Field>
-                      <FieldLabel htmlFor="acct-new-group">组织群名称</FieldLabel>
+                      <FieldLabel htmlFor="acct-new-group">{t('accountTeamNameLabel')}</FieldLabel>
                       <div className="flex gap-2">
-                        <Input id="acct-new-group" autoFocus value={newGroupName} onChange={(e) => setNewGroupName(e.target.value)} placeholder="例如：产品研发协作群" maxLength={80} required />
-                        <Button type="submit" size="sm" className="shrink-0" disabled={!newGroupName.trim() || creatingGroup}>{creatingGroup ? <Spinner data-icon="inline-start" /> : <Plus data-icon="inline-start" />}创建</Button>
+                        <Input id="acct-new-group" autoFocus value={newGroupName} onChange={(e) => setNewGroupName(e.target.value)} placeholder={t('accountTeamNamePlaceholder')} maxLength={80} required />
+                        <Button type="submit" size="sm" className="shrink-0" disabled={!newGroupName.trim() || creatingGroup}>{creatingGroup ? <Spinner data-icon="inline-start" /> : <Plus data-icon="inline-start" />}{t('accountCreate')}</Button>
                       </div>
                     </Field>
                   </FieldGroup>
@@ -857,8 +881,8 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                 <div className="flex items-center gap-3 rounded-xl border border-border px-3.5 py-2.5">
                   <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Users className="size-4" /></span>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2"><span className="truncate text-[14px] font-medium text-foreground">{personalWorkspace.name}</span><Badge variant="secondary" className="h-5 px-2 text-[11px]">个人空间</Badge></div>
-                    <p className="truncate text-[12px] text-muted-foreground">仅当前账号可见的个人云端空间</p>
+                    <div className="flex items-center gap-2"><span className="truncate text-[14px] font-medium text-foreground">{personalWorkspace.name}</span><Badge variant="secondary" className="h-5 px-2 text-[11px]">{t('accountPersonalSpace')}</Badge></div>
+                    <p className="truncate text-[12px] text-muted-foreground">{t('accountPersonalSpaceDescription')}</p>
                   </div>
                 </div>
               )}
@@ -867,11 +891,11 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                 <Empty className="rounded-xl border border-dashed border-border py-10">
                   <EmptyHeader>
                     <EmptyMedia variant="icon"><Building2 /></EmptyMedia>
-                    <EmptyTitle className="text-[16px]">还没有组织群</EmptyTitle>
-                    <EmptyDescription>新建一个组织群，即可共享任务看板、群聊、模型和 Skill。</EmptyDescription>
+                    <EmptyTitle className="text-[16px]">{t('accountNoTeams')}</EmptyTitle>
+                    <EmptyDescription>{t('accountNoTeamsDescription')}</EmptyDescription>
                   </EmptyHeader>
                   <EmptyContent>
-                    <Button type="button" size="sm" onClick={() => setNewGroupOpen(true)}><Plus data-icon="inline-start" />新建组织群</Button>
+                    <Button type="button" size="sm" disabled={remoteBusy} onClick={() => void requestCreateGroup()}><Plus data-icon="inline-start" />{t('accountNewTeamButton')}</Button>
                   </EmptyContent>
                 </Empty>
               ) : groups.map((group) => {
@@ -884,20 +908,20 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="truncate text-[14px] font-semibold text-foreground">{group.name}</span>
-                          <Badge variant="outline" className="h-5 px-2 text-[11px]">{spaceRoleLabel(group.role, group.ownerId, selfId, isRemoteConnected)}</Badge>
+                          <Badge variant="outline" className="h-5 px-2 text-[11px]">{t(spaceRoleLabel(group.role, group.ownerId, selfId, isRemoteConnected))}</Badge>
                         </div>
                         <p className="truncate text-[12px] text-muted-foreground">
-                          {Math.max(members.length, group.memberIds?.length || 0, 1)} 位成员 · {taskCount} 项任务
+                          {t('accountTeamSummary').replace('{members}', String(Math.max(members.length, group.memberIds?.length || 0, 1))).replace('{tasks}', String(taskCount))}
                           {group.announcement ? ` · ${group.announcement}` : ''}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Button type="button" variant="outline" size="sm" onClick={() => { setInviteOpenId(inviteOpenId === group.id ? null : group.id); setInviteValue(''); }} aria-expanded={inviteOpenId === group.id}>
-                          <UserPlus data-icon="inline-start" />邀请
+                        <UserPlus data-icon="inline-start" />{t('accountInvite')}
                         </Button>
-                        <Button type="button" variant="outline" size="sm" onClick={() => openGroupFromSettings(group.id, 'tasks')}>看板</Button>
+                      <Button type="button" variant="outline" size="sm" onClick={() => openGroupFromSettings(group.id, 'tasks')}>{t('accountBoard')}</Button>
                         <Button type="button" variant="ghost" size="sm" onClick={() => openGroupFromSettings(group.id, 'chat')}>
-                          进群<ChevronRight data-icon="inline-end" />
+                          {t('accountEnterGroup')}<ChevronRight data-icon="inline-end" />
                         </Button>
                       </div>
                     </div>
@@ -906,29 +930,29 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                         <InputGroup>
                           <InputGroupAddon><Mail /></InputGroupAddon>
                           <InputGroupInput
-                            aria-label={`邀请成员到 ${group.name}（邮箱或账号 ID）`}
+                            aria-label={t('accountInviteMemberAria').replace('{group}', group.name)}
                             value={inviteValue}
                             onChange={(e) => setInviteValue(e.target.value)}
-                            placeholder={isRemoteConnected ? '对方邮箱或账号 ID' : '成员姓名（本机模式）'}
+                            placeholder={isRemoteConnected ? t('accountInviteRemotePlaceholder') : t('accountInviteLocalPlaceholder')}
                             required
                           />
                           <InputGroupButton type="submit" size="sm" variant="default" disabled={!inviteValue.trim() || inviting}>
-                            {inviting ? <Spinner /> : '发送邀请'}
+                            {inviting ? <Spinner /> : t('accountSendInvite')}
                           </InputGroupButton>
                         </InputGroup>
-                        {isRemoteConnected && <FieldDescription>对方收到邀请后可加入组织群，实时同步任务与群聊。</FieldDescription>}
+                        {isRemoteConnected && <FieldDescription>{t('accountInviteHint')}</FieldDescription>}
                       </form>
                     )}
 
                     {(() => {
                       const canManage = canManageGroup(group, remote.userId, remote.role, isRemoteConnected);
                       const draft = roleDrafts[group.id] || { member: '', role: '分管理员', error: '' };
-                      const list = members.length ? members : [{ id: group.ownerId || 'owner', name: group.owner || '群主' }];
+                      const list = members.length ? members : [{ id: group.ownerId || 'owner', name: group.owner || t('groupSettingsOwnerRole') }];
                       return (
-                        <div className="space-y-2.5 rounded-lg bg-muted/30 p-3" aria-label={`${group.name} 的团队角色`}>
+                        <div className="space-y-2.5 rounded-lg bg-muted/30 p-3" aria-label={t('accountTeamRolesAria').replace('{group}', group.name)}>
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted-foreground">
-                            <span className="font-medium text-foreground">团队角色</span>
-                            <span>总管理员与分管理员拥有相同管理功能</span>
+                            <span className="font-medium text-foreground">{t('accountTeamRolesTitle')}</span>
+                            <span>{t('accountTeamRolesHint')}</span>
                           </div>
                           <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
                             {list.map((member) => {
@@ -945,7 +969,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                                     )}
                                   </div>
                                   <Badge variant={role === 'owner' ? 'soft' : role === 'admin' ? 'secondary' : 'outline'} className="h-6 text-[11px]">
-                                    {groupRoleBadgeLabel(role)}
+                                    {t(role === 'owner' ? 'groupSettingsOwnerRole' : role === 'admin' ? 'accountSubAdminRole' : 'accountMemberRole')}
                                   </Badge>
                                   {canManage && role !== 'owner' && (
                                     <>
@@ -954,20 +978,20 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                                         disabled={memberBusy}
                                         onValueChange={(value) => { if (value === 'admin' || value === 'member') void handleGroupRoleChange(group, member.id, value); }}
                                       >
-                                        <SelectTrigger size="sm" className="h-8 w-[104px] text-[12px]" aria-label={`${member.name} 的团队权限`}>
+                                        <SelectTrigger size="sm" className="h-8 w-[104px] text-[12px]" aria-label={t('accountTeamPermissionAria').replace('{name}', member.name)}>
                                           <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
                                           <SelectGroup>
-                                            <SelectItem value="admin">分管理员</SelectItem>
-                                            <SelectItem value="member">普通成员</SelectItem>
+                                        <SelectItem value="admin">{t('accountSubAdminRole')}</SelectItem>
+                                        <SelectItem value="member">{t('accountMemberRole')}</SelectItem>
                                           </SelectGroup>
                                         </SelectContent>
                                       </Select>
                                       {confirmGroupMemberKey === confirmKey ? (
                                         <div className="flex items-center gap-1">
-                                          <Button type="button" variant="destructive" size="xs" disabled={memberBusy} onClick={() => void handleGroupMemberRemove(group, member.id)}>确认移出</Button>
-                                          <Button type="button" variant="ghost" size="xs" onClick={() => setConfirmGroupMemberKey(null)}>取消</Button>
+                                          <Button type="button" variant="destructive" size="xs" disabled={memberBusy} onClick={() => void handleGroupMemberRemove(group, member.id)}>{t('accountConfirmRemove')}</Button>
+                                          <Button type="button" variant="ghost" size="xs" onClick={() => setConfirmGroupMemberKey(null)}>{t('cancel')}</Button>
                                         </div>
                                       ) : (
                                         <Button
@@ -976,8 +1000,8 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                                           size="icon-xs"
                                           disabled={memberBusy}
                                           className="text-muted-foreground hover:text-[var(--error)]"
-                                          aria-label={`移除团队成员 ${member.name}`}
-                                          title="移出团队成员"
+                                          aria-label={t('accountRemoveTeamMemberAria').replace('{name}', member.name)}
+                                          title={t('accountRemoveTeamMemberTitle')}
                                           onClick={() => setConfirmGroupMemberKey(confirmKey)}
                                         >
                                           <Trash2 />
@@ -1000,8 +1024,8 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                                   value={draft.member}
                                   list={`acct-role-member-${group.id}`}
                                   className="h-9 flex-1 text-[13px]"
-                                  placeholder="直接输入成员姓名 / 邮箱 / 账号 ID"
-                                  aria-label={`在 ${group.name} 直接输入成员`}
+                                  placeholder={t('accountRoleMemberPlaceholder')}
+                                  aria-label={t('accountRoleMemberAria').replace('{group}', group.name)}
                                   onChange={(e) => setRoleDrafts((current) => ({ ...current, [group.id]: { ...draft, member: e.target.value, error: '' } }))}
                                 />
                                 <datalist id={`acct-role-member-${group.id}`}>
@@ -1011,20 +1035,20 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                                   value={draft.role}
                                   list={`acct-role-value-${group.id}`}
                                   className="h-9 w-full sm:w-32 text-[13px]"
-                                  placeholder="分管理员"
-                                  aria-label={`在 ${group.name} 直接输入角色`}
+                                  placeholder={t('accountRolePlaceholder')}
+                                  aria-label={t('accountRoleAria').replace('{group}', group.name)}
                                   onChange={(e) => setRoleDrafts((current) => ({ ...current, [group.id]: { ...draft, role: e.target.value, error: '' } }))}
                                 />
                                 <datalist id={`acct-role-value-${group.id}`}>
-                                  {GROUP_ROLE_OPTIONS.map((opt) => <option key={opt.value} value={opt.value} />)}
+                                  {GROUP_ROLE_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{groupRoleLabel(opt.value)}</option>)}
                                 </datalist>
                                 <Button type="submit" size="sm" className="h-9 shrink-0" disabled={!draft.member.trim() || !draft.role.trim() || !!roleBusyKey}>
                                   {roleBusyKey === `${group.id}:direct` && <Spinner data-icon="inline-start" />}
-                                  分配角色
+                                  {t('accountAssignRole')}
                                 </Button>
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                                <span>快捷填写：</span>
+                                <span>{t('accountQuickFill')}</span>
                                 {GROUP_ROLE_OPTIONS.map((opt) => (
                                   <Button
                                     key={opt.value}
@@ -1034,7 +1058,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                                     className="h-5 px-1.5 text-[11px]"
                                     onClick={() => setRoleDrafts((current) => ({ ...current, [group.id]: { ...draft, role: opt.value, error: '' } }))}
                                   >
-                                    {opt.value}
+                                    {groupRoleLabel(opt.value)}
                                   </Button>
                                 ))}
                               </div>
@@ -1054,12 +1078,12 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
             <Card>
               <CardHeader>
                 <div>
-                  <CardTitle>平台级模型分发</CardTitle>
-                  <CardDescription>{remote.role === 'admin' ? '平台管理员可将模型分发给全部账号；单个组织群内的共享请在群的「共享模型」中配置。' : '以下模型由平台管理员分发给你。'}</CardDescription>
+            <CardTitle>{t('accountPlatformModelsTitle')}</CardTitle>
+                  <CardDescription>{remote.role === 'admin' ? t('accountPlatformModelsAdminDescription') : t('accountPlatformModelsUserDescription')}</CardDescription>
                 </div>
                 {remote.role === 'admin' && (
                   <CardAction>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => void refreshPlatformModels()}><RefreshCw data-icon="inline-start" />刷新</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => void refreshPlatformModels()}><RefreshCw data-icon="inline-start" />{t('refresh')}</Button>
                   </CardAction>
                 )}
               </CardHeader>
@@ -1068,12 +1092,12 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                   <form onSubmit={(e) => { e.preventDefault(); void handleSavePlatformModel(); }}>
                     <FieldGroup className="gap-3">
                       <div className="grid gap-3 sm:grid-cols-2">
-                        <Field><FieldLabel htmlFor="acct-pm-name">显示名称</FieldLabel><Input id="acct-pm-name" value={modelDraft.name} onChange={(e) => setModelDraft({ ...modelDraft, name: e.target.value })} placeholder="团队 GPT" /></Field>
+                        <Field><FieldLabel htmlFor="acct-pm-name">{t('accountModelDisplayName')}</FieldLabel><Input id="acct-pm-name" value={modelDraft.name} onChange={(e) => setModelDraft({ ...modelDraft, name: e.target.value })} placeholder={t('accountModelNamePlaceholder')} /></Field>
                         <Field><FieldLabel htmlFor="acct-pm-provider">Provider</FieldLabel><Input id="acct-pm-provider" value={modelDraft.provider} onChange={(e) => setModelDraft({ ...modelDraft, provider: e.target.value })} placeholder="openai" /></Field>
-                        <Field><FieldLabel htmlFor="acct-pm-model">模型标识</FieldLabel><Input id="acct-pm-model" value={modelDraft.model} onChange={(e) => setModelDraft({ ...modelDraft, model: e.target.value })} placeholder="gpt-4.1" /></Field>
-                        <Field><FieldLabel htmlFor="acct-pm-endpoint">Endpoint（选填）</FieldLabel><Input id="acct-pm-endpoint" value={modelDraft.endpoint} onChange={(e) => setModelDraft({ ...modelDraft, endpoint: e.target.value })} placeholder="https://…" /></Field>
+                        <Field><FieldLabel htmlFor="acct-pm-model">{t('accountModelId')}</FieldLabel><Input id="acct-pm-model" value={modelDraft.model} onChange={(e) => setModelDraft({ ...modelDraft, model: e.target.value })} placeholder={t('accountModelIdPlaceholder')} /></Field>
+                        <Field><FieldLabel htmlFor="acct-pm-endpoint">{t('accountEndpoint')}</FieldLabel><Input id="acct-pm-endpoint" value={modelDraft.endpoint} onChange={(e) => setModelDraft({ ...modelDraft, endpoint: e.target.value })} placeholder={t('accountEndpointPlaceholder')} /></Field>
                       </div>
-                      <div className="flex justify-end"><Button type="submit" size="sm" disabled={modelSaving || !modelDraft.name.trim() || !modelDraft.provider.trim() || !modelDraft.model.trim()}>{modelSaving ? <Spinner data-icon="inline-start" /> : <Cpu data-icon="inline-start" />}分发模型</Button></div>
+                      <div className="flex justify-end"><Button type="submit" size="sm" disabled={modelSaving || !modelDraft.name.trim() || !modelDraft.provider.trim() || !modelDraft.model.trim()}>{modelSaving ? <Spinner data-icon="inline-start" /> : <Cpu data-icon="inline-start" />}{t('accountDistributeModel')}</Button></div>
                     </FieldGroup>
                   </form>
                 )}
@@ -1085,7 +1109,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                           <span className="truncate text-[14px] font-medium text-foreground">{model.name}</span>
                           <span className="truncate font-mono text-[12px] text-muted-foreground">{model.provider} · {model.model}</span>
                         </div>
-                        <Badge variant="secondary" className="h-6 text-[11px]">平台分发</Badge>
+                      <Badge variant="secondary" className="h-6 text-[11px]">{t('accountPlatformDistributed')}</Badge>
                       </div>
                     ))}
                   </div>
@@ -1103,36 +1127,36 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
           <Card>
             <CardHeader>
               <div>
-                <CardTitle>云端同步与偏好</CardTitle>
-                <CardDescription>{isRemoteConnected ? `已连接 ${remote.baseUrl}${remote.email ? ` · ${remote.email}` : ''}` : '未连接云端账号时，可将变更推送到本机团队快照进行离线共享。'}</CardDescription>
+                <CardTitle>{t('accountSyncTitle')}</CardTitle>
+                <CardDescription>{isRemoteConnected ? `${t('accountConnectedTo').replace('{baseUrl}', remote.baseUrl)}${remote.email ? ` · ${remote.email}` : ''}` : t('accountOfflineSyncDescription')}</CardDescription>
               </div>
               <CardAction>
-                <Badge variant={isRemoteConnected ? 'soft' : 'secondary'} className="h-6 text-[12px]">{isRemoteConnected ? '云端同步' : '本地快照'}</Badge>
+                <Badge variant={isRemoteConnected ? 'soft' : 'secondary'} className="h-6 text-[12px]">{isRemoteConnected ? t('accountCloudSyncBadge') : t('accountLocalSnapshotBadge')}</Badge>
               </CardAction>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               <div className="flex items-center justify-between gap-4">
                 <div className="min-w-0">
-                  <p className="text-[14px] font-medium text-foreground">自动拉取组织进度</p>
-                  <p className="text-[13px] text-muted-foreground">每 15 秒自动从{isRemoteConnected ? '云端' : '本机团队快照'}拉取工作区与任务更新。</p>
+                  <p className="text-[14px] font-medium text-foreground">{t('accountAutoPullTitle')}</p>
+                  <p className="text-[13px] text-muted-foreground">{t('accountAutoPullDescription').replace('{source}', isRemoteConnected ? t('accountCloudSource') : t('accountSnapshotSource'))}</p>
                 </div>
-                <Checkbox checked={state.autoPull} onCheckedChange={(checked) => setState((current) => setAutoPull(current, checked === true))} aria-label="自动拉取组织进度" />
+                <Checkbox checked={state.autoPull} onCheckedChange={(checked) => setState((current) => setAutoPull(current, checked === true))} aria-label={t('accountAutoPullAria')} />
               </div>
               <Separator />
               <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-muted-foreground">
-                <span>待推送 {diff.toPush} 项 · 待拉取 {diff.toPull} 项{lastSyncAt ? ` · 上次同步 ${formatRelativeShort(lastSyncAt)}` : ''}</span>
+                <span>{t('accountPendingSync').replace('{toPush}', String(diff.toPush)).replace('{toPull}', String(diff.toPull))}{lastSyncAt ? t('accountLastSyncSuffix').replace('{time}', formatRelativeShort(lastSyncAt)) : ''}</span>
                 <div className="flex flex-wrap gap-2">
                   {isRemoteConnected ? (
                     <>
                       <Button type="button" size="sm" disabled={remoteBusy || syncing} onClick={() => void handleCloudSync('both')}>
-                        {(remoteBusy || syncing) ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}立即双向同步
+                        {(remoteBusy || syncing) ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}{t('accountBidirectionalSync')}
                       </Button>
-                      <Button type="button" variant="outline" size="sm" disabled={remoteBusy || syncing} onClick={() => void handleCloudSync('pull')}>拉取</Button>
+                      <Button type="button" variant="outline" size="sm" disabled={remoteBusy || syncing} onClick={() => void handleCloudSync('pull')}>{t('accountPull')}</Button>
                     </>
                   ) : (
                     <>
-                      <Button type="button" size="sm" onClick={() => handleLocalSnapshot('push')}><Upload data-icon="inline-start" />推送本机快照</Button>
-                      <Button type="button" variant="outline" size="sm" onClick={() => handleLocalSnapshot('pull')}><Download data-icon="inline-start" />拉取本机快照</Button>
+                      <Button type="button" size="sm" onClick={() => handleLocalSnapshot('push')}><Upload data-icon="inline-start" />{t('accountPushSnapshot')}</Button>
+                      <Button type="button" variant="outline" size="sm" onClick={() => handleLocalSnapshot('pull')}><Download data-icon="inline-start" />{t('accountPullSnapshot')}</Button>
                     </>
                   )}
                 </div>
@@ -1143,27 +1167,27 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
           <Card>
             <CardHeader>
               <div>
-                <CardTitle className="flex items-center gap-2"><Workflow className="size-4" />任务自动执行流水线</CardTitle>
-                <CardDescription>点击任务「执行」时按顺序推进，关闭的可选步骤直接跳过；AI 报错时不自动提交。</CardDescription>
+            <CardTitle className="flex items-center gap-2"><Workflow className="size-4" />{t('accountWorkflowTitle')}</CardTitle>
+                <CardDescription>{t('accountWorkflowDescription')}</CardDescription>
               </div>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               <div className="flex flex-col gap-2">
-                <p className="text-[12px] font-medium text-muted-foreground">执行前准备</p>
+                <p className="text-[12px] font-medium text-muted-foreground">{t('accountWorkflowBefore')}</p>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <label className={`flex cursor-pointer items-start justify-between gap-3 rounded-xl border px-3 py-2.5 transition-colors ${state.taskWorkflow.autoPull ? 'border-border bg-card' : 'border-border bg-muted/30'}`}>
                     <span className="min-w-0">
-                      <span className="block text-[13px] font-medium text-foreground">自动拉取</span>
-                      <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">拉取云端看板与 Git 分支；工作区有未提交改动时跳过 Git 拉取</span>
+                  <span className="block text-[13px] font-medium text-foreground">{t('accountWorkflowAutoPull')}</span>
+                      <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">{t('accountWorkflowAutoPullDesc')}</span>
                     </span>
-                    <Checkbox className="mt-0.5 shrink-0" checked={state.taskWorkflow.autoPull} onCheckedChange={(checked) => setState((current) => setTaskWorkflow(current, { autoPull: checked === true }))} aria-label="执行前自动拉取" />
+                    <Checkbox className="mt-0.5 shrink-0" checked={state.taskWorkflow.autoPull} onCheckedChange={(checked) => setState((current) => setTaskWorkflow(current, { autoPull: checked === true }))} aria-label={t('accountWorkflowAutoPullAria')} />
                   </label>
                   <label className={`flex cursor-pointer items-start justify-between gap-3 rounded-xl border px-3 py-2.5 transition-colors ${state.taskWorkflow.createFolder ? 'border-border bg-card' : 'border-border bg-muted/30'}`}>
                     <span className="min-w-0">
-                      <span className="block text-[13px] font-medium text-foreground">新建任务文件夹</span>
-                      <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">为任务创建独立目录并写入 TASK.md，新增模块默认放这里</span>
+                  <span className="block text-[13px] font-medium text-foreground">{t('accountWorkflowCreateFolder')}</span>
+                      <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">{t('accountWorkflowCreateFolderDesc')}</span>
                     </span>
-                    <Checkbox className="mt-0.5 shrink-0" checked={state.taskWorkflow.createFolder} onCheckedChange={(checked) => setState((current) => setTaskWorkflow(current, { createFolder: checked === true }))} aria-label="新建独立任务文件夹" />
+                    <Checkbox className="mt-0.5 shrink-0" checked={state.taskWorkflow.createFolder} onCheckedChange={(checked) => setState((current) => setTaskWorkflow(current, { createFolder: checked === true }))} aria-label={t('accountWorkflowCreateFolderAria')} />
                   </label>
                 </div>
               </div>
@@ -1171,13 +1195,13 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
               {state.taskWorkflow.createFolder && (
                 <Field className="rounded-xl bg-muted/40 px-3 py-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <FieldLabel htmlFor="acct-task-folder-parent" className="text-[12px]">文件夹落点（相对于工作区）</FieldLabel>
+                    <FieldLabel htmlFor="acct-task-folder-parent" className="text-[12px]">{t('accountWorkflowFolderParent')}</FieldLabel>
                     <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:flex-initial">
                       <Input
                         id="acct-task-folder-parent"
                         key={state.taskWorkflow.folderParent}
                         defaultValue={state.taskWorkflow.folderParent}
-                        aria-label="任务文件夹父目录"
+                        aria-label={t('accountWorkflowFolderParentAria')}
                         className="h-8 w-32 text-[12px]"
                         onBlur={(event) => {
                           if (event.currentTarget.value !== state.taskWorkflow.folderParent) {
@@ -1189,34 +1213,34 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                       <span className="text-[12px] text-muted-foreground">/</span>
                     </div>
                   </div>
-                  <FieldDescription className="text-[12px]">示例路径：<code>{state.taskWorkflow.folderParent}/任务名-编号/</code>（自动过滤 `..` 越界字符）</FieldDescription>
+                  <FieldDescription className="text-[12px]">{t('accountWorkflowFolderExample').replace('{folder}', state.taskWorkflow.folderParent)}</FieldDescription>
                 </Field>
               )}
 
               <Separator />
 
               <div className="flex flex-col gap-2">
-                <p className="text-[12px] font-medium text-muted-foreground">AI 完成后</p>
+                <p className="text-[12px] font-medium text-muted-foreground">{t('accountWorkflowAfter')}</p>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <label className={`flex cursor-pointer items-start justify-between gap-3 rounded-xl border px-3 py-2.5 transition-colors ${state.taskWorkflow.autoCommit ? 'border-border bg-card' : 'border-border bg-muted/30'}`}>
                     <span className="min-w-0">
-                      <span className="block text-[13px] font-medium text-foreground">自动提交并推送</span>
-                      <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">先本地 commit，有 origin 或团队仓库时再推送</span>
+                      <span className="block text-[13px] font-medium text-foreground">{t('accountWorkflowCommit')}</span>
+                      <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">{t('accountWorkflowCommitDesc')}</span>
                     </span>
-                    <Checkbox className="mt-0.5 shrink-0" checked={state.taskWorkflow.autoCommit} onCheckedChange={(checked) => setState((current) => setTaskWorkflow(current, { autoCommit: checked === true }))} aria-label="完成后自动提交并推送" />
+                    <Checkbox className="mt-0.5 shrink-0" checked={state.taskWorkflow.autoCommit} onCheckedChange={(checked) => setState((current) => setTaskWorkflow(current, { autoCommit: checked === true }))} aria-label={t('accountWorkflowCommitAria')} />
                   </label>
                   <label className={`flex cursor-pointer items-start justify-between gap-3 rounded-xl border px-3 py-2.5 transition-colors ${state.taskWorkflow.autoReview ? 'border-border bg-card' : 'border-border bg-muted/30'}`}>
                     <span className="min-w-0">
-                      <span className="block text-[13px] font-medium text-foreground">移至「待审核」</span>
-                      <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">更新看板状态并写入执行协作记录，同步给团队</span>
+                      <span className="block text-[13px] font-medium text-foreground">{t('accountWorkflowReview')}</span>
+                      <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">{t('accountWorkflowReviewDesc')}</span>
                     </span>
-                    <Checkbox className="mt-0.5 shrink-0" checked={state.taskWorkflow.autoReview} onCheckedChange={(checked) => setState((current) => setTaskWorkflow(current, { autoReview: checked === true }))} aria-label="完成后移至待审核" />
+                    <Checkbox className="mt-0.5 shrink-0" checked={state.taskWorkflow.autoReview} onCheckedChange={(checked) => setState((current) => setTaskWorkflow(current, { autoReview: checked === true }))} aria-label={t('accountWorkflowReviewAria')} />
                   </label>
                 </div>
               </div>
 
               <p className="rounded-xl bg-muted/50 px-3 py-2 text-[12px] leading-relaxed text-muted-foreground">
-                当前链路：<span className="text-foreground">{describeTaskWorkflowFlow(state.taskWorkflow)}</span>。远端仓库与分支在下方「GitHub 工作区代码同步」设置。
+                {t('accountWorkflowCurrent').replace('{flow}', describeTaskWorkflowFlow(state.taskWorkflow))} {t('accountWorkflowRemoteHint')}
               </p>
             </CardContent>
           </Card>
@@ -1224,19 +1248,19 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
           <Card>
             <CardHeader>
               <div>
-                <CardTitle className="flex items-center gap-2"><ShieldCheck className="size-4" />端到端加密</CardTitle>
-                <CardDescription>工作区、任务、群聊、模型和 Skill 在桌面端加密，服务器只保存密文与权限路由信息。</CardDescription>
+                <CardTitle className="flex items-center gap-2"><ShieldCheck className="size-4" />{t('accountE2ETitle')}</CardTitle>
+                <CardDescription>{t('accountE2EDescription')}</CardDescription>
               </div>
-              <CardAction><Badge variant={remote.encryption === 'e2e' ? 'soft' : 'secondary'} className="h-6 text-[12px]">{remote.encryption === 'e2e' ? '已启用' : '未启用'}</Badge></CardAction>
+              <CardAction><Badge variant={remote.encryption === 'e2e' ? 'soft' : 'secondary'} className="h-6 text-[12px]">{remote.encryption === 'e2e' ? t('accountEnabled') : t('accountDisabled')}</Badge></CardAction>
             </CardHeader>
             <CardContent>
               {remote.encryption === 'e2e' ? (
-                <Button type="button" variant="outline" size="sm" onClick={() => void handleDisableE2E()}>关闭端到端加密</Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => void handleDisableE2E()}>{t('accountDisableE2E')}</Button>
               ) : (
                 <form onSubmit={(e) => { e.preventDefault(); void handleEnableE2E(); }}>
                   <FieldGroup className="gap-2">
                     <Field>
-                      <FieldLabel htmlFor="acct-e2e-input">团队加密口令</FieldLabel>
+                      <FieldLabel htmlFor="acct-e2e-input">{t('accountPassphraseLabel')}</FieldLabel>
                       <div className="flex flex-col gap-2 sm:flex-row">
                         <InputGroup className="flex-1">
                           <InputGroupInput
@@ -1244,19 +1268,19 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                             type={showE2ePassphrase ? 'text' : 'password'}
                             value={e2ePassphraseInput}
                             onChange={(e) => setE2ePassphraseInput(e.target.value)}
-                            placeholder="至少 12 个字符的团队口令"
-                            aria-label="团队端到端加密口令"
+                            placeholder={t('accountPassphrasePlaceholder')}
+                            aria-label={t('accountPassphraseAria')}
                             autoComplete="new-password"
                           />
                           <InputGroupAddon align="inline-end">
-                            <InputGroupButton aria-label={showE2ePassphrase ? '隐藏口令' : '显示口令'} onClick={() => setShowE2ePassphrase((v) => !v)}>
+                            <InputGroupButton aria-label={showE2ePassphrase ? t('accountHidePassphrase') : t('accountShowPassphrase')} onClick={() => setShowE2ePassphrase((v) => !v)}>
                               {showE2ePassphrase ? <EyeOff /> : <Eye />}
                             </InputGroupButton>
                           </InputGroupAddon>
                         </InputGroup>
-                        <Button type="submit" size="sm" className="shrink-0" disabled={!e2ePassphraseInput.trim() || syncing || !hasElectron}><Lock data-icon="inline-start" />启用加密</Button>
+                        <Button type="submit" size="sm" className="shrink-0" disabled={!e2ePassphraseInput.trim() || syncing || !hasElectron}><Lock data-icon="inline-start" />{t('accountEnableE2E')}</Button>
                       </div>
-                      <FieldDescription>口令将保存在系统安全存储中，团队成员需使用同一口令才能解密同步内容。</FieldDescription>
+                      <FieldDescription>{t('accountPassphraseDescription')}</FieldDescription>
                     </Field>
                   </FieldGroup>
                 </form>
@@ -1267,19 +1291,19 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
           <Card>
             <CardHeader>
               <div>
-                <CardTitle>离线备份</CardTitle>
-                <CardDescription>导出 JSON 任务包发给同事离线导入，或导入其他成员分享的任务包。</CardDescription>
+                <CardTitle>{t('accountBackupTitle')}</CardTitle>
+                <CardDescription>{t('accountBackupDescription')}</CardDescription>
               </div>
             </CardHeader>
             <CardFooter className="flex-wrap justify-end">
-              <Button type="button" variant="outline" size="sm" onClick={handleExport}><Download data-icon="inline-start" />导出 JSON</Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}><Upload data-icon="inline-start" />导入 JSON</Button>
+              <Button type="button" variant="outline" size="sm" onClick={handleExport}><Download data-icon="inline-start" />{t('accountExportJson')}</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}><Upload data-icon="inline-start" />{t('accountImportJson')}</Button>
               <input ref={fileInputRef} type="file" accept=".json,application/json" hidden onChange={(e) => void handleImportFile(e.target.files?.[0])} />
             </CardFooter>
           </Card>
 
           <div className="flex items-center gap-3 pt-1">
-            <h3 className="text-[14px] font-semibold text-foreground">第三方账号与代码同步</h3>
+            <h3 className="text-[14px] font-semibold text-foreground">{t('accountThirdPartyTitle')}</h3>
             <Separator className="flex-1" />
           </div>
 
@@ -1288,10 +1312,10 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
           <Card>
             <CardHeader>
               <div>
-                <CardTitle>Google Drive 快照</CardTitle>
-                <CardDescription>个人快照保存在 Google Drive 私有空间（appDataFolder），仅当前 Google 账号可见。</CardDescription>
+                <CardTitle>{t('accountDriveTitle')}</CardTitle>
+                <CardDescription>{t('accountDriveDescription')}</CardDescription>
               </div>
-              <CardAction><Badge variant={driveStatus.state === 'connected' ? 'soft' : 'secondary'} className="h-6 text-[12px]">{driveStatus.state === 'connected' ? '已连接' : '未连接'}</Badge></CardAction>
+              <CardAction><Badge variant={driveStatus.state === 'connected' ? 'soft' : 'secondary'} className="h-6 text-[12px]">{driveStatus.state === 'connected' ? t('accountConnected') : t('accountDisconnected')}</Badge></CardAction>
             </CardHeader>
             {(driveStatus.account || driveStatus.detail) && (
               <CardContent className="flex flex-col gap-1 text-[13px] text-muted-foreground">
@@ -1302,12 +1326,12 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
             <CardFooter className="flex-wrap justify-end">
               {driveStatus.state === 'connected' ? (
                 <>
-                  <Button type="button" size="sm" variant="outline" disabled={!hasElectron || connectorBusy !== null} onClick={() => void runDriveSnapshot('push')}>{connectorBusy === 'drive' ? '处理中…' : '保存快照'}</Button>
-                  <Button type="button" size="sm" variant="outline" disabled={!hasElectron || connectorBusy !== null} onClick={() => void runDriveSnapshot('pull')}>恢复快照</Button>
-                  <Button type="button" size="sm" variant="ghost" disabled={!hasElectron || connectorBusy !== null} onClick={() => void handleDriveDisconnect()}>断开连接</Button>
+                  <Button type="button" size="sm" variant="outline" disabled={!hasElectron || connectorBusy !== null} onClick={() => void runDriveSnapshot('push')}>{connectorBusy === 'drive' ? t('accountProcessing') : t('accountSaveSnapshot')}</Button>
+                  <Button type="button" size="sm" variant="outline" disabled={!hasElectron || connectorBusy !== null} onClick={() => void runDriveSnapshot('pull')}>{t('accountRestoreSnapshot')}</Button>
+                  <Button type="button" size="sm" variant="ghost" disabled={!hasElectron || connectorBusy !== null} onClick={() => void handleDriveDisconnect()}>{t('accountDisconnect')}</Button>
                 </>
               ) : (
-                <Button type="button" size="sm" variant="outline" disabled={!hasElectron || connectorBusy !== null || driveStatus.state === 'unavailable'} onClick={() => void handleDriveConnect()}>{connectorBusy === 'drive' ? '正在连接…' : '连接 Google Drive'}</Button>
+                <Button type="button" size="sm" variant="outline" disabled={!hasElectron || connectorBusy !== null || driveStatus.state === 'unavailable'} onClick={() => void handleDriveConnect()}>{connectorBusy === 'drive' ? t('accountConnecting') : t('accountConnectDrive')}</Button>
               )}
             </CardFooter>
           </Card>
@@ -1315,17 +1339,17 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
           <Card>
             <CardHeader>
               <div>
-                <CardTitle className="flex items-center gap-2"><FiGithub />GitHub 工作区代码同步</CardTitle>
-                <CardDescription>代码与凭据保留在本机和你的 GitHub 账号中，不经过协作服务器。</CardDescription>
+                <CardTitle className="flex items-center gap-2"><FiGithub />{t('accountGithubTitle')}</CardTitle>
+                <CardDescription>{t('accountGithubDescription')}</CardDescription>
               </div>
-              <CardAction><Badge variant={githubStatus.state === 'connected' ? 'soft' : 'secondary'} className="h-6 text-[12px]">{githubStatus.state === 'connected' ? '已连接' : '未连接'}</Badge></CardAction>
+              <CardAction><Badge variant={githubStatus.state === 'connected' ? 'soft' : 'secondary'} className="h-6 text-[12px]">{githubStatus.state === 'connected' ? t('accountConnected') : t('accountDisconnected')}</Badge></CardAction>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
               <FieldGroup className="gap-3">
                 <Field>
-                  <FieldLabel htmlFor="acct-github-branch">分支（可选）</FieldLabel>
-                  <Input id="acct-github-branch" value={connectorSettings.github.branch} onChange={(e) => updateConnectorSettings({ ...connectorSettings, github: { ...connectorSettings.github, branch: e.target.value } })} placeholder="默认使用当前分支" />
-                  <FieldDescription>当前工作区：{rootPath || '未打开本地工作区'}</FieldDescription>
+                  <FieldLabel htmlFor="acct-github-branch">{t('accountBranchLabel')}</FieldLabel>
+                  <Input id="acct-github-branch" value={connectorSettings.github.branch} onChange={(e) => updateConnectorSettings({ ...connectorSettings, github: { ...connectorSettings.github, branch: e.target.value } })} placeholder={t('accountBranchPlaceholder')} />
+                  <FieldDescription>{t('accountCurrentWorkspace').replace('{path}', rootPath || t('accountNoWorkspace'))}</FieldDescription>
                 </Field>
               </FieldGroup>
               {githubStatus.detail && <p className="text-[13px] text-muted-foreground">{githubStatus.detail}</p>}
@@ -1333,20 +1357,20 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
             <CardFooter className="flex-wrap justify-end">
               {githubStatus.state !== 'connected' ? (
                 <Button type="button" size="sm" variant="outline" disabled={!hasElectron || connectorBusy !== null || githubStatus.state === 'unavailable'} onClick={async () => {
-                  try { await window.electronAPI?.githubAccount?.begin(); await refreshConnectorStatuses(); } catch (error) { notify(error instanceof Error ? error.message : 'GitHub 登录失败', true); }
-                }}>登录 GitHub</Button>
+                  try { await window.electronAPI?.githubAccount?.begin(); await refreshConnectorStatuses(); } catch (error) { notify(error instanceof Error ? error.message : t('accountGithubLogin'), true); }
+                }}>{t('accountGithubLogin')}</Button>
               ) : (
                 <>
-                  <Button type="button" size="sm" disabled={!hasElectron || connectorBusy !== null || !rootPath} onClick={() => void runGithubProject('push')}>{connectorBusy === 'github' ? '处理中…' : '提交并推送代码'}</Button>
-                  <Button type="button" variant="outline" size="sm" disabled={!hasElectron || connectorBusy !== null || !rootPath} onClick={() => void runGithubProject('pull')}>从仓库拉取</Button>
+                  <Button type="button" size="sm" disabled={!hasElectron || connectorBusy !== null || !rootPath} onClick={() => void runGithubProject('push')}>{connectorBusy === 'github' ? t('accountProcessing') : t('accountCommitPush')}</Button>
+                  <Button type="button" variant="outline" size="sm" disabled={!hasElectron || connectorBusy !== null || !rootPath} onClick={() => void runGithubProject('pull')}>{t('accountPullFromRepo')}</Button>
                 </>
               )}
             </CardFooter>
           </Card>
 
           <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/50 px-3.5 py-2.5 text-[12px] text-muted-foreground">
-            <span>模型 API Key 与模型服务账号在「模型服务」中配置。</span>
-            <Button type="button" variant="link" size="sm" className="h-auto p-0 text-[12px]" onClick={() => openSettings('providers')}>前往模型服务<ChevronRight data-icon="inline-end" /></Button>
+            <span>{t('accountModelsConfigHint')}</span>
+            <Button type="button" variant="link" size="sm" className="h-auto p-0 text-[12px]" onClick={() => openSettings('providers')}>{t('accountGoToModelServices')}<ChevronRight data-icon="inline-end" /></Button>
           </div>
         </div>
       )}

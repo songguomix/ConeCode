@@ -4,6 +4,7 @@ import { registerUpdateIpc } from './ipc';
 
 const mocks = vi.hoisted(() => ({
   handle: vi.fn(), download: vi.fn(), on: vi.fn(), send: vi.fn(), fromPartition: vi.fn(),
+  createReadStream: vi.fn(), unlinkSync: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -14,13 +15,17 @@ vi.mock('electron', () => ({
   net: {}, shell: {},
 }));
 
-vi.mock('node:fs', () => ({ default: { mkdirSync: vi.fn(), existsSync: () => false } }));
+vi.mock('node:fs', () => ({ default: {
+  mkdirSync: vi.fn(), existsSync: () => false, createReadStream: mocks.createReadStream, unlinkSync: mocks.unlinkSync,
+} }));
 
 function downloadItem(urls: string[]) {
   return Object.assign(new EventEmitter(), {
     getURLChain: () => urls,
     getURL: () => urls[urls.length - 1],
     getTotalBytes: () => 128,
+    getReceivedBytes: () => 128,
+    getSavePath: () => '/downloads/ConeCode.dmg',
     setSavePath: vi.fn(),
   });
 }
@@ -53,5 +58,27 @@ describe('update download IPC', () => {
     expect(expectedEvent.preventDefault).not.toHaveBeenCalled();
     expect(expected.setSavePath).toHaveBeenCalledOnce();
     expect(mocks.send).toHaveBeenCalledWith('update:download-progress', { state: 'downloading', received: 0, total: 128 });
+    expected.emit('done', {}, 'completed');
+
+    await expect(handleDownload({}, initialUrl, 'ConeCode.dmg')).resolves.toEqual({ ok: true });
+    const evilRedirect = downloadItem([initialUrl, 'https://evil.example/payload.dmg']);
+    const evilEvent = { preventDefault: vi.fn() };
+    willDownload(evilEvent, evilRedirect);
+    expect(evilEvent.preventDefault).toHaveBeenCalledOnce();
+    expect(mocks.send).toHaveBeenCalledWith('update:download-progress', { state: 'error', message: 'blocked-redirect' });
+
+    const hash = 'a'.repeat(64);
+    await expect(handleDownload({}, initialUrl, 'ConeCode.dmg', hash)).resolves.toEqual({ ok: true });
+    const integrityItem = downloadItem([initialUrl, redirected]);
+    const integrityEvent = { preventDefault: vi.fn() };
+    willDownload(integrityEvent, integrityItem);
+    const stream = new EventEmitter();
+    mocks.createReadStream.mockReturnValueOnce(stream);
+    integrityItem.emit('done', {}, 'completed');
+    stream.emit('data', Buffer.from('wrong bytes'));
+    stream.emit('end');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(mocks.unlinkSync).toHaveBeenCalledWith('/downloads/ConeCode.dmg');
+    expect(mocks.send).toHaveBeenCalledWith('update:download-progress', { state: 'error', message: 'integrity-mismatch' });
   });
 });

@@ -7,6 +7,7 @@ import {
   canSkipReviewForTask,
   groupMemberRole,
   groupRoleBadgeLabel,
+  normalizeTaskCreationStatus,
   parseGroupRoleInput,
   resolveGroupRoleTarget,
 } from './teamPermissions';
@@ -67,6 +68,18 @@ describe('teamPermissions', () => {
     const opts = { userId: 'u-sub', selfName: '李四', platformRole: 'member', isRemoteConnected: true };
     expect(canSkipReviewForTask(task, [baseGroup], opts)).toBe(true);
     expect(canSkipReviewForTask(task, [baseGroup], { ...opts, userId: 'u-m1', selfName: '王五' })).toBe(false);
+  });
+
+  it('clamps a regular member creating from the done column to review', () => {
+    expect(normalizeTaskCreationStatus('done', baseGroup, {
+      userId: 'u-m1', platformRole: 'member', isRemoteConnected: true,
+    })).toBe('review');
+    expect(normalizeTaskCreationStatus('done', baseGroup, {
+      userId: 'u-owner', platformRole: 'member', isRemoteConnected: true,
+    })).toBe('done');
+    expect(normalizeTaskCreationStatus('done', baseGroup, {
+      userId: 'u-m1', platformRole: 'admin', isRemoteConnected: true,
+    })).toBe('done');
   });
 
   it('shows pending review only to platform admins and team owners', () => {

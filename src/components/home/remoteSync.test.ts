@@ -183,13 +183,14 @@ describe('group remote api client', () => {
     const transport = async (url: string, method: 'GET' | 'POST', _token: string, body?: unknown) => {
       calls.push({ url, method, body });
       if (url.includes('/messages') && method === 'GET') return { ok: true, status: 200, data: { ok: true, messages: [{ id: 'm1' }] } };
-      if (url.includes('/messages')) return { ok: true, status: 201, data: { ok: true, message: { id: 'm2' } } };
+      if (url.includes('/messages')) return { ok: true, status: 201, data: { ok: true, message: { id: 'm2', eventId: (body as any)?.eventId } } };
       if (url.includes('/models')) return { ok: true, status: 200, data: { ok: true, models: [{ id: 'gm1' }], canManage: true } };
       return { ok: true, status: 200, data: { ok: true, skill: { id: 'gs1' } } };
     };
     const cfg = { baseUrl: 'https://account.example.com', email: 'a@b.co', token: 'tok' };
     expect(await listRemoteGroupMessages(cfg, 'ws 1', transport)).toHaveLength(1);
-    expect(await sendRemoteGroupMessage(cfg, { workspaceId: 'ws 1', body: 'hi' }, transport)).toMatchObject({ id: 'm2' });
+    expect(await sendRemoteGroupMessage(cfg, { workspaceId: 'ws 1', body: 'hi', eventId: 'event-1' }, transport)).toMatchObject({ id: 'm2', eventId: 'event-1' });
+    expect(calls[1].body).toMatchObject({ workspaceId: 'ws 1', body: 'hi', eventId: 'event-1' });
     expect((await listRemoteGroupModels(cfg, 'ws 1', transport)).canManage).toBe(true);
     expect((await saveRemoteGroupSkill(cfg, { workspaceId: 'ws 1', name: 'S', content: 'body' }, transport)).skill.id).toBe('gs1');
     expect(calls[0].url).toBe('https://account.example.com/api/groups/messages?workspaceId=ws%201');

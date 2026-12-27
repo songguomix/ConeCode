@@ -26,6 +26,8 @@ export interface EnterpriseTask {
   status: TaskStatus;
   priority: TaskPriority;
   workspaceId?: string;
+  /** Absolute path or logical path used as the task's working context. */
+  contextPath?: string;
   reviewedBy?: string;
   reviewedById?: string;
   reviewedAt?: number;
@@ -81,6 +83,8 @@ export interface GroupResourceRef {
 
 export interface GroupMessage {
   id: string;
+  /** Stable client event ID used by direct delivery and server bridging. */
+  eventId?: string;
   workspaceId: string;
   senderId: string;
   senderName: string;
@@ -149,6 +153,8 @@ export interface EnterpriseState {
   profile: EnterpriseProfile;
   sharedModels: Record<string, boolean>;
   groupMessages: Record<string, GroupMessage[]>;
+  /** Durable messages waiting for a server bridge acknowledgement. */
+  groupOutbox?: Record<string, GroupMessage[]>;
   groupModels: Record<string, GroupSharedModel[]>;
   groupSkills: Record<string, GroupSharedSkill[]>;
   autoPull: boolean;
@@ -220,6 +226,7 @@ export interface NewTaskInput {
   functionName: string;
   priority: TaskPriority;
   workspaceId?: string;
+  contextPath?: string;
   status?: TaskStatus;
 }
 
@@ -285,6 +292,7 @@ function createSeedState(now: number): EnterpriseState {
     profile: { name: '我', email: '', role: '工作区管理员' },
     sharedModels: {},
     groupMessages: {},
+    groupOutbox: {},
     groupModels: {},
     groupSkills: {},
     autoPull: false,
@@ -316,7 +324,8 @@ export function loadEnterpriseState(storage: StorageLike | null = defaultStorage
           members: Array.isArray(parsed.members) && parsed.members.length ? parsed.members : fallback.members,
           activity: Array.isArray(parsed.activity) ? parsed.activity : [],
           sharedModels: parsed.sharedModels && typeof parsed.sharedModels === 'object' ? parsed.sharedModels : {},
-          groupMessages: parsed.groupMessages && typeof parsed.groupMessages === 'object' ? parsed.groupMessages : {},
+          groupMessages: normalizeGroupMessageMap(parsed.groupMessages),
+          groupOutbox: normalizeGroupMessageMap(parsed.groupOutbox, true),
           groupModels: parsed.groupModels && typeof parsed.groupModels === 'object' ? parsed.groupModels : {},
           groupSkills: parsed.groupSkills && typeof parsed.groupSkills === 'object' ? parsed.groupSkills : {},
           cloudWorkspaces: Array.isArray(parsed.cloudWorkspaces) ? parsed.cloudWorkspaces : [],
@@ -367,6 +376,8 @@ export function addTask(state: EnterpriseState, input: NewTaskInput, now = Date.
     updatedAt: now,
   };
   if (input.workspaceId && input.workspaceId !== 'all') task.workspaceId = input.workspaceId;
+  const contextPath = input.contextPath?.trim();
+  if (contextPath) task.contextPath = contextPath;
   if (input.assigneeId) task.assigneeId = input.assigneeId;
   if (!task.title || !task.prompt) return state;
   return { ...state, tasks: [task, ...state.tasks], activity: pushActivity(state, `创建了任务「${task.title}」`, now) };
@@ -376,6 +387,11 @@ export function updateTask(state: EnterpriseState, id: string, patch: Partial<Ne
   const target = state.tasks.find((task) => task.id === id);
   if (!target) return state;
   const updated = touchTask({ ...target, ...patch }, now);
+  if (patch.contextPath !== undefined) {
+    const contextPath = patch.contextPath.trim();
+    if (contextPath) updated.contextPath = contextPath;
+    else delete updated.contextPath;
+  }
   if (patch.workspaceId === undefined && target.workspaceId) updated.workspaceId = target.workspaceId;
   return {
     ...state,
@@ -480,7 +496,7 @@ export function removeTask(state: EnterpriseState, id: string, now = Date.now())
 }
 
 function taskSignature(task: EnterpriseTask): string {
-  return [task.title, task.prompt, task.note || '', JSON.stringify(task.notes || []), task.assignmentPrompt || '', task.assignee, task.functionName, task.priority, task.status, task.workspaceId || '', task.reviewedBy || '', task.reviewedById || '', task.reviewedAt || 0, task.reviewNote || '', task.updatedAt].join('\u0000');
+  return [task.title, task.prompt, task.note || '', JSON.stringify(task.notes || []), task.assignmentPrompt || '', task.assignee, task.functionName, task.priority, task.status, task.workspaceId || '', task.contextPath || '', task.reviewedBy || '', task.reviewedById || '', task.reviewedAt || 0, task.reviewNote || '', task.updatedAt].join('\u0000');
 }
 
 function tombstoneFor(tombstones: Record<string, number>, id: string): number {
@@ -569,12 +585,54 @@ export function mergeGroupMessages(current: GroupMessage[] = [], incoming: Group
   const byId = new Map<string, GroupMessage>();
   for (const message of [...current, ...incoming]) {
     if (!message || !message.id || !message.workspaceId || typeof message.body !== 'string') continue;
-    const existing = byId.get(message.id);
+    const key = message.eventId ? `event:${message.eventId}` : `id:${message.id}`;
+    const existing = byId.get(key);
     if (!existing || (existing.pending && !message.pending) || message.createdAt >= existing.createdAt) {
-      byId.set(message.id, { ...message, body: message.body.slice(0, 4000) });
+      byId.set(key, { ...message, body: message.body.slice(0, 4000) });
     }
   }
   return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt).slice(-500);
+}
+
+/** Drop malformed local-cache entries before they reach UI and sync loops. */
+function normalizeGroupMessageMap(value: unknown, forcePending = false): Record<string, GroupMessage[]> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const result: Record<string, GroupMessage[]> = {};
+  for (const [workspaceId, messages] of Object.entries(value)) {
+    if (!workspaceId || !Array.isArray(messages)) continue;
+    const merged = mergeGroupMessages([], (messages as GroupMessage[]).filter((message) => message?.workspaceId === workspaceId));
+    result[workspaceId] = forcePending
+      ? merged.map((message) => ({ ...message, pending: true }))
+      : merged;
+  }
+  return result;
+}
+
+export function queueGroupBridgeMessage(state: EnterpriseState, message: GroupMessage): EnterpriseState {
+  if (!message.workspaceId || !message.id) return state;
+  const current = state.groupOutbox?.[message.workspaceId] || [];
+  const key = message.eventId || message.id;
+  if (current.some((item) => (item.eventId || item.id) === key)) return state;
+  return {
+    ...state,
+    groupOutbox: {
+      ...(state.groupOutbox || {}),
+      [message.workspaceId]: [...current, { ...message, pending: true }].slice(-500),
+    },
+  };
+}
+
+export function acknowledgeGroupBridgeMessage(state: EnterpriseState, workspaceId: string, eventId: string): EnterpriseState {
+  const current = state.groupOutbox?.[workspaceId] || [];
+  if (!current.length) return state;
+  const remaining = current.filter((item) => (item.eventId || item.id) !== eventId);
+  const nextOutbox = { ...(state.groupOutbox || {}) };
+  if (remaining.length) nextOutbox[workspaceId] = remaining;
+  else delete nextOutbox[workspaceId];
+  return {
+    ...state,
+    groupOutbox: nextOutbox,
+  };
 }
 
 export function mergeIncomingGroupMessages(state: EnterpriseState, messages: GroupMessage[]): EnterpriseState {
@@ -870,6 +928,9 @@ export function applyRemoteSync(
     next.groupMessages = Object.fromEntries(
       Object.entries(next.groupMessages).filter(([workspaceId]) => visibleWorkspaceIds.has(workspaceId)),
     );
+    next.groupOutbox = Object.fromEntries(
+      Object.entries(next.groupOutbox || {}).filter(([workspaceId]) => visibleWorkspaceIds.has(workspaceId)),
+    );
     // Models and skills are complete collections in the current sync
     // protocol. Clear each visible workspace before applying the snapshot so
     // resources removed remotely do not remain in the picker. Keep the cache
@@ -926,6 +987,7 @@ export function importTasksBundle(state: EnterpriseState, incoming: unknown, now
       priority: task.priority === '高' || task.priority === '低' ? task.priority : '中',
       updatedAt: typeof task.updatedAt === 'number' ? task.updatedAt : now,
       ...(task.workspaceId ? { workspaceId: task.workspaceId } : {}),
+      ...(typeof task.contextPath === 'string' && task.contextPath.trim() ? { contextPath: task.contextPath.trim() } : {}),
       ...(typeof task.assignmentPrompt === 'string' ? { assignmentPrompt: task.assignmentPrompt } : {}),
     };
     if (!local || normalized.updatedAt > local.updatedAt) {

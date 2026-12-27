@@ -223,12 +223,12 @@ export class RemoteServer extends EventEmitter {
 
   private authed(req: http.IncomingMessage, url: URL): boolean {
     const t = url.searchParams.get('t') || (req.headers['x-remote-token'] as string) || '';
-    if (!this.token || t !== this.token) return false;
+    if (!this.token || !secureTextEqual(t, this.token)) return false;
     const p = url.searchParams.get('p') || (req.headers['x-remote-pass'] as string) || '';
     if (this.password) {
       // A password is set → every route requires it (header for the native app,
       // `?p=` query for the EventSource-based web client).
-      if (p !== this.password) return false;
+      if (!secureTextEqual(p, this.password)) return false;
     } else {
       // No password set → LAN is allowed, but PUBLIC (tunnel) access is not: a
       // request that arrived via a tunnel carries forwarding headers (Cloudflare's
@@ -392,12 +392,28 @@ export class RemoteServer extends EventEmitter {
 // Best-effort client IP: the tunnel forwards the real visitor IP in
 // cf-connecting-ip / x-forwarded-for; LAN connects expose it on the socket.
 function clientIp(req: http.IncomingMessage): string {
-  const fwd =
-    (req.headers['cf-connecting-ip'] as string) ||
-    ((req.headers['x-forwarded-for'] as string) || '').split(',')[0].trim();
-  let ip = fwd || req.socket.remoteAddress || '';
+  const socketIp = normalizeIp(req.socket.remoteAddress || '');
+  // Forwarded client-IP headers are only trustworthy when they come from the
+  // local tunnel proxy. A LAN peer can otherwise spoof them and evade the
+  // per-IP kick block. cloudflared/ngrok connect to this server via loopback.
+  const trustedProxy = socketIp === '127.0.0.1' || socketIp === '::1';
+  const fwd = trustedProxy
+    ? ((req.headers['cf-connecting-ip'] as string) || ((req.headers['x-forwarded-for'] as string) || '').split(',')[0].trim())
+    : '';
+  let ip = normalizeIp(fwd || socketIp);
   if (ip.startsWith('::ffff:')) ip = ip.slice(7); // IPv4-mapped IPv6
   return ip || 'unknown';
+}
+
+function normalizeIp(value: string): string {
+  const trimmed = String(value || '').trim();
+  return trimmed.startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
+}
+
+function secureTextEqual(left: string, right: string): boolean {
+  const a = Buffer.from(String(left || ''));
+  const b = Buffer.from(String(right || ''));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 export const remoteServer = new RemoteServer();

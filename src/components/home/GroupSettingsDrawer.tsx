@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Cpu, Package, Plus, RefreshCw, Search, ShieldCheck, Trash2, UserCheck, Users, X } from 'lucide-react';
+import { Check, Cpu, Link2, Package, Plus, RefreshCw, Search, Settings2, ShieldCheck, Trash2, Unplug, UserCheck, Users, X } from 'lucide-react';
 import type { CloudWorkspace, GroupJoinRequest } from './enterpriseStore';
 import { GroupAvatar, MemberAvatar } from './groupUi';
-import { GROUP_ROLE_OPTIONS, groupMemberRole, groupRoleBadgeLabel, parseGroupRoleInput, resolveGroupRoleTarget } from './teamPermissions';
+import { GROUP_ROLE_OPTIONS, groupMemberRole, parseGroupRoleInput, resolveGroupRoleTarget } from './teamPermissions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -13,6 +13,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sh
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Spinner } from '@/components/ui/spinner';
 import { qrSvg } from '../../core/remote/qr';
+import { useLanguageStore } from '../../stores/language.store';
 
 interface GroupSettingsDrawerProps {
   open: boolean;
@@ -36,11 +37,24 @@ interface GroupSettingsDrawerProps {
   onReviewJoinRequest: (requestId: string, decision: 'approve' | 'reject') => Promise<void>;
   onRemoveMember: (memberId: string) => Promise<void>;
   onChangeRole: (memberId: string, role: 'admin' | 'member') => Promise<void>;
+  directStatus?: 'idle' | 'creating' | 'waiting' | 'connecting' | 'connected' | 'error';
+  directPassphrase?: string;
+  directRemoteSignal?: string;
+  directLocalSignal?: string;
+  directError?: string;
+  onDirectPassphraseChange?: (value: string) => void;
+  onDirectRemoteSignalChange?: (value: string) => void;
+  onDirectCreateOffer?: () => void | Promise<void>;
+  onDirectAcceptOffer?: () => void | Promise<void>;
+  onDirectAcceptAnswer?: () => void | Promise<void>;
+  onDirectDisconnect?: () => void;
   onOpenTab: (tab: 'chat' | 'tasks' | 'models' | 'skills') => void;
 }
 
 export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
   const { open, group, canManage, isOwner } = props;
+  const { t } = useLanguageStore();
+  const text = (key: string, values: Record<string, string> = {}) => Object.entries(values).reduce((value, [name, replacement]) => value.split(`{${name}}`).join(replacement), t(key));
   const [name, setName] = useState(group.name);
   const [announcement, setAnnouncement] = useState(group.announcement || '');
   const [inviteValue, setInviteValue] = useState('');
@@ -78,7 +92,8 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
   }, [memberSearch, members]);
   const canInvite = props.remoteConnected ? inviteValue.trim().length >= 3 : inviteValue.trim().length > 0;
   const profileDirty = name.trim() !== group.name || announcement.trim() !== (group.announcement || '');
-  const joinRequestMethodLabel = (request: GroupJoinRequest) => request.method === 'qr' ? '二维码' : request.method === 'email' ? '邮箱' : '账号 ID';
+  const joinRequestMethodLabel = (request: GroupJoinRequest) => request.method === 'qr' ? t('groupSettingsQrMethod') : request.method === 'email' ? t('groupSettingsEmailMethod') : t('groupSettingsAccountIdMethod');
+  const roleLabel = (role: 'owner' | 'admin' | 'member') => role === 'owner' ? t('groupSettingsOwnerRole') : role === 'admin' ? t('groupSettingsSubAdminRole') : t('groupSettingsMemberRole');
 
   const reviewJoinRequest = async (request: GroupJoinRequest, decision: 'approve' | 'reject') => {
     if (joinRequestBusyId) return;
@@ -110,7 +125,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
     try {
       await props.onChangeRole(memberId, role);
     } catch (error) {
-      setRoleError(error instanceof Error ? error.message : '角色分配失败');
+      setRoleError(error instanceof Error ? error.message : t('groupSettingsRoleAssignFailed'));
     } finally {
       setRoleBusyId(null);
     }
@@ -133,16 +148,16 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
     if (roleBusyId) return;
     const role = parseGroupRoleInput(roleTextInput);
     if (!role) {
-      setRoleError('角色请直接输入「分管理员」或「普通成员」');
+      setRoleError(t('groupSettingsRoleInputError'));
       return;
     }
     const target = resolveGroupRoleTarget(group, roleMemberInput);
     if (target.error || !target.memberId) {
-      setRoleError(target.error || '未找到该成员');
+      setRoleError(target.error || t('groupSettingsMemberNotFound'));
       return;
     }
     if (target.memberId === group.ownerId) {
-      setRoleError('对方是总管理员（群主），角色固定且拥有最高权限');
+      setRoleError(t('groupSettingsOwnerRoleFixedError'));
       return;
     }
     setRoleError('');
@@ -151,7 +166,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
       await props.onChangeRole(target.memberId, role);
       setRoleMemberInput('');
     } catch (error) {
-      setRoleError(error instanceof Error ? error.message : '角色分配失败');
+      setRoleError(error instanceof Error ? error.message : t('groupSettingsRoleAssignFailed'));
     } finally {
       setRoleBusyId(null);
     }
@@ -161,7 +176,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
     <Sheet open={open} onOpenChange={(next) => { if (!next) props.onClose(); }}>
       <SheetContent side="right" className="w-full sm:max-w-[520px]">
         <SheetHeader>
-          <SheetTitle>群聊信息</SheetTitle>
+          <SheetTitle>{t('groupSettingsTitle')}</SheetTitle>
         </SheetHeader>
 
         <div className="flex-1 overflow-y-auto px-6 py-6">
@@ -171,7 +186,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
               <div className="truncate text-[18px] font-semibold text-foreground">{group.name}</div>
               <div className="mt-0.5 flex items-center gap-1.5 text-[14px] text-muted-foreground">
                 <Users className="size-4" />
-                {memberCount} 位成员
+                {text('groupSettingsMemberCount', { count: String(memberCount) })}
               </div>
             </div>
           </div>
@@ -179,26 +194,39 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
           <FieldGroup>
             <div className="grid grid-cols-3 gap-2.5">
               <Button type="button" variant="outline" className="h-11" onClick={() => props.onOpenTab('tasks')}>
-                看板 {props.taskCount}
+                {text('groupSettingsTasksTab', { count: String(props.taskCount) })}
               </Button>
               <Button type="button" variant="outline" className="h-11" onClick={() => props.onOpenTab('models')}>
                 <Cpu data-icon="inline-start" />
-                模型
+                {t('groupSettingsModelsTab')}
               </Button>
               <Button type="button" variant="outline" className="h-11" onClick={() => props.onOpenTab('skills')}>
                 <Package data-icon="inline-start" />
-                Skill
+                {t('groupSettingsSkillsTab')}
               </Button>
             </div>
+
+            {canManage && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-bg)] px-3.5 py-3">
+                <div className="min-w-0">
+                  <h3 className="m-0 text-[14px] font-semibold text-foreground">{t('groupSettingsManageModels')}</h3>
+                  <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">{t('groupSettingsManageModelsHint')}</p>
+                </div>
+                <Button type="button" size="sm" className="shrink-0" onClick={() => props.onOpenTab('models')}>
+                  <Settings2 data-icon="inline-start" />
+                  {t('groupSettingsManageModelButton')}
+                </Button>
+              </div>
+            )}
 
             <Separator />
 
             <Field>
-              <FieldLabel htmlFor="gs-group-name">群聊名称</FieldLabel>
+              <FieldLabel htmlFor="gs-group-name">{t('groupSettingsGroupName')}</FieldLabel>
               <Input id="gs-group-name" className="h-11 text-[15px]" disabled={!canManage} value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
             </Field>
             <Field>
-              <FieldLabel htmlFor="gs-group-announcement">群公告</FieldLabel>
+              <FieldLabel htmlFor="gs-group-announcement">{t('groupSettingsAnnouncement')}</FieldLabel>
               <Textarea
                 id="gs-group-announcement"
                 className="text-[14px]"
@@ -207,7 +235,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                 value={announcement}
                 onChange={(e) => setAnnouncement(e.target.value)}
                 maxLength={500}
-                placeholder="写下本群的协作目标或约定"
+                placeholder={t('groupSettingsAnnouncementPlaceholder')}
               />
             </Field>
             {canManage && (
@@ -223,7 +251,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                   }}
                 >
                   {saving && <Spinner data-icon="inline-start" />}
-                  保存群资料
+                  {t('groupSettingsSaveProfile')}
                 </Button>
               </div>
             )}
@@ -231,7 +259,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
             <Separator />
 
             <Field>
-              <FieldLabel htmlFor="gs-invite">{props.remoteConnected ? '按账号 ID 或邮箱邀请成员' : '添加本机成员'}</FieldLabel>
+              <FieldLabel htmlFor="gs-invite">{props.remoteConnected ? t('groupSettingsInviteRemote') : t('groupSettingsInviteLocal')}</FieldLabel>
               <div className="flex items-center gap-2.5">
                 <Input
                   id="gs-invite"
@@ -241,72 +269,129 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') { e.preventDefault(); void submitInvite(); }
                   }}
-                  placeholder={props.remoteConnected ? '账号 ID 或 name@company.com' : '输入成员姓名'}
-                  aria-label={props.remoteConnected ? '邀请成员账号 ID 或邮箱' : '本地成员姓名'}
+                  placeholder={props.remoteConnected ? t('groupSettingsInviteRemotePlaceholder') : t('groupSettingsInviteLocalPlaceholder')}
+                  aria-label={props.remoteConnected ? t('groupSettingsInviteRemoteAria') : t('groupSettingsInviteLocalAria')}
                 />
                 <Button type="button" size="lg" disabled={!canInvite || inviting || props.busy} onClick={() => void submitInvite()}>
                   {inviting ? <Spinner data-icon="inline-start" /> : <Plus data-icon="inline-start" />}
-                  邀请
+                  {t('groupSettingsInvite')}
                 </Button>
               </div>
               {!!group.invitedCount && group.invitedCount > 0 && (
                 <div className="mt-2 flex items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-[12px] text-muted-foreground" role="status">
                   <Users className="size-3.5" />
-                  <span>有 {group.invitedCount} 个未注册邀请，注册后仍需审核通过</span>
+                  <span>{text('groupSettingsPendingInvites', { count: String(group.invitedCount) })}</span>
                 </div>
               )}
             </Field>
 
             {props.remoteConnected && canManage && props.onCreateJoinQr && (
-              <section aria-label="二维码入群" className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
+              <section aria-label={t('groupSettingsQrSection')} className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <h3 className="m-0 text-[15px] font-semibold text-foreground">二维码入群</h3>
-                    <p className="mt-1 text-[12px] text-muted-foreground">扫码后提交申请，必须经过群主或管理员审核。</p>
+                    <h3 className="m-0 text-[15px] font-semibold text-foreground">{t('groupSettingsQrSection')}</h3>
+                    <p className="mt-1 text-[12px] text-muted-foreground">{t('groupSettingsQrHint')}</p>
                   </div>
                   <Button type="button" variant="outline" size="sm" disabled={props.joinQrBusy} onClick={() => void props.onCreateJoinQr!()}>
                     {props.joinQrBusy && <Spinner data-icon="inline-start" />}
-                    {props.joinQr ? '刷新二维码' : '生成二维码'}
+                    {props.joinQr ? t('groupSettingsRefreshQr') : t('groupSettingsGenerateQr')}
                   </Button>
                 </div>
                 {props.joinQr && (
                   <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border bg-background p-3">
-                    <div className="size-32 shrink-0 overflow-hidden rounded-md bg-white p-1" aria-label="群聊入群二维码" dangerouslySetInnerHTML={{ __html: qrSvg(props.joinQr.joinUrl) }} />
+                    <div className="size-32 shrink-0 overflow-hidden rounded-md bg-white p-1" aria-label={t('groupSettingsQrAria')} dangerouslySetInnerHTML={{ __html: qrSvg(props.joinQr.joinUrl) }} />
                     <div className="min-w-0 flex-1 space-y-2">
                       <p className="m-0 break-all text-[11px] leading-relaxed text-muted-foreground">{props.joinQr.joinUrl}</p>
-                      <Button type="button" variant="outline" size="sm" onClick={() => { void navigator.clipboard?.writeText(props.joinQr!.joinUrl); }}>复制入群链接</Button>
-                      <p className="m-0 text-[11px] text-muted-foreground">有效期 {new Date(props.joinQr.expiresAt).toLocaleString()}</p>
+                      <Button type="button" variant="outline" size="sm" onClick={() => { void navigator.clipboard?.writeText(props.joinQr!.joinUrl); }}>{t('groupSettingsCopyJoinLink')}</Button>
+                      <p className="m-0 text-[11px] text-muted-foreground">{text('groupSettingsQrExpires', { date: new Date(props.joinQr.expiresAt).toLocaleString() })}</p>
                     </div>
                   </div>
                 )}
               </section>
             )}
 
+            {props.onDirectCreateOffer && props.onDirectAcceptOffer && props.onDirectAcceptAnswer && props.onDirectDisconnect && (
+              <section aria-label={t('groupSettingsDirectSection')} className="space-y-3 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-bg)] p-3.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-2">
+                    <Link2 className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <div className="min-w-0">
+                      <h3 className="m-0 text-[15px] font-semibold text-foreground">{t('groupSettingsDirectSection')}</h3>
+                      <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">{t('groupSettingsDirectHint')}</p>
+                    </div>
+                  </div>
+                  <Badge variant={props.directStatus === 'connected' ? 'soft' : 'outline'}>{props.directStatus === 'connected' ? t('groupSettingsDirectConnected') : props.directStatus === 'connecting' ? t('groupSettingsDirectConnecting') : props.directStatus === 'waiting' ? t('groupSettingsDirectWaiting') : t('groupSettingsDirectDisconnected')}</Badge>
+                </div>
+                <Field>
+                  <FieldLabel htmlFor="gs-direct-passphrase">{t('groupSettingsDirectPassphrase')}</FieldLabel>
+                  <Input
+                    id="gs-direct-passphrase"
+                    type="password"
+                    className="h-10 text-[14px]"
+                    value={props.directPassphrase || ''}
+                    onChange={(event) => props.onDirectPassphraseChange?.(event.target.value)}
+                    placeholder={t('groupSettingsDirectPassphrasePlaceholder')}
+                    maxLength={256}
+                    autoComplete="new-password"
+                  />
+                </Field>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" disabled={(props.directPassphrase || '').trim().length < 12 || props.directStatus === 'creating'} onClick={() => void props.onDirectCreateOffer?.()}>
+                    <Link2 data-icon="inline-start" />{t('groupSettingsDirectCreateOffer')}
+                  </Button>
+                  {props.directStatus !== 'idle' && <Button type="button" variant="outline" size="sm" onClick={props.onDirectDisconnect}><Unplug data-icon="inline-start" />{t('groupSettingsDirectDisconnect')}</Button>}
+                </div>
+                {!!props.directLocalSignal && (
+                  <Field>
+                    <FieldLabel htmlFor="gs-direct-local-signal">{t('groupSettingsDirectLocalSignal')}</FieldLabel>
+                    <Textarea id="gs-direct-local-signal" className="min-h-24 font-mono text-[11px]" readOnly value={props.directLocalSignal} />
+                    <Button type="button" variant="outline" size="sm" className="w-fit" onClick={() => { void navigator.clipboard?.writeText(props.directLocalSignal || ''); }}>{t('groupSettingsDirectCopyLocalSignal')}</Button>
+                  </Field>
+                )}
+                <Field>
+                  <FieldLabel htmlFor="gs-direct-remote-signal">{t('groupSettingsDirectRemoteSignal')}</FieldLabel>
+                  <Textarea
+                    id="gs-direct-remote-signal"
+                    className="min-h-24 font-mono text-[11px]"
+                    value={props.directRemoteSignal || ''}
+                    onChange={(event) => props.onDirectRemoteSignalChange?.(event.target.value)}
+                    placeholder={t('groupSettingsDirectRemoteSignalPlaceholder')}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="outline" size="sm" disabled={!props.directRemoteSignal?.trim()} onClick={() => void props.onDirectAcceptOffer?.()}>{t('groupSettingsDirectAcceptOffer')}</Button>
+                    <Button type="button" variant="outline" size="sm" disabled={!props.directRemoteSignal?.trim()} onClick={() => void props.onDirectAcceptAnswer?.()}>{t('groupSettingsDirectAcceptAnswer')}</Button>
+                  </div>
+                </Field>
+                {props.directError && <p role="alert" className="m-0 text-[12px] text-[var(--error)]">{props.directError}</p>}
+                <p className="m-0 text-[11px] leading-relaxed text-muted-foreground">{t('groupSettingsDirectTransportHint')}</p>
+              </section>
+            )}
+
             {props.remoteConnected && canManage && (
-              <section aria-label="待审核入群申请" className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
+              <section aria-label={t('groupSettingsPendingJoinSection')} className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <UserCheck className="size-4 text-muted-foreground" />
-                    <h3 className="m-0 text-[15px] font-semibold text-foreground">入群申请</h3>
+                    <h3 className="m-0 text-[15px] font-semibold text-foreground">{t('groupSettingsJoinRequests')}</h3>
                     {(group.pendingJoinCount || props.joinRequests.length) > 0 && (
                       <Badge variant="secondary">{group.pendingJoinCount || props.joinRequests.length}</Badge>
                     )}
                   </div>
                   <Button type="button" variant="ghost" size="sm" disabled={props.joinRequestsBusy} onClick={() => void props.onRefreshJoinRequests()}>
-                    <RefreshCw className={props.joinRequestsBusy ? 'animate-spin' : ''} data-icon="inline-start" />刷新
+                    <RefreshCw className={props.joinRequestsBusy ? 'animate-spin' : ''} data-icon="inline-start" />{t('groupSettingsRefresh')}
                   </Button>
                 </div>
                 {props.joinRequestsBusy && props.joinRequests.length === 0 ? (
-                  <div className="py-3 text-center text-[12px] text-muted-foreground">正在加载申请…</div>
+                  <div className="py-3 text-center text-[12px] text-muted-foreground">{t('groupSettingsLoadingRequests')}</div>
                 ) : props.joinRequests.length === 0 ? (
-                  <div className="rounded-lg bg-background/60 px-3 py-4 text-center text-[12px] text-muted-foreground">暂无待审核申请</div>
+                  <div className="rounded-lg bg-background/60 px-3 py-4 text-center text-[12px] text-muted-foreground">{t('groupSettingsNoPendingRequests')}</div>
                 ) : (
                   <div className="space-y-2">
                     {props.joinRequests.map((request) => (
                       <div key={request.id} className="rounded-lg border border-border bg-background px-3 py-2.5">
                         <div className="flex flex-wrap items-start gap-2">
                           <div className="min-w-0 flex-1">
-                            <div className="truncate text-[13px] font-medium text-foreground">{request.requesterName || request.requesterEmail || request.requesterAccountId || '待确认成员'}</div>
+                            <div className="truncate text-[13px] font-medium text-foreground">{request.requesterName || request.requesterEmail || request.requesterAccountId || t('groupSettingsPendingMember')}</div>
                             <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
                               {joinRequestMethodLabel(request)}{request.identifier ? ` · ${request.identifier}` : ''}
                               {request.requesterEmail && request.requesterEmail !== request.identifier ? ` · ${request.requesterEmail}` : ''}
@@ -314,24 +399,24 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                           </div>
                           <div className="flex shrink-0 items-center gap-1.5">
                             <Button type="button" size="sm" disabled={!!joinRequestBusyId} onClick={() => void reviewJoinRequest(request, 'approve')}>
-                              {joinRequestBusyId === request.id && <Spinner data-icon="inline-start" />}通过
+                              {joinRequestBusyId === request.id && <Spinner data-icon="inline-start" />}{t('groupSettingsApprove')}
                             </Button>
-                            <Button type="button" variant="outline" size="sm" disabled={!!joinRequestBusyId} onClick={() => void reviewJoinRequest(request, 'reject')}>拒绝</Button>
+                            <Button type="button" variant="outline" size="sm" disabled={!!joinRequestBusyId} onClick={() => void reviewJoinRequest(request, 'reject')}>{t('groupSettingsReject')}</Button>
                           </div>
                         </div>
                       </div>
                     ))}
                   </div>
                 )}
-                <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">二维码、邮箱和账号 ID 入群都需要群主或管理员审核。</p>
+                <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">{t('groupSettingsReviewHint')}</p>
               </section>
             )}
 
             <Separator />
 
-            <section aria-label="群成员">
+            <section aria-label={t('groupSettingsMembersSection')}>
               <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-[16px] font-semibold text-foreground">团队角色与成员</h3>
+                <h3 className="text-[16px] font-semibold text-foreground">{t('groupSettingsRolesMembers')}</h3>
                 <span className="text-[15px] text-muted-foreground">{memberCount}</span>
               </div>
 
@@ -341,12 +426,12 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                   <Input
                     value={memberSearch}
                     onChange={(event) => setMemberSearch(event.target.value)}
-                    placeholder="搜索姓名、邮箱或账号 ID"
-                    aria-label="搜索群成员"
+                    placeholder={t('groupSettingsSearchMembers')}
+                    aria-label={t('groupSettingsSearchMembersAria')}
                     className="h-9 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
                   />
                   {memberSearch && (
-                    <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label="清空成员搜索" onClick={() => setMemberSearch('')}>
+                    <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={t('groupSettingsClearMembersSearch')} onClick={() => setMemberSearch('')}>
                       <X />
                     </Button>
                   )}
@@ -356,20 +441,20 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
               {isOwner && (
                 <form
                   className="mb-5 space-y-3 rounded-xl border border-border bg-muted/40 p-3.5"
-                  aria-label="直接分配团队角色"
+                  aria-label={t('groupSettingsDirectAssignAria')}
                   onSubmit={(event) => {
                     event.preventDefault();
                     void handleDirectAssign();
                   }}
                 >
-                  <div className="text-[14px] font-medium text-foreground">直接输入分配角色</div>
+                  <div className="text-[14px] font-medium text-foreground">{t('groupSettingsDirectAssignTitle')}</div>
                   <div className="grid gap-2.5 sm:grid-cols-2">
                     <Input
                       value={roleMemberInput}
                       list="gs-role-member-options"
                       onChange={(e) => { setRoleMemberInput(e.target.value); setRoleError(''); }}
-                      placeholder="成员姓名 / 邮箱 / 账号 ID"
-                      aria-label="角色分配目标成员"
+                      placeholder={t('groupSettingsMemberTargetPlaceholder')}
+                      aria-label={t('groupSettingsMemberTargetAria')}
                       maxLength={120}
                     />
                     <datalist id="gs-role-member-options">
@@ -381,31 +466,31 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                       value={roleTextInput}
                       list="gs-role-name-options"
                       onChange={(e) => { setRoleTextInput(e.target.value); setRoleError(''); }}
-                      placeholder="分管理员 或 普通成员"
-                      aria-label="要分配的团队角色"
+                      placeholder={t('groupSettingsRolePlaceholder')}
+                      aria-label={t('groupSettingsRoleAria')}
                       maxLength={20}
                     />
                     <datalist id="gs-role-name-options">
-                      <option value="分管理员" />
-                      <option value="普通成员" />
+                      <option value="分管理员">{t('groupSettingsSubAdminRole')}</option>
+                      <option value="普通成员">{t('groupSettingsMemberRole')}</option>
                     </datalist>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       {GROUP_ROLE_OPTIONS.map((option) => (
                         <Button key={option.value} type="button" size="xs" variant={roleTextInput.trim() === option.value ? 'default' : 'outline'} onClick={() => setRoleTextInput(option.value)}>
-                          {option.value}
+                          {option.value === '分管理员' ? t('groupSettingsSubAdminRole') : t('groupSettingsMemberRole')}
                         </Button>
                       ))}
                     </div>
                     <Button type="submit" size="sm" disabled={!roleMemberInput.trim() || !roleTextInput.trim() || !!roleBusyId}>
                       {roleBusyId === 'direct' && <Spinner data-icon="inline-start" />}
-                      分配角色
+                      {t('groupSettingsAssignRole')}
                     </Button>
                   </div>
                   {roleError && <p role="alert" className="m-0 text-[12px] text-[var(--error)]">{roleError}</p>}
                   <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">
-                    群主负责设置分管理员。群主和分管理员都可以审核入群申请、移除成员、指派任务和免审直达已完成。
+                    {t('groupSettingsRoleHint')}
                   </p>
                 </form>
               )}
@@ -413,7 +498,6 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
               <div className="flex flex-col">
                 {(visibleMembers.length ? visibleMembers : (members.length ? [] : [{ id: group.ownerId || 'owner', name: group.owner }])).map((member) => {
                   const role = groupMemberRole(group, member.id, member.name);
-                  const label = groupRoleBadgeLabel(role);
                   return (
                     <div key={member.id} className="flex flex-wrap items-center gap-3 border-b border-border py-3 last:border-b-0">
                       <MemberAvatar name={member.name} size={38} />
@@ -423,7 +507,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                           <div className="truncate text-xs text-muted-foreground">{member.accountId ? `ID: ${member.accountId}` : member.email}</div>
                         )}
                       </div>
-                      <Badge variant={role === 'owner' ? 'soft' : role === 'admin' ? 'secondary' : 'outline'}>{label}</Badge>
+                          <Badge variant={role === 'owner' ? 'soft' : role === 'admin' ? 'secondary' : 'outline'}>{roleLabel(role)}</Badge>
                       {isOwner && role !== 'owner' && (
                         <div className="flex items-center gap-1.5">
                           <Select
@@ -433,21 +517,21 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                               if (value === 'admin' || value === 'member') void handleRoleForMember(member.id, value);
                             }}
                           >
-                            <SelectTrigger size="sm" className="w-[110px]" aria-label={`${member.name} 的团队角色`}>
+                            <SelectTrigger size="sm" className="w-[110px]" aria-label={text('groupSettingsMemberRoleAria', { name: member.name })}>
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
                               <SelectGroup>
-                                <SelectItem value="admin">分管理员</SelectItem>
-                                <SelectItem value="member">普通成员</SelectItem>
+                                <SelectItem value="admin">{t('groupSettingsSubAdminRole')}</SelectItem>
+                                <SelectItem value="member">{t('groupSettingsMemberRole')}</SelectItem>
                               </SelectGroup>
                             </SelectContent>
                           </Select>
                           {pendingRemovalMember === member.id ? (
                             <div className="flex items-center gap-1 rounded-lg bg-destructive/10 px-1.5 py-1">
-                              <span className="px-1 text-[11px] font-medium text-destructive">确认移除？</span>
-                              <Button type="button" variant="ghost" size="icon-xs" disabled={roleBusyId === member.id} aria-label={`确认移除成员 ${member.name}`} title="确认移除" className="text-destructive hover:bg-destructive/10" onClick={() => void confirmRemoveMember(member.id)}><Check /></Button>
-                              <Button type="button" variant="ghost" size="icon-xs" disabled={roleBusyId === member.id} aria-label="取消移除成员" title="取消" onClick={() => setPendingRemovalMember(null)}><X /></Button>
+                              <span className="px-1 text-[11px] font-medium text-destructive">{t('groupSettingsConfirmRemove')}</span>
+                              <Button type="button" variant="ghost" size="icon-xs" disabled={roleBusyId === member.id} aria-label={text('groupSettingsConfirmRemoveMemberAria', { name: member.name })} title={t('groupSettingsConfirmRemove')} className="text-destructive hover:bg-destructive/10" onClick={() => void confirmRemoveMember(member.id)}><Check /></Button>
+                              <Button type="button" variant="ghost" size="icon-xs" disabled={roleBusyId === member.id} aria-label={t('groupSettingsCancelRemoveMember')} title={t('groupSettingsCancel')} onClick={() => setPendingRemovalMember(null)}><X /></Button>
                             </div>
                           ) : (
                             <Button
@@ -456,8 +540,8 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                               size="icon-sm"
                               disabled={roleBusyId === member.id}
                               className="text-muted-foreground hover:text-[var(--error)]"
-                              aria-label={`移除成员 ${member.name}`}
-                              title="移除团队成员"
+                              aria-label={text('groupSettingsRemoveMemberAria', { name: member.name })}
+                              title={t('groupSettingsRemoveMemberTitle')}
                               onClick={() => setPendingRemovalMember(member.id)}
                             >
                               <Trash2 />
@@ -466,13 +550,13 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                         </div>
                       )}
                       {role === 'owner' && isOwner && (
-                        <ShieldCheck className="size-4 text-muted-foreground" aria-label="总管理员角色固定" />
+                        <ShieldCheck className="size-4 text-muted-foreground" aria-label={t('groupSettingsOwnerRoleFixed')} />
                       )}
                     </div>
                   );
                 })}
                 {members.length > 0 && visibleMembers.length === 0 && (
-                  <div className="rounded-lg bg-muted/40 px-3 py-6 text-center text-[13px] text-muted-foreground">没有找到匹配的成员</div>
+                  <div className="rounded-lg bg-muted/40 px-3 py-6 text-center text-[13px] text-muted-foreground">{t('groupSettingsNoMatchingMember')}</div>
                 )}
               </div>
             </section>

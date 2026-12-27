@@ -67,6 +67,21 @@ describe('static previews', () => {
     expect(await res.text()).not.toContain('do not serve me');
   });
 
+  it('will not follow a symlink outside the preview root', async () => {
+    const site = makeStaticSite('symlink');
+    const secret = path.join(tmp, 'SYMLINK_SECRET.txt');
+    fs.writeFileSync(secret, 'do not serve symlink target');
+    try {
+      fs.symlinkSync(secret, path.join(site, 'leak.txt'));
+    } catch {
+      return;
+    }
+    const { url } = await previewManager.start({ cwd: site });
+    const res = await fetch(new URL('/leak.txt', url!));
+    expect(res.status).toBe(403);
+    expect(await res.text()).not.toContain('do not serve symlink target');
+  });
+
   it('hands unknown paths to index.html so client routes resolve', async () => {
     const site = makeStaticSite('spa');
     const { url } = await previewManager.start({ cwd: site });

@@ -123,10 +123,22 @@ test('organization groups: self-service creation, chat, group models/skills, per
       assert.equal(sent.body.message.senderName, 'Bob');
       assert.equal(sent.body.message.senderId, 'u-bob');
 
+      const bridged = await api('bob', 'POST', '/api/groups/messages', {
+        workspaceId: groupId(), body: '桥接幂等消息', eventId: 'bridge-event-1',
+      });
+      const retried = await api('bob', 'POST', '/api/groups/messages', {
+        workspaceId: groupId(), body: '桥接幂等消息', eventId: 'bridge-event-1',
+      });
+      assert.equal(bridged.status, 201);
+      assert.equal(retried.status, 201);
+      assert.equal(retried.body.message.id, bridged.body.message.id);
+      assert.equal(retried.body.message.eventId, 'bridge-event-1');
+
       const list = await api('alice', 'GET', `/api/groups/messages?workspaceId=${groupId()}`);
       assert.equal(list.status, 200);
       assert.ok(list.body.messages.some((m) => m.body.includes('通过了 Bob')));
       assert.ok(list.body.messages.some((m) => m.body === '大家好，模型在哪里配置？'));
+      assert.equal(list.body.messages.filter((m) => m.eventId === 'bridge-event-1').length, 1);
 
       const sync = await api('bob', 'GET', '/api/sync');
       assert.ok(sync.body.messages.some((m) => m.id === sent.body.message.id));
@@ -354,6 +366,21 @@ test('E2E sync stores ciphertext and exposes only routing metadata', async () =>
     assert.equal(pulled.status, 200);
     assert.equal(pulled.body.workspaces.length, 1);
     assert.equal(pulled.body.workspaces[0].ciphertext, ciphertext);
+
+    // A newer client snapshot may omit a task created by another device. The
+    // server must retain the existing routing row until an explicit tombstone
+    // arrives instead of dropping it during snapshot replacement.
+    const secondCiphertext = `${ciphertext.slice(0, -1)}A`;
+    const merged = await api('POST', '/api/e2e/sync', {
+      workspaces: [{
+        id: 'ws-e2e', ownerId: 'u-alice', memberIds: ['u-alice'], adminIds: ['u-alice'], isPersonal: false,
+        updatedAt: now + 1,
+        routes: [{ id: 'task-e2e-2', status: 'doing', priority: '中', assigneeId: 'u-alice', updatedAt: now + 1 }],
+        ciphertext: secondCiphertext,
+      }],
+    });
+    assert.equal(merged.status, 200);
+    assert.deepEqual(merged.body.workspaces[0].routes.map((route) => route.id).sort(), ['task-e2e', 'task-e2e-2']);
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => {
@@ -490,6 +517,192 @@ test('review workflow: members submit to review, organizers/admins review and re
     assert.equal(persisted.title, '审核后二次编辑标题');
     assert.equal(persisted.assigneeId, 'u-carol');
     assert.equal(persisted.reviewNote, '通过验收');
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 3500);
+      child.once('exit', () => { clearTimeout(timer); resolve(); });
+    });
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('regular members cannot delete reviewed or completed tasks through sync tombstones', async () => {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'conecode-delete-guard-test-'));
+  const dataFile = path.join(tmpDir, 'data.json');
+  const port = await freePort();
+  const now = Date.now();
+  const users = [
+    { id: 'u-alice', email: 'alice@example.com', name: 'Alice', token: 'token-delete-alice' },
+    { id: 'u-bob', email: 'bob@example.com', name: 'Bob', token: 'token-delete-bob' },
+  ];
+  const seed = {
+    users: Object.fromEntries(users.map((u) => [u.email, {
+      id: u.id, email: u.email, name: u.name, role: 'member', salt: 'salt', hash: 'hash', passwordSetAt: now, createdAt: now,
+    }])),
+    sessions: Object.fromEntries(users.map((u) => [sha256(u.token), { email: u.email, createdAt: now, expiresAt: now + 3600_000 }])),
+  };
+  await fs.promises.writeFile(dataFile, JSON.stringify(seed));
+  const child = spawn(process.execPath, [SERVER_PATH], {
+    env: { ...process.env, TEAMS_HOST: '127.0.0.1', TEAMS_PORT: String(port), TEAMS_DATA_FILE: dataFile, TEAMS_PUBLIC_URL: `http://127.0.0.1:${port}` },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const tokens = Object.fromEntries(users.map((u) => [u.name.toLowerCase(), u.token]));
+  const api = async (who, method, route, body) => {
+    const res = await fetch(`${base}${route}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokens[who]}` },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, body: await res.json().catch(() => ({})) };
+  };
+  try {
+    for (let i = 0; i < 60; i++) {
+      try { if ((await fetch(`${base}/api/health`)).ok) break; } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+    const created = await api('alice', 'POST', '/api/workspaces', { name: '删除权限测试群' });
+    const workspaceId = created.body.workspace.id;
+    await api('alice', 'POST', '/api/workspaces/invite', { workspaceId, email: 'bob@example.com' });
+    const requests = await api('alice', 'GET', `/api/groups/join-requests?workspaceId=${workspaceId}`);
+    const request = requests.body.requests.find((entry) => entry.requesterEmail === 'bob@example.com');
+    assert.ok(request);
+    assert.equal((await api('alice', 'POST', '/api/groups/join-requests/review', { requestId: request.id, decision: 'approve' })).status, 200);
+    await api('alice', 'POST', '/api/sync', {
+      tasks: [
+        { id: 'reviewed-delete-task', title: 'review', status: 'review', priority: '中', workspaceId, updatedAt: now },
+        { id: 'done-delete-task', title: 'done', status: 'done', priority: '中', workspaceId, updatedAt: now + 1 },
+      ],
+    });
+    const attempted = await api('bob', 'POST', '/api/sync', {
+      deletedIds: { 'reviewed-delete-task': now + 100, 'done-delete-task': now + 100 },
+    });
+    assert.equal(attempted.status, 200);
+    const snapshot = await api('alice', 'GET', '/api/sync');
+    assert.ok(snapshot.body.tasks.some((task) => task.id === 'reviewed-delete-task'));
+    assert.ok(snapshot.body.tasks.some((task) => task.id === 'done-delete-task'));
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 3500);
+      child.once('exit', () => { clearTimeout(timer); resolve(); });
+    });
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('regular members cannot delete reviewed or completed E2E routes through sync tombstones', async () => {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'conecode-e2e-delete-guard-test-'));
+  const dataFile = path.join(tmpDir, 'data.json');
+  const port = await freePort();
+  const now = Date.now();
+  const aliceToken = 'token-e2e-delete-alice';
+  const bobToken = 'token-e2e-delete-bob';
+  const ciphertext = `e2e-teams:v1:${Buffer.from('iv').toString('base64')}:${Buffer.from('ciphertext').toString('base64')}`;
+  const seed = {
+    users: {
+      'alice@example.com': { id: 'u-alice', email: 'alice@example.com', name: 'Alice', role: 'member', salt: 'salt', hash: 'hash', passwordSetAt: now, createdAt: now },
+      'bob@example.com': { id: 'u-bob', email: 'bob@example.com', name: 'Bob', role: 'member', salt: 'salt', hash: 'hash', passwordSetAt: now, createdAt: now },
+    },
+    sessions: {
+      [sha256(aliceToken)]: { email: 'alice@example.com', createdAt: now, expiresAt: now + 3600_000 },
+      [sha256(bobToken)]: { email: 'bob@example.com', createdAt: now, expiresAt: now + 3600_000 },
+    },
+    workspaces: {
+      'ws-e2e-delete': {
+        id: 'ws-e2e-delete', name: '加密工作区', ownerId: 'u-alice', memberIds: ['u-alice', 'u-bob'], adminIds: ['u-alice'],
+        isPersonal: false, e2e: true, createdAt: now, updatedAt: now,
+      },
+    },
+    encryptedWorkspaces: {
+      'ws-e2e-delete': {
+        id: 'ws-e2e-delete', ownerId: 'u-alice', memberIds: ['u-alice', 'u-bob'], adminIds: ['u-alice'], updatedAt: now,
+        routes: [
+          { id: 'e2e-review-delete-task', status: 'review', priority: '中', updatedAt: now, workspaceId: 'ws-e2e-delete' },
+          { id: 'e2e-done-delete-task', status: 'done', priority: '中', updatedAt: now + 1, workspaceId: 'ws-e2e-delete' },
+        ],
+        ciphertext,
+      },
+    },
+  };
+  await fs.promises.writeFile(dataFile, JSON.stringify(seed));
+  const child = spawn(process.execPath, [SERVER_PATH], {
+    env: { ...process.env, TEAMS_HOST: '127.0.0.1', TEAMS_PORT: String(port), TEAMS_DATA_FILE: dataFile, TEAMS_PUBLIC_URL: `http://127.0.0.1:${port}` },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const api = async (token, method, route, body) => {
+    const res = await fetch(`${base}${route}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, body: await res.json().catch(() => ({})) };
+  };
+  try {
+    for (let i = 0; i < 60; i++) {
+      try { if ((await fetch(`${base}/api/health`)).ok) break; } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+    const attempted = await api(bobToken, 'POST', '/api/e2e/sync', {
+      deletedIds: { 'e2e-review-delete-task': now + 100, 'e2e-done-delete-task': now + 100 },
+    });
+    assert.equal(attempted.status, 200);
+    const snapshot = await api(aliceToken, 'GET', '/api/e2e/sync');
+    assert.deepEqual(snapshot.body.workspaces[0].routes.map((route) => route.id).sort(), ['e2e-done-delete-task', 'e2e-review-delete-task']);
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 3500);
+      child.once('exit', () => { clearTimeout(timer); resolve(); });
+    });
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('sync bounds forged future timestamps so one client cannot lock the conflict clock', async () => {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'conecode-timestamp-guard-test-'));
+  const dataFile = path.join(tmpDir, 'data.json');
+  const port = await freePort();
+  const now = Date.now();
+  const token = 'token-timestamp-guard';
+  const seed = {
+    users: {
+      'bob@example.com': { id: 'u-bob', email: 'bob@example.com', name: 'Bob', role: 'member', salt: 'salt', hash: 'hash', passwordSetAt: now, createdAt: now },
+    },
+    sessions: { [sha256(token)]: { email: 'bob@example.com', createdAt: now, expiresAt: now + 3600_000 } },
+  };
+  await fs.promises.writeFile(dataFile, JSON.stringify(seed));
+  const child = spawn(process.execPath, [SERVER_PATH], {
+    env: { ...process.env, TEAMS_HOST: '127.0.0.1', TEAMS_PORT: String(port), TEAMS_DATA_FILE: dataFile, TEAMS_PUBLIC_URL: `http://127.0.0.1:${port}` },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const api = async (method, route, body) => {
+    const res = await fetch(`${base}${route}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, body: await res.json().catch(() => ({})) };
+  };
+  try {
+    for (let i = 0; i < 60; i++) {
+      try { if ((await fetch(`${base}/api/health`)).ok) break; } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+    const saved = await api('POST', '/api/sync', {
+      tasks: [{ id: 'future-clock-task', title: 'local task', status: 'todo', updatedAt: Number.MAX_VALUE }],
+    });
+    assert.equal(saved.status, 200);
+    const task = saved.body.tasks.find((entry) => entry.id === 'future-clock-task');
+    assert.ok(task);
+    assert.ok(task.updatedAt < Number.MAX_VALUE);
+
+    const deleted = await api('POST', '/api/sync', { deletedIds: { 'future-clock-task': Number.MAX_VALUE } });
+    assert.equal(deleted.status, 200);
+    assert.ok(deleted.body.deletedIds['future-clock-task'] < Number.MAX_VALUE);
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => {

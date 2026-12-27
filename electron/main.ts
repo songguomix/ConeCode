@@ -1785,35 +1785,6 @@ function registerIPC() {
     });
   });
 
-  ipcMain.handle('exec:spawn', async (_, command: string, args: string[], cwd?: string) => {
-    return new Promise((resolve) => {
-      const proc = spawn(command, args, { cwd: cwd || process.cwd(), env: getShellEnv() });
-      let stdout = '';
-      let stderr = '';
-      
-      proc.stdout.on('data', (data) => { stdout += data.toString(); });
-      proc.stderr.on('data', (data) => { stderr += data.toString(); });
-      
-      proc.on('close', (code) => {
-        resolve({
-          success: code === 0,
-          stdout,
-          stderr,
-          exitCode: code || 0,
-        });
-      });
-      
-      proc.on('error', (err) => {
-        resolve({
-          success: false,
-          stdout: '',
-          stderr: err.message,
-          exitCode: 1,
-        });
-      });
-    });
-  });
-
   // App operations
   ipcMain.handle('app:open', async (_, appName: string) => {
     try {

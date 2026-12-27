@@ -181,6 +181,11 @@ function pickNumber(source: Record<string, unknown>, ...keys: string[]): number 
   return null;
 }
 
+export function normalizeSha256(raw: string): string | null {
+  const value = raw.trim().replace(/^sha256\s*[:=]\s*/i, '').replace(/\s+/g, '');
+  return /^[a-f0-9]{64}$/i.test(value) ? value.toLowerCase() : null;
+}
+
 /** Strip markdown/HTML noise so notes render as readable plain text. */
 export function toPlainText(raw: string): string {
   return raw
@@ -239,7 +244,7 @@ function parseRelease(source: Record<string, unknown>): UpdateRelease | null {
     fileName: pickString(source, 'fileName', 'file_name') || null,
     fileSize: rawSize,
     fileSizeLabel: pickString(source, 'fileSizeFormatted', 'file_size_formatted') || formatFileSize(rawSize),
-    sha256: pickString(source, 'sha256', 'signature') || null,
+    sha256: normalizeSha256(pickString(source, 'sha256')),
     summary,
     changelogItems,
     publishedAt,

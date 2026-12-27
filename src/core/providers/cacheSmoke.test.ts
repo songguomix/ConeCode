@@ -587,7 +587,7 @@ describe('Cache hit rate smoke test', () => {
     const run = vi.fn(async (command: string) => ({
       success: true, stdout: outputs.get(command)!, stderr: '', exitCode: 0,
     }));
-    window.electronAPI.exec = { run, spawn: vi.fn() };
+    window.electronAPI.exec = { run };
     for (const [index, command] of commands.entries()) {
       queued.push(toolCallMode === 'native'
         ? toolCallResponse('exec', { command }, `command-${index}`)

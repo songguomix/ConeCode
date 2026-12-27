@@ -783,14 +783,19 @@ export async function listRemoteGroupMessages(
 
 export async function sendRemoteGroupMessage(
   config: RemoteConfig,
-  input: { workspaceId: string; body: string; kind?: 'text' | 'task'; taskId?: string; resourceRef?: GroupResourceRef },
+  input: { workspaceId: string; body: string; kind?: 'text' | 'task'; taskId?: string; resourceRef?: GroupResourceRef; eventId?: string },
   transport: RawTransport = defaultTransport,
 ): Promise<GroupMessage> {
   if (!config.token) throw new Error('尚未登录远端账号');
   if (isE2E(config)) {
     const { value } = await mutateE2ESnapshot(config, (snapshot) => {
+      const existing = input.eventId && snapshot.messages?.find((message) => (
+        message.workspaceId === input.workspaceId && message.eventId === input.eventId
+      ));
+      if (existing) return existing;
       const message: GroupMessage = {
         id: `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        ...(input.eventId ? { eventId: input.eventId } : {}),
         workspaceId: input.workspaceId,
         senderId: config.userId || '',
         senderName: config.userName || config.email,
@@ -918,17 +923,27 @@ export async function saveRemoteGroupSkill(
   if (!config.token) throw new Error('尚未登录远端账号');
   if (isE2E(config)) {
     const { value } = await mutateE2ESnapshot(config, (snapshot) => {
-      const current = (snapshot.skills || []).find((item) => item.id === skill.id);
+      // Resource IDs are scoped to a group. Never hydrate or replace a skill
+      // from another workspace when two clients happen to use the same ID.
+      const skills = (snapshot.skills || []) as GroupSharedSkill[];
+      const current = skills.find((item) => item.id === skill.id && item.workspaceId === skill.workspaceId);
+      const collidingId = skill.id && skills.some((item) => item.id === skill.id && item.workspaceId !== skill.workspaceId);
+      const nextId = collidingId
+        ? `gskill-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+        : (skill.id || current?.id || `gskill-${Date.now().toString(36)}`);
       const next: GroupSharedSkill = {
         ...(current || {}),
         ...skill,
-        id: skill.id || current?.id || `gskill-${Date.now().toString(36)}`,
+        id: nextId,
         description: skill.description || current?.description || '',
         enabled: skill.enabled !== false,
         assignedUserIds: skill.assignedUserIds || current?.assignedUserIds || [],
         updatedAt: Date.now(),
       } as GroupSharedSkill;
-      snapshot.skills = [...(snapshot.skills || []).filter((item) => item.id !== next.id), next];
+      snapshot.skills = [
+        ...(snapshot.skills || []).filter((item) => !(item.id === next.id && item.workspaceId === next.workspaceId)),
+        next,
+      ];
       return { skill: next };
     }, transport);
     return value;

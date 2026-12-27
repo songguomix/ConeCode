@@ -36,6 +36,13 @@ export interface TaskEditorValues {
   priority: TaskPriority;
   status: TaskStatus;
   workspaceId?: string;
+  /** Local project directory used as the task's working context. */
+  contextPath?: string;
+}
+
+export interface WorkContextOption {
+  path: string;
+  name: string;
 }
 
 interface TaskEditorDrawerProps {
@@ -50,6 +57,8 @@ interface TaskEditorDrawerProps {
   selfName: string;
   workflow: TaskWorkflowSettings;
   rootPath: string | null;
+  workContexts?: WorkContextOption[];
+  onCreateWorkContext?: () => Promise<WorkContextOption | null>;
   remoteConnected: boolean;
   remoteMembers: Array<{ id: string; name: string; email?: string }>;
   noteDraft: string;
@@ -97,6 +106,7 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
   const [priority, setPriority] = useState<TaskPriority>(task?.priority || '中');
   const [status, setStatus] = useState<TaskStatus>(task?.status || initialStatus);
   const [workspaceId, setWorkspaceId] = useState(task?.workspaceId || props.defaultWorkspaceId || '');
+  const [contextPath, setContextPath] = useState(task?.contextPath || props.rootPath || props.workContexts?.[0]?.path || '');
   const [remoteAssigneeId, setRemoteAssigneeId] = useState(task?.assigneeId || '');
   const [assignPrompt, setAssignPrompt] = useState(task?.assignmentPrompt || task?.prompt || '');
   const [assignStatus, setAssignStatus] = useState<'keep' | TaskStatus>('keep');
@@ -128,6 +138,7 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
     setPriority(task?.priority || '中');
     setStatus(task?.status || initialStatus);
     setWorkspaceId(task?.workspaceId || props.defaultWorkspaceId || '');
+    setContextPath(task?.contextPath || props.rootPath || props.workContexts?.[0]?.path || '');
     setRemoteAssigneeId(task?.assigneeId || '');
     setAssignPrompt(task?.assignmentPrompt || task?.prompt || '');
     setAssignStatus('keep');
@@ -137,7 +148,7 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
     setReviewNoteDraft(task?.reviewNote || '');
     setPublishingSkill(false);
     setSkillPublishHint('');
-  }, [open, taskKey, initialStatus, props.defaultWorkspaceId, props.selfName]);
+  }, [open, taskKey, initialStatus, props.defaultWorkspaceId, props.selfName, props.rootPath]);
 
   useEffect(() => {
     if (!open) cancelTaskPrompt();
@@ -167,8 +178,9 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
     }
   };
 
-  const previewFolder = props.workflow.createFolder && props.rootPath
-    ? buildTaskFolderPath(props.rootPath, { id: task?.id || 'preview-task-001', title: title.trim() || '新任务' }, props.workflow)
+  const selectedContextPath = contextPath || props.rootPath || '';
+  const previewFolder = props.workflow.createFolder && selectedContextPath
+    ? buildTaskFolderPath(selectedContextPath, { id: task?.id || 'preview-task-001', title: title.trim() || '新任务' }, props.workflow)
     : null;
   const previewPrompt = buildTaskExecutionPrompt(
     {
@@ -182,7 +194,7 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
       status,
       updatedAt: 0,
     },
-    { rootPath: props.rootPath, folderPath: previewFolder, workflow: props.workflow, pullSummary: props.workflow.autoPull ? '将自动拉取团队看板与 Git 最新代码' : '已关闭执行前自动拉取' },
+    { rootPath: selectedContextPath || null, folderPath: previewFolder, workflow: props.workflow, pullSummary: props.workflow.autoPull ? '将自动拉取团队看板与 Git 最新代码' : '已关闭执行前自动拉取' },
   );
 
   const assigneeOptions = [...new Set([props.selfName, ...props.assignees, assignee])].filter(Boolean).map((name) => ({ value: name, label: name }));
@@ -191,6 +203,11 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
     ...props.groups.map((group) => ({ value: group.id, label: group.name })),
     { value: '', label: '全部组织看板' },
   ];
+  const contextOptions = (() => {
+    const base = props.workContexts || (props.rootPath ? [{ path: props.rootPath, name: props.rootPath.split(/[\\/]/).filter(Boolean).pop() || props.rootPath }] : []);
+    if (!task?.contextPath || base.some((option) => option.path === task.contextPath)) return base;
+    return [...base, { path: task.contextPath, name: `${task.contextPath.split(/[\\/]/).filter(Boolean).pop() || task.contextPath}（已保存）` }];
+  })();
   const functionOptions = [...new Set([
     '产品研发', '前端工程', '平台工程', '代码质量', '产品设计',
     ...props.functionSuggestions, functionName,
@@ -224,7 +241,7 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
               {
                 title: title.trim(), prompt: prompt.trim(), note: note.trim(),
                 assignee: assignee.trim() || props.selfName, functionName: functionName.trim() || '产品研发',
-                priority, status, ...(workspaceId ? { workspaceId } : {}),
+                priority, status, ...(workspaceId ? { workspaceId } : {}), ...(contextPath ? { contextPath } : {}),
               },
               task?.id || null,
             );
@@ -240,7 +257,7 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
                       任务审核
                     </h3>
                     <span className="text-[12px] text-muted-foreground">
-                      {task.status === 'review' ? '待组织者 / 管理员审核' : task.status === 'done' ? '已完成审核' : task.reviewNote ? '审核已退回，修改后可重新提交' : '提交后由组织者 / 管理员审核'}
+                      {task.status === 'review' ? '待群主和管理员审核' : task.status === 'done' ? '已完成审核' : task.reviewNote ? '审核已退回，修改后可重新提交' : '提交后由群主和管理员审核'}
                     </span>
                   </div>
 
@@ -271,14 +288,14 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
                         <p className="m-0 text-[12px] text-muted-foreground">退回后任务回到「进行中」并通知负责人，修改完成后可重新提交审核。</p>
                       </div>
                     ) : (
-                      <p className="m-0 text-[13px] leading-relaxed text-muted-foreground">已提交审核，请等待团队组织者或管理员审核。审核期间任务已锁定，仅可查看。</p>
+                      <p className="m-0 text-[13px] leading-relaxed text-muted-foreground">已提交审核，请等待群主和管理员审核。审核期间任务已锁定，仅可查看。</p>
                     )
                   ) : (
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="m-0 text-[12px] text-muted-foreground">
                         {task.status === 'done'
-                          ? (canReview ? '审核已通过。你可以二次编辑下方任务信息（含负责人）后保存。' : '审核已通过。仅团队组织者和管理员可二次编辑。')
-                          : (canReview ? '完成后可提交审核留痕，组织者和管理员也可直接二次编辑或改派负责人。' : '完成后点击提交审核，组织者或管理员审核通过后任务才会标记为已完成。')}
+                          ? (canReview ? '审核已通过。你可以二次编辑下方任务信息（含负责人）后保存。' : '审核已通过。仅群主和管理员可二次编辑。')
+                          : (canReview ? '完成后可提交审核留痕，群主和管理员也可直接二次编辑或改派负责人。' : '完成后点击提交审核，群主和管理员审核通过后任务才会标记为已完成。')}
                       </p>
                       {(task.status === 'todo' || task.status === 'doing') && props.onSubmitReview && (
                         <Button type="button" size="sm" variant={canReview ? 'outline' : 'default'} onClick={() => props.onSubmitReview!(task.id)}>
@@ -490,6 +507,39 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
               </div>
 
               <Field>
+                <div className="flex items-center justify-between gap-2">
+                  <FieldLabel>工作上下文</FieldLabel>
+                  {props.onCreateWorkContext && !formLocked && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={async () => {
+                        const created = await props.onCreateWorkContext?.();
+                        if (created) setContextPath(created.path);
+                      }}
+                    >
+                      新建上下文
+                    </Button>
+                  )}
+                </div>
+                <Select
+                  items={contextOptions.map((option) => ({ value: option.path, label: option.name }))}
+                  value={contextPath}
+                  disabled={formLocked || !contextOptions.length}
+                  onValueChange={(value) => { if (typeof value === 'string') setContextPath(value); }}
+                >
+                  <SelectTrigger className="w-full" aria-label="工作上下文选择"><SelectValue placeholder="选择任务执行的工作上下文" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {contextOptions.map((option) => <SelectItem key={option.path} value={option.path}>{option.name} · {option.path}</SelectItem>)}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <FieldDescription className="text-[12px]">任务执行、任务文件夹和 Git 操作都会使用这里选择的项目目录。</FieldDescription>
+              </Field>
+
+              <Field>
                 <FieldLabel>所属看板</FieldLabel>
                 <Select items={workspaceOptions} value={workspaceId} disabled={formLocked} onValueChange={(value) => { if (typeof value === 'string') setWorkspaceId(value); }}>
                   <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
@@ -547,7 +597,7 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
                         指派给群成员
                       </h3>
                       <FieldDescription className="mt-1 text-[12px]">
-                        可指派给其他成员或自己（我）；也可直接分配到「待审核」，管理员自己的任务可免审核直接完成。
+                        可指派给其他成员或自己（我）；也可直接分配到「待审核」，群主和管理员可免审核直接完成。
                       </FieldDescription>
                     </div>
                     <Field>
@@ -640,7 +690,7 @@ export default function TaskEditorDrawer(props: TaskEditorDrawerProps) {
             <Button type="button" variant="outline" size="lg" onClick={props.onClose}>{formLocked ? '关闭' : '取消'}</Button>
             {!formLocked && (
               <Button type="submit" size="lg" disabled={!title.trim() || !prompt.trim()}>
-                {task ? (task.status === 'done' || task.status === 'review' ? '保存二次编辑' : '保存任务') : '创建任务'}
+                {task ? (task.status === 'done' || task.status === 'review' ? '保存二次编辑' : '保存任务') : '提交任务'}
               </Button>
             )}
           </SheetFooter>

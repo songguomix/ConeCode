@@ -1616,7 +1616,7 @@ describe('runAgentLoop with native tool calling', () => {
     });
     const stdout = `Command log start\n${'Verbose test output\n'.repeat(5_000)}Command log end`;
     const runCommand = vi.fn(async () => ({ success: true, stdout, stderr: '', exitCode: 0 }));
-    window.electronAPI.exec = { run: runCommand, spawn: vi.fn() };
+    window.electronAPI.exec = { run: runCommand };
     queued = [
       toolCallResponse('read_file', { path: '/proj/a.ts' }, 'read-before-command'),
       toolCallResponse('exec', { command: 'npm test' }, 'manual-command'),
