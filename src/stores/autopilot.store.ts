@@ -18,6 +18,7 @@ import {
 import { useChatStore } from './chat.store';
 import { useSettingsStore } from './settings.store';
 import { useWorkspaceStore } from './workspace.store';
+import { cachedSystemMessage, stablePromptCacheKey } from '../core/providers/promptCache';
 
 // Autopilot: the user picks an idea and nothing else. Everything below runs
 // unattended — create the folder, build the project, then VERIFY it by actually
@@ -123,8 +124,9 @@ export const useAutopilotStore = create<AutopilotStore>((set, get) => ({
         modelId: modelId!,
         silent: true,
         maxTokens,
+        conversationId: stablePromptCacheKey('autopilot-ideas', providerId ?? '', modelId ?? '', currentLocale),
         messages: [
-          { role: 'system', content: prompt },
+          cachedSystemMessage(prompt),
           { role: 'user', content: userMessage },
         ],
       });

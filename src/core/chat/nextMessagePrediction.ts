@@ -162,7 +162,13 @@ export async function generateNextMessagePrediction(
     emitChunks: false,
     maxTokens: MAX_PREDICTION_TOKENS,
     messages: [
-      ...context.map((message) => ({ role: message.role, content: message.content })),
+      ...context.map((message, index) => ({
+        role: message.role,
+        content: message.content,
+        // Cache through the transcript, not the directive: the next prediction
+        // appends turns after this point and can reuse this exact prefix.
+        ...(index === context.length - 1 ? { cacheControl: { type: 'ephemeral' as const } } : {}),
+      })),
       { role: 'user', content: PREDICTION_DIRECTIVE },
     ],
   });

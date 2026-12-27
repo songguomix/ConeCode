@@ -558,7 +558,7 @@ export default function ChatInput({ centered = false }: ChatInputProps) {
       getPathForFile: (file) => window.electronAPI?.getPathForFile?.(file) || (file as File & { path?: string }).path || '',
       stat: (filePath) => window.electronAPI.fs.stat(filePath),
       readDir: (dirPath) => window.electronAPI.fs.readDir(dirPath),
-      readText: (filePath) => window.electronAPI.fs.readFile(filePath),
+      readText: (filePath) => window.electronAPI.fs.readFile(filePath, 2 * 1024 * 1024),
       readBase64: (filePath) => window.electronAPI.fs.readFileBase64(filePath),
       addContextFileEntry,
       addPastedImage,

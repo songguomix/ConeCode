@@ -70,5 +70,7 @@ describe('project brief with an open folder', () => {
     const request = stream.mock.calls[0][0] as { messages: Array<{ role: string; content: string }> };
     expect(request.messages[0].content).not.toContain('Existing project mode');
     expect(request.messages[1].content).toBe('A brand new idea');
+    expect((request.messages[0] as any).cacheControl).toEqual({ type: 'ephemeral' });
+    expect((request as any).conversationId).toMatch(/^cc-project-brief-/);
   });
 });

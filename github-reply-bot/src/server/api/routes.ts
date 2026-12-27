@@ -36,10 +36,10 @@ interface LoginAttempt {
 const LOGIN_WINDOW_MS = 60_000;
 const LOGIN_MAX_ATTEMPTS = 10;
 
-function sendValidationError(reply: FastifyReply, error: { issues: Array<{ path: (string | number)[]; message: string }> }) {
+function sendValidationError(reply: FastifyReply, error: { issues: Array<{ path: ReadonlyArray<PropertyKey>; message: string }> }) {
   return reply.code(400).send({
     error: 'validation_error',
-    message: error.issues.map((issue) => `${issue.path.join('.') || 'body'}: ${issue.message}`).join('; '),
+    message: error.issues.map((issue) => `${issue.path.map((segment) => String(segment)).join('.') || 'body'}: ${issue.message}`).join('; '),
     details: error.issues,
   });
 }

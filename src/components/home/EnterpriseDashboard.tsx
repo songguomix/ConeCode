@@ -1,81 +1,116 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FiArrowDown, FiArrowUp, FiCheck, FiChevronDown, FiChevronRight, FiCloud,
-  FiCpu, FiDownload, FiEdit2, FiFolder, FiGithub, FiPlay, FiPlus, FiRefreshCw,
-  FiSearch, FiSettings, FiTrash2, FiUpload, FiX,
+  FiCloud,
+  FiRefreshCw,
 } from 'react-icons/fi';
-import { useChatStore, useModelStore, useProviderStore, useUIStore, useWorkspaceStore } from '../../stores';
+import {
+  ArrowRight as LucideArrowRight,
+  CheckCircle2 as LucideCheckCircle2,
+  ChevronDown as LucideChevronDown,
+  ChevronRight as LucideChevronRight,
+  Grid2x2,
+  LayoutGrid,
+  List,
+  Play as LucidePlay,
+  Plus as LucidePlus,
+  RefreshCw as LucideRefreshCw,
+  Search as LucideSearch,
+  ShieldCheck as LucideShieldCheck,
+  Settings2,
+  UserPlus as LucideUserPlus,
+  Workflow as LucideWorkflow,
+  X as LucideX,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Badge } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Progress, ProgressLabel, ProgressValue } from '@/components/ui/progress';
+import { Separator } from '@/components/ui/separator';
+import { Spinner } from '@/components/ui/spinner';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { useChatStore, useModelStore, useProviderStore, useSkillsStore, useUIStore, useWorkspaceStore } from '../../stores';
 import {
   NEXT_STATUS,
   STATUS_LABEL,
-  addMember,
   addTask,
+  appendLocalGroupMessage,
+  appendTaskNote,
   applyRemoteSync,
   buildLocalWorkspace,
+  canEditTaskContent,
   computeSyncDiff,
-  importTasksBundle,
-  loadEnterpriseState,
-  memberColor,
-  memberInitials,
+  createLocalGroup,
+  decideTaskReview,
+  isTaskReviewer,
+  mergeIncomingGroupMessages,
   pullFromCloud,
-  pushToCloud,
-  removeMember,
-  removeTask,
-  saveEnterpriseState,
-  saveProfile,
-  setAutoPull,
+  removeGroupResource,
+  removeLocalGroupMember,
+  setLocalGroupMemberRole,
   setTaskStatus,
+  setTaskWorkflow,
+  submitTaskForReview,
   toggleSharedModel,
+  updateLocalGroup,
   updateTask,
+  upsertGroupModel,
+  upsertGroupSkill,
   type EnterpriseTask,
+  type GroupMessage,
+  type GroupResourceRef,
+  type GroupSharedModel,
+  type GroupSharedSkill,
   type TaskPriority,
   type TaskStatus,
 } from './enterpriseStore';
 import {
-  DEFAULT_REMOTE_URL,
-  loadRemoteConfig,
-  loginRemote,
-  registerRemote,
-  pullRemoteSync,
-  pushRemoteSync,
-  createRemoteWorkspace,
+  pullRemoteBoard,
   inviteRemoteWorkspace,
-  saveRemoteConnector,
-  saveRemoteConfig,
-  type RemoteConfig,
+  assignRemoteTask,
+  claimRemoteTask,
+  addRemoteTaskNote,
+  listRemoteGroupMessages,
+  sendRemoteGroupMessage,
+  listRemoteGroupModels,
+  saveRemoteGroupModel,
+  removeRemoteGroupModel,
+  listRemoteGroupSkills,
+  saveRemoteGroupSkill,
+  removeRemoteGroupSkill,
+  updateRemoteGroup,
+  removeRemoteGroupMember,
 } from './remoteSync';
+import { OPEN_GROUP_EVENT, useEnterpriseSession } from './useEnterpriseSession';
+import { loadConnectorSettings } from './enterpriseConnectors';
 import {
-  DEFAULT_GITHUB_PATH,
-  buildEnterpriseSnapshot,
-  connectGoogleDrive,
-  disconnectGoogleDrive,
-  getGithubConnectorStatus,
-  getGoogleDriveConnectorStatus,
-  loadConnectorSettings,
-  pullGithubSnapshot,
-  pullGoogleDriveSnapshot,
-  pushGithubSnapshot,
-  pushGoogleDriveSnapshot,
-  saveConnectorSettings,
-  type ConnectorStatus,
-  type EnterpriseConnectorSettings,
-  type EnterpriseConnectorSnapshot,
-} from './enterpriseConnectors';
+  describeTaskWorkflowFlow,
+  runTaskAutoWorkflow,
+  type TaskRunProgress,
+  type TaskRunStage,
+} from './taskAutoRun';
+import { selectConversationError } from '../../stores/chat.store';
+import { openAccountSettingsTab } from './AccountSettingsPanel';
+import GroupChatPanel from './GroupChatPanel';
+import GroupResourcesPanel from './GroupResourcesPanel';
+import GroupSettingsDrawer from './GroupSettingsDrawer';
+import TaskEditorDrawer, { type TaskEditorValues } from './TaskEditorDrawer';
+import { GroupAvatar, MemberAvatar } from './groupUi';
+import { canManageGroup, canSkipReviewForTask, canManageTaskWorkspace, isGroupOwner, isTaskAssignedToSelf } from './teamPermissions';
 
-type DashboardTab = 'tasks' | 'sync' | 'models' | 'team';
-type TaskFilter = 'all' | 'mine' | 'todo' | 'doing' | 'review' | 'done';
-
-const EMPTY_FORM = { title: '', prompt: '', assignee: '', functionName: '', priority: '中' as TaskPriority };
-
-function relativeTime(timestamp: number): string {
-  const diff = Date.now() - timestamp;
-  const minutes = Math.max(0, Math.floor(diff / 60_000));
-  if (minutes < 1) return '刚刚';
-  if (minutes < 60) return `${minutes} 分钟前`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  return `${Math.floor(hours / 24)} 天前`;
-}
+type DashboardTab = 'chat' | 'tasks' | 'models' | 'skills';
+const STATUS_SEQUENCE: TaskStatus[] = ['todo', 'doing', 'review', 'done'];
+type TaskFilter = 'all' | 'mine' | 'toReview' | 'todo' | 'doing' | 'review' | 'done';
+type TaskView = 'list' | 'board';
 
 function formatContext(windowSize: number): string {
   if (!windowSize || windowSize <= 0) return '';
@@ -84,17 +119,8 @@ function formatContext(windowSize: number): string {
     : `${Math.round(windowSize / 1000)}K 上下文`;
 }
 
-function Avatar({ name, color, small = false }: { name: string; color: string; small?: boolean }) {
-  return (
-    <span className={`ed-avatar${small ? ' ed-avatar-sm' : ''}`} style={{ backgroundColor: color }} title={name} aria-hidden="true">
-      {memberInitials(name)}
-    </span>
-  );
-}
-
 export default function EnterpriseDashboard() {
   const rootPath = useWorkspaceStore((s) => s.rootPath);
-  const sendMessage = useChatStore((s) => s.sendMessage);
   const getSelectedModel = useModelStore((s) => s.getSelectedModel);
   const selectModel = useModelStore((s) => s.selectModel);
   const modelsByProvider = useModelStore((s) => s.models);
@@ -103,51 +129,46 @@ export default function EnterpriseDashboard() {
   const fetchModels = useModelStore((s) => s.fetchModels);
   const providers = useProviderStore((s) => s.providers);
   const fetchProviders = useProviderStore((s) => s.fetchProviders);
-  const toggleSettings = useUIStore((s) => s.toggleSettings);
+  const openSettings = useUIStore((s) => s.openSettings);
+  const installedSkills = useSkillsStore((s) => s.installed);
+  const saveCustomSkill = useSkillsStore((s) => s.saveCustom);
 
-  const [state, setState] = useState(loadEnterpriseState);
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  const {
+    state, setState, stateRef,
+    remote, remoteRef,
+    remoteBusy, setRemoteBusy,
+    cloudProbeState, setCloudProbeState,
+    remoteRevisionRef,
+    runRemoteSync,
+  } = useEnterpriseSession();
 
-  const [remote, setRemote] = useState<RemoteConfig>(loadRemoteConfig);
-  const remoteRef = useRef(remote);
-  remoteRef.current = remote;
-  const [remoteUrlInput, setRemoteUrlInput] = useState(remote.baseUrl || DEFAULT_REMOTE_URL);
-  const [remoteEmailInput, setRemoteEmailInput] = useState(remote.email);
-  const [remotePassword, setRemotePassword] = useState('');
-  const [remoteAuthMode, setRemoteAuthMode] = useState<'login' | 'register'>('login');
-  const [remoteNameInput, setRemoteNameInput] = useState('');
-  const [remoteBusy, setRemoteBusy] = useState(false);
-  const [cloudProbeState, setCloudProbeState] = useState<'checking' | 'reachable' | 'offline'>('checking');
-  const [newTeamWsOpen, setNewTeamWsOpen] = useState(false);
-  const [newTeamWsName, setNewTeamWsName] = useState('');
-  const [inviteForWs, setInviteForWs] = useState<string | null>(null);
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [connectorSettings, setConnectorSettings] = useState<EnterpriseConnectorSettings>(loadConnectorSettings);
-  const [driveConnectorStatus, setDriveConnectorStatus] = useState<ConnectorStatus>({ state: 'unavailable' });
-  const [githubConnectorStatus, setGithubConnectorStatus] = useState<ConnectorStatus>({ state: 'unavailable' });
-  const [connectorBusy, setConnectorBusy] = useState<'drive' | 'github' | null>(null);
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
 
   const [tab, setTab] = useState<DashboardTab>('tasks');
+  const [taskView, setTaskView] = useState<TaskView>('board');
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [dragOverStatus, setDragOverStatus] = useState<TaskStatus | null>(null);
   const [filter, setFilter] = useState<TaskFilter>('all');
+  const [priorityFilter, setPriorityFilter] = useState<'all' | TaskPriority>('all');
   const [workspaceFilter, setWorkspaceFilter] = useState<string>('all');
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
+  const [groupDrawerOpen, setGroupDrawerOpen] = useState(false);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [groupSearch, setGroupSearch] = useState('');
+  const [newGroup, setNewGroup] = useState({ name: '', announcement: '' });
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [groupResourcesBusy, setGroupResourcesBusy] = useState(false);
+  const [attachment, setAttachment] = useState<GroupResourceRef | null>(null);
+  const [editorInitialStatus, setEditorInitialStatus] = useState<TaskStatus>('todo');
+  const [editorWorkspaceId, setEditorWorkspaceId] = useState('');
   const [query, setQuery] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState(EMPTY_FORM);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [noticeIsError, setNoticeIsError] = useState(false);
   const [busyProvider, setBusyProvider] = useState<string | null>(null);
-  const [newMember, setNewMember] = useState({ name: '', role: '' });
-  const [profileDraft, setProfileDraft] = useState(state.profile);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const editorRef = useRef<HTMLDivElement>(null);
   const noticeTimerRef = useRef<number | null>(null);
-  const autoSyncedRef = useRef(false);
-
-  useEffect(() => { saveEnterpriseState(state); }, [state]);
-  useEffect(() => { setProfileDraft(state.profile); }, [state.profile]);
+  const statusSyncTimerRef = useRef<number | null>(null);
 
   const notify = useCallback((message: string, isError = false) => {
     setNotice(message);
@@ -160,291 +181,231 @@ export default function EnterpriseDashboard() {
   const hasElectron = typeof window !== 'undefined' && !!window.electronAPI;
   const isRemoteConnected = !!remote.token;
 
-  const refreshConnectorStatuses = useCallback(async () => {
-    const [drive, github] = await Promise.all([
-      getGoogleDriveConnectorStatus(),
-      getGithubConnectorStatus(connectorSettings.github.repo),
-    ]);
-    setDriveConnectorStatus(drive);
-    setGithubConnectorStatus(github);
-  }, [connectorSettings.github.repo]);
-
-  useEffect(() => { void refreshConnectorStatuses(); }, [refreshConnectorStatuses, hasElectron]);
-
-  const updateConnectorSettings = (next: EnterpriseConnectorSettings) => {
-    setConnectorSettings(next);
-    saveConnectorSettings(next);
-  };
-
-  const applyConnectorSnapshot = (snapshot: EnterpriseConnectorSnapshot, source: string) => {
-    setState((current) => ({
-      ...current,
-      tasks: snapshot.tasks,
-      cloudTasks: snapshot.tasks,
-      cloudWorkspaces: snapshot.workspaces,
-      deletedTasks: snapshot.deletedTasks,
-      deletedWorkspaceIds: snapshot.deletedWorkspaceIds,
-      members: snapshot.members.length ? snapshot.members : current.members,
-      profile: snapshot.profile.name ? snapshot.profile : current.profile,
-      sharedModels: snapshot.sharedModels,
-      autoPull: snapshot.autoPull,
-      lastSyncAt: Date.now(),
-      activity: [{ id: `act-connector-${Date.now()}`, text: `从 ${source} 恢复了团队工作台快照`, time: Date.now() }, ...(snapshot.activity.length ? snapshot.activity : current.activity)].slice(0, 50),
-    }));
-  };
-
-  const runConnector = async (provider: 'drive' | 'github', direction: 'push' | 'pull') => {
-    if (connectorBusy) return;
-    setConnectorBusy(provider);
-    try {
-      const snapshot = buildEnterpriseSnapshot(stateRef.current, remoteRef.current.email || stateRef.current.profile.email);
-      if (provider === 'drive') {
-        if (direction === 'push') {
-          await pushGoogleDriveSnapshot(snapshot.owner.email, snapshot);
-          if (remoteRef.current.token) void saveRemoteConnector(remoteRef.current, { provider: 'google-drive', target: driveConnectorStatus.account || snapshot.owner.email || 'google-drive', label: 'Google Drive 个人快照' }).catch(() => {});
-          notify('已将工作台快照保存到 Google Drive');
-        } else {
-          const incoming = await pullGoogleDriveSnapshot(snapshot.owner.email);
-          if (!incoming) notify('Google Drive 中还没有企业工作台快照', true);
-          else { applyConnectorSnapshot(incoming, 'Google Drive'); notify('已从 Google Drive 恢复工作台快照'); }
-        }
-      } else if (direction === 'push') {
-        const result = await pushGithubSnapshot(connectorSettings.github, snapshot);
-        if (remoteRef.current.token) void saveRemoteConnector(remoteRef.current, { provider: 'github', target: connectorSettings.github.repo, label: 'GitHub 企业快照' }).catch(() => {});
-        notify(result.url ? '已推送快照到 GitHub 私有仓库' : '已推送快照到 GitHub');
-      } else {
-        const incoming = await pullGithubSnapshot(connectorSettings.github);
-        if (!incoming) notify('GitHub 中还没有企业工作台快照', true);
-        else { applyConnectorSnapshot(incoming, 'GitHub'); notify('已从 GitHub 恢复工作台快照'); }
-      }
-      await refreshConnectorStatuses();
-    } catch (error) {
-      notify(error instanceof Error ? error.message : '连接器操作失败', true);
-    } finally { setConnectorBusy(null); }
-  };
-
-  const handleDriveConnect = async () => {
-    setConnectorBusy('drive');
-    try {
-      const status = await connectGoogleDrive();
-      setDriveConnectorStatus(status);
-      if (status.state === 'connected') {
-        updateConnectorSettings({ ...connectorSettings, googleDrive: { enabled: true } });
-        notify('Google Drive 已连接');
-      } else notify(status.detail || 'Google Drive 连接失败', true);
-    } catch (error) { notify(error instanceof Error ? error.message : 'Google Drive 连接失败', true); }
-    finally { setConnectorBusy(null); }
-  };
-
-  const handleDriveDisconnect = async () => {
-    setConnectorBusy('drive');
-    try {
-      await disconnectGoogleDrive();
-      updateConnectorSettings({ ...connectorSettings, googleDrive: { enabled: false } });
-      setDriveConnectorStatus({ state: 'signed-out', detail: '已断开 Google Drive' });
-      notify('Google Drive 已断开，Teams 云端数据不受影响');
-    } finally { setConnectorBusy(null); }
-  };
-
   useEffect(() => {
     if (hasElectron) void fetchProviders();
   }, [hasElectron, fetchProviders]);
 
-  const diff = useMemo(() => computeSyncDiff(state), [state]);
   const selfName = state.profile.name;
   const workspaceLabel = rootPath ? rootPath.split(/[\\/]/).filter(Boolean).pop() || rootPath : '本地工作区';
 
   const localWorkspace = useMemo(() => (rootPath ? buildLocalWorkspace(rootPath, selfName) : null), [rootPath, selfName]);
-
-  /** Perform real remote sync against Teams cloud. Returns true on success; never fakes success. */
-  const runRemoteSync = useCallback(async (
-    direction: 'both' | 'pull',
-    cfgOverride?: RemoteConfig,
-    opts?: { silent?: boolean },
-  ): Promise<boolean> => {
-    const cfg = cfgOverride || remoteRef.current;
-    if (!cfg.token) {
-      if (!opts?.silent) notify('请先连接远端账号', true);
-      return false;
+  const remoteMembers = useMemo(() => {
+    const members = new Map<string, { id: string; name: string; email?: string }>();
+    for (const workspace of state.cloudWorkspaces) {
+      for (const member of workspace.members || []) members.set(member.id, member);
     }
-    if (!opts?.silent) setRemoteBusy(true);
-    try {
-      const current = stateRef.current;
-      const localWs = rootPath ? buildLocalWorkspace(rootPath, current.profile.name, Date.now()) : null;
-      const payload = direction === 'both'
-        ? await pushRemoteSync(cfg, {
-            tasks: current.tasks,
-            workspaces: localWs ? [localWs] : current.cloudWorkspaces,
-            deletedIds: current.deletedTasks,
-            deletedWorkspaceIds: current.deletedWorkspaceIds,
-          })
-        : await pullRemoteSync(cfg);
-      setState((prev) => applyRemoteSync(prev, payload, Date.now(), { silent: opts?.silent }));
-      if (!opts?.silent) {
-        notify(direction === 'both'
-          ? `已与云端同步：${payload.workspaces.length} 个工作区、${payload.tasks.length} 项任务`
-          : `已从云端拉取 ${payload.workspaces.length} 个工作区、${payload.tasks.length} 项任务`);
-      }
-      return true;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : '云端同步失败';
-      if (message.includes('重新连接') || message.includes('邮箱或密码')) {
-        const cleared: RemoteConfig = { ...cfg, token: '' };
-        saveRemoteConfig(cleared);
-        setRemote(cleared);
-      }
-      if (!opts?.silent) notify(message, true);
-      return false;
-    } finally {
-      if (!opts?.silent) setRemoteBusy(false);
-    }
-  }, [notify, rootPath]);
+    if (remote.userId && remote.email) members.set(remote.userId, { id: remote.userId, name: remote.userName || remote.email, email: remote.email });
+    return [...members.values()];
+  }, [remote.email, remote.userId, remote.userName, state.cloudWorkspaces]);
 
-  // Every time Work opens: automatically check remote session/connectivity and pull this user's workspaces.
-  useEffect(() => {
-    if (autoSyncedRef.current) return;
-    autoSyncedRef.current = true;
-    const saved = remoteRef.current;
-    if (saved.token) {
-      void runRemoteSync('pull', saved, { silent: true }).then((ok) => setCloudProbeState(ok ? 'reachable' : 'offline'));
+  const scheduleRemoteStatusSync = useCallback(() => {
+    if (!remoteRef.current.token) return;
+    if (statusSyncTimerRef.current) window.clearTimeout(statusSyncTimerRef.current);
+    statusSyncTimerRef.current = window.setTimeout(() => {
+      statusSyncTimerRef.current = null;
+      void runRemoteSync('both', undefined, { silent: true }).then((ok) => { if (ok) setCloudProbeState('reachable'); });
+    }, 180);
+  }, [runRemoteSync]);
+
+  const changeTaskStatus = useCallback((taskId: string, status: TaskStatus) => {
+    setState((current) => setTaskStatus(current, taskId, status));
+    scheduleRemoteStatusSync();
+  }, [scheduleRemoteStatusSync, setState]);
+
+  const reviewerIdentity = useMemo(
+    () => ({ id: remote.userId || 'local-self', name: remote.userName || selfName, role: remote.role }),
+    [remote.userId, remote.userName, remote.role, selfName],
+  );
+
+  const workspaceOfTask = useCallback(
+    (task: Pick<EnterpriseTask, 'workspaceId'>) => task.workspaceId
+      ? state.cloudWorkspaces.find((ws) => ws.id === task.workspaceId)
+      : undefined,
+    [state.cloudWorkspaces],
+  );
+
+  const isReviewerForTask = useCallback(
+    (task: EnterpriseTask) => isTaskReviewer(task, workspaceOfTask(task), reviewerIdentity),
+    [workspaceOfTask, reviewerIdentity],
+  );
+
+  const pushReviewGroupMessage = useCallback((task: EnterpriseTask, body: string) => {
+    const ws = task.workspaceId ? stateRef.current.cloudWorkspaces.find((item) => item.id === task.workspaceId) : undefined;
+    if (!ws || ws.isPersonal) return;
+    const now = Date.now();
+    const localId = `msg-review-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const localMessage: GroupMessage = {
+      id: localId,
+      workspaceId: ws.id,
+      senderId: reviewerIdentity.id || 'local-self',
+      senderName: reviewerIdentity.name,
+      body,
+      kind: 'task',
+      taskId: task.id,
+      createdAt: now,
+      ...(remoteRef.current.token ? { pending: true } : {}),
+    };
+    setState((current) => appendLocalGroupMessage(current, localMessage));
+    if (remoteRef.current.token) {
+      void sendRemoteGroupMessage(remoteRef.current, { workspaceId: ws.id, body, kind: 'task', taskId: task.id })
+        .then((sent) => {
+          setState((current) => {
+            const remaining = (current.groupMessages[ws.id] || []).filter((message) => message.id !== localId);
+            return {
+              ...current,
+              groupMessages: {
+                ...current.groupMessages,
+                [ws.id]: [...remaining, sent].sort((a, b) => a.createdAt - b.createdAt),
+              },
+            };
+          });
+        })
+        .catch(() => {
+          setState((current) => ({
+            ...current,
+            groupMessages: {
+              ...current.groupMessages,
+              [ws.id]: (current.groupMessages[ws.id] || []).map((message) => message.id === localId ? { ...message, pending: false } : message),
+            },
+          }));
+        });
+    }
+  }, [setState, stateRef]);
+
+  const handleSubmitTaskReview = useCallback((taskId: string) => {
+    const current = stateRef.current;
+    const target = current.tasks.find((task) => task.id === taskId);
+    if (!target) return;
+    const next = submitTaskForReview(current, taskId, { name: reviewerIdentity.name });
+    if (next === current) {
+      notify('只有「待开始」或「进行中」的任务可以提交审核', true);
       return;
     }
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 8000);
-    fetch(`${saved.baseUrl}/api/auth/me`, { signal: controller.signal, headers: { Accept: 'application/json' } })
-      .then((res) => setCloudProbeState(res.status > 0 && res.status < 500 ? 'reachable' : 'offline'))
-      .catch(() => setCloudProbeState('offline'))
-      .finally(() => window.clearTimeout(timer));
-  }, [runRemoteSync]);
+    setState(next);
+    notify('已提交审核，等待组织者或管理员审核');
+    pushReviewGroupMessage(target, `📋 ${reviewerIdentity.name} 提交了任务「${target.title}」等待审核`);
+    scheduleRemoteStatusSync();
+  }, [stateRef, setState, reviewerIdentity.name, notify, pushReviewGroupMessage, scheduleRemoteStatusSync]);
+
+  const handleReviewDecision = useCallback((taskId: string, approved: boolean, note: string) => {
+    const current = stateRef.current;
+    const target = current.tasks.find((task) => task.id === taskId);
+    if (!target) return;
+    const ws = target.workspaceId ? current.cloudWorkspaces.find((item) => item.id === target.workspaceId) : undefined;
+    const next = decideTaskReview(current, taskId, { approved, note }, reviewerIdentity, ws);
+    if (next === current) {
+      notify(approved ? '任务已处理，或你没有该任务的审核权限' : '请填写退回原因，或确认你有该任务的审核权限', true);
+      return;
+    }
+    setState(next);
+    const trimmedNote = note.trim();
+    notify(approved ? '已通过审核，任务标记为已完成' : '已退回修改并通知负责人');
+    pushReviewGroupMessage(
+      target,
+      approved
+        ? `✅ ${reviewerIdentity.name} 审核通过了任务「${target.title}」${trimmedNote ? `：${trimmedNote}` : ''}`
+        : `↩️ ${reviewerIdentity.name} 退回了任务「${target.title}」：${trimmedNote || '请修改后重新提交'}`,
+    );
+    scheduleRemoteStatusSync();
+    setEditorOpen(false);
+    setEditingId(null);
+  }, [stateRef, setState, reviewerIdentity, notify, pushReviewGroupMessage, scheduleRemoteStatusSync]);
+
+  // User-initiated status change: members cannot mark group tasks done directly — they submit for review.
+  const requestTaskStatus = useCallback((taskId: string, targetStatus: TaskStatus) => {
+    const task = stateRef.current.tasks.find((item) => item.id === taskId);
+    if (!task || task.status === targetStatus) return;
+    if (targetStatus === 'review' && (task.status === 'todo' || task.status === 'doing')) {
+      handleSubmitTaskReview(taskId);
+      return;
+    }
+    const reviewer = isReviewerForTask(task);
+    if (targetStatus === 'done' && !reviewer) {
+      if (task.status === 'review') {
+        notify('任务正在审核中，需组织者或管理员审核通过', true);
+        return;
+      }
+      handleSubmitTaskReview(taskId);
+      return;
+    }
+    if ((task.status === 'review' || task.status === 'done') && !reviewer) {
+      notify(task.status === 'review' ? '审核中的任务需由组织者或管理员处理' : '已审核完成的任务仅组织者或管理员可重新打开', true);
+      return;
+    }
+    if (targetStatus === 'done' && reviewer) {
+      handleReviewDecision(taskId, true, '');
+      return;
+    }
+    changeTaskStatus(taskId, targetStatus);
+  }, [stateRef, isReviewerForTask, notify, handleSubmitTaskReview, handleReviewDecision, changeTaskStatus]);
 
   // Auto-pull interval (15s) hits remote /api/sync when connected, local snapshot otherwise.
   useEffect(() => {
     if (!state.autoPull) return;
     const timer = window.setInterval(() => {
       if (remoteRef.current.token) {
+        if (tab === 'tasks' && taskView === 'board') return;
         void runRemoteSync('pull', undefined, { silent: true }).then((ok) => { if (ok) setCloudProbeState('reachable'); });
       } else {
         setState((current) => (computeSyncDiff(current).toPull > 0 ? pullFromCloud(current, Date.now()).state : current));
       }
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [state.autoPull, runRemoteSync]);
+  }, [state.autoPull, tab, taskView, runRemoteSync]);
 
-  const OWNER_KEY = 'conecode.enterprise.remote.owner';
-  const handleRemoteConnect = async () => {
-    setRemoteBusy(true);
-    try {
-      const cfg = remoteAuthMode === 'register'
-        ? await registerRemote(remoteUrlInput, remoteEmailInput, remotePassword, remoteNameInput)
-        : await loginRemote(remoteUrlInput, remoteEmailInput, remotePassword);
-      let previousOwner = '';
-      try { previousOwner = window.localStorage.getItem(OWNER_KEY) || ''; window.localStorage.setItem(OWNER_KEY, cfg.email); } catch {}
-      saveRemoteConfig(cfg);
-      setRemote(cfg);
-      setRemotePassword('');
-      setCloudProbeState('reachable');
-      if (previousOwner && previousOwner !== cfg.email) {
-        // Never carry the previous account's local profile, members, model
-        // visibility or activity feed into another account session.
-        setState((prev) => ({
-          ...prev,
-          tasks: [],
-          cloudTasks: [],
-          cloudWorkspaces: [],
-          deletedTasks: {},
-          deletedWorkspaceIds: {},
-          members: [{ id: 'm-self', name: cfg.userName || cfg.email, role: '工作区管理员', color: '#99442E' }],
-          profile: { name: cfg.userName || cfg.email, email: cfg.email, role: '工作区管理员' },
-          sharedModels: {},
-          activity: [{ id: `act-account-${Date.now()}`, text: `已切换到 ${cfg.email} 的企业账号`, time: Date.now() }],
-        }));
+  // Keep the board live while it is visible. The server returns the revision so unchanged polls stay cheap.
+  useEffect(() => {
+    if (!isRemoteConnected || tab !== 'tasks' || taskView !== 'board') return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const payload = await pullRemoteBoard(remoteRef.current, remoteRevisionRef.current);
+        if (!active) return;
+        const nextRevision = payload.revision || remoteRevisionRef.current;
+        const changed = payload.board?.changed !== false && nextRevision !== remoteRevisionRef.current;
+        remoteRevisionRef.current = nextRevision;
+        if (changed) setState((current) => applyRemoteSync(current, payload, Date.now(), { silent: true }));
+        setCloudProbeState('reachable');
+      } catch {
+        if (active) setCloudProbeState('offline');
       }
-      const pullOk = await runRemoteSync('pull', cfg, { silent: true });
-      const pushOk = remoteAuthMode === 'login' && pullOk ? await runRemoteSync('both', cfg, { silent: true }) : pullOk;
-      if (pushOk) {
-        notify(remoteAuthMode === 'register'
-          ? `注册成功！已创建你的个人空间并连接 ${cfg.baseUrl}`
-          : `欢迎回来，${cfg.userName || cfg.email}！已加载你的云端工作区`);
-      } else {
-        notify(`已连接 ${cfg.baseUrl}，稍后点击「立即同步」重试`, true);
-      }
-    } catch (error) {
-      notify(error instanceof Error ? error.message : '连接远端失败', true);
-    } finally {
-      setRemoteBusy(false);
-    }
-  };
+    };
+    void poll();
+    const timer = window.setInterval(() => { void poll(); }, 3_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [isRemoteConnected, tab, taskView]);
 
-  const handleCreateTeamWorkspace = async () => {
-    const name = newTeamWsName.trim();
-    if (!name || !remote.token || remoteBusy) return;
-    setRemoteBusy(true);
-    try {
-      await createRemoteWorkspace(remote, name);
-      setNewTeamWsName('');
-      setNewTeamWsOpen(false);
-      await runRemoteSync('pull', undefined, { silent: true });
-      notify(`已创建团队工作区「${name}」，可通过邀请成员加入`);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : '创建工作区失败', true);
-    } finally {
-      setRemoteBusy(false);
-    }
-  };
-
-  const handleSendInvite = async (workspaceId: string) => {
-    const email = inviteEmail.trim().toLowerCase();
-    if (!email || !remote.token || remoteBusy) return;
-    setRemoteBusy(true);
-    try {
-      const message = await inviteRemoteWorkspace(remote, workspaceId, email);
-      setInviteEmail('');
-      setInviteForWs(null);
-      notify(message);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : '邀请失败', true);
-    } finally {
-      setRemoteBusy(false);
-    }
-  };
-
-  const handleDisconnect = () => {
-    const cleared: RemoteConfig = { ...remote, token: '' };
-    saveRemoteConfig(cleared);
-    setRemote(cleared);
-    notify('已断开云端连接，本地任务保留在本机');
-  };
-
-  const handleSyncAction = (direction: 'push' | 'pull' | 'both') => {
-    if (remoteRef.current.token) {
-      if (direction === 'pull') void runRemoteSync('pull');
-      else void runRemoteSync('both');
+  const handleAddTaskNote = async (task: EnterpriseTask) => {
+    const note = (noteDrafts[task.id] || '').trim();
+    if (!note) {
+      notify('请填写备注内容', true);
       return;
     }
-    setState((current) => {
-      let next = current;
-      let pushed = 0;
-      let pulled = 0;
-      if (direction === 'push' || direction === 'both') {
-        const result = pushToCloud(next);
-        next = result.state;
-        pushed = result.count;
-      }
-      if (direction === 'pull' || direction === 'both') {
-        const result = pullFromCloud(next);
-        next = result.state;
-        pulled = result.count;
-      }
-      notify(direction === 'push'
-        ? (pushed ? `已推送到本机团队快照（${pushed} 项变更）` : '本机快照已是最新')
-        : direction === 'pull'
-          ? (pulled ? `已拉取 ${pulled} 项更新` : '本机快照暂无新更新')
-          : `本机快照同步完成：推送 ${pushed} 项，拉取 ${pulled} 项`);
-      return next;
-    });
+    if (remote.token) {
+      setRemoteBusy(true);
+      try {
+        await addRemoteTaskNote(remote, task.id, note);
+        setNoteDrafts((current) => ({ ...current, [task.id]: '' }));
+        await runRemoteSync('pull', undefined, { silent: true });
+        notify('备注已同步给团队');
+      } catch (error) {
+        notify(error instanceof Error ? error.message : '备注保存失败', true);
+      } finally { setRemoteBusy(false); }
+      return;
+    }
+    setState((current) => updateTask(current, task.id, { note }));
+    setNoteDrafts((current) => ({ ...current, [task.id]: '' }));
+    notify('备注已保存');
   };
 
-  const filteredTasks = useMemo(() => {
+  const myPendingReviewCount = useMemo(
+    () => state.tasks.filter((task) => task.status === 'review' && isReviewerForTask(task)).length,
+    [state.tasks, isReviewerForTask],
+  );
+
+  // Scope filters (workspace, assignee, priority, search) apply to both the board and the status summary cards;
+  // the status filter itself only narrows the board so clicking a status card never zeroes out the others.
+  const scopedTasks = useMemo(() => {
     const q = query.trim().toLowerCase();
     const localWsId = localWorkspace?.id;
     return state.tasks.filter((task) => {
@@ -453,23 +414,17 @@ export default function EnterpriseDashboard() {
         if (!matchesWs) return false;
       }
       if (filter === 'mine' && task.assignee !== selfName) return false;
-      if (filter !== 'all' && filter !== 'mine' && task.status !== filter) return false;
+      if (priorityFilter !== 'all' && task.priority !== priorityFilter) return false;
       if (q && !`${task.title} ${task.prompt} ${task.assignee} ${task.functionName}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [state.tasks, filter, workspaceFilter, query, selfName, localWorkspace]);
+  }, [state.tasks, filter, priorityFilter, workspaceFilter, query, selfName, localWorkspace]);
 
-  const workspaceChips = useMemo(() => {
-    const list: Array<{ id: string; label: string; sub?: string; count: number }> = [];
-    if (localWorkspace) {
-      list.push({ id: localWorkspace.id, label: localWorkspace.name, sub: '本机', count: state.tasks.filter((t) => t.workspaceId === localWorkspace.id || !t.workspaceId).length });
-    }
-    for (const ws of state.cloudWorkspaces) {
-      if (list.some((item) => item.id === ws.id)) continue;
-      list.push({ id: ws.id, label: ws.name, sub: '云端', count: state.tasks.filter((t) => t.workspaceId === ws.id).length });
-    }
-    return list;
-  }, [localWorkspace, state.cloudWorkspaces, state.tasks]);
+  const filteredTasks = useMemo(() => scopedTasks.filter((task) => {
+    if (filter === 'toReview') return task.status === 'review' && isReviewerForTask(task);
+    if (filter !== 'all' && filter !== 'mine') return task.status === filter;
+    return true;
+  }), [scopedTasks, filter, isReviewerForTask]);
 
   const functionSuggestions = useMemo(() => {
     const names = new Set(['产品研发', '前端工程', '平台工程', '代码质量', '产品设计']);
@@ -477,73 +432,145 @@ export default function EnterpriseDashboard() {
     return [...names];
   }, [state.tasks]);
 
-  const openCreateEditor = () => {
-    setTab('tasks');
+  const openCreateEditor = (status: TaskStatus = 'todo', workspaceId?: string) => {
     setEditingId(null);
-    setForm({ ...EMPTY_FORM, assignee: selfName, functionName: '产品研发' });
+    setEditorInitialStatus(status);
+    setEditorWorkspaceId(workspaceId ?? (selectedGroupId !== 'all' ? selectedGroupId : workspaceFilter !== 'all' ? workspaceFilter : localWorkspace?.id || ''));
     setEditorOpen(true);
-    window.setTimeout(() => editorRef.current?.querySelector('input')?.focus(), 30);
   };
 
   const openEditEditor = (task: EnterpriseTask) => {
     setEditingId(task.id);
-    setForm({ title: task.title, prompt: task.prompt, assignee: task.assignee, functionName: task.functionName, priority: task.priority });
     setEditorOpen(true);
-    editorRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
 
-  const submitEditor = () => {
-    if (!form.title.trim() || !form.prompt.trim()) return;
-    if (editingId) {
-      setState((current) => updateTask(current, editingId, form));
-      notify('任务已更新');
-    } else {
-      const wsId = workspaceFilter !== 'all' ? workspaceFilter : localWorkspace?.id;
-      setState((current) => addTask(current, { ...form, workspaceId: wsId }));
-      notify('已创建待办任务');
+  const handleSaveTask = (values: TaskEditorValues, taskId: string | null) => {
+    const targetWsId = values.workspaceId || editorWorkspaceId || '';
+    const matchedMember = (state.cloudWorkspaces.find((ws) => ws.id === targetWsId)?.members || remoteMembers).find((member) => member.name === values.assignee);
+    const enrichedValues = matchedMember ? { ...values, assigneeId: matchedMember.id } : values;
+    if (taskId) {
+      const current = stateRef.current;
+      const target = current.tasks.find((task) => task.id === taskId);
+      if (!target) return;
+      const ws = workspaceOfTask(target);
+      if (!canEditTaskContent(target, ws, reviewerIdentity)) {
+        notify('该任务正在审核或已审核完成，仅组织者/管理员可二次编辑', true);
+        return;
+      }
+      const reviewer = isReviewerForTask(target);
+      const effectiveStatus: TaskStatus = values.status === 'done' && !reviewer
+        ? (target.status === 'review' ? 'review' : 'review')
+        : values.status;
+      setState((currentState) => {
+        let next = updateTask(currentState, taskId, { ...enrichedValues, status: target.status });
+        if (effectiveStatus !== target.status) {
+          if (effectiveStatus === 'review' && (target.status === 'todo' || target.status === 'doing')) {
+            next = submitTaskForReview(next, taskId, { name: reviewerIdentity.name });
+          } else if (effectiveStatus === 'done') {
+            next = decideTaskReview(next, taskId, { approved: true, note: target.reviewNote || '' }, reviewerIdentity, ws);
+          } else {
+            next = setTaskStatus(next, taskId, effectiveStatus);
+          }
+        }
+        return next;
+      });
+      if (values.status === 'done' && !reviewer) {
+        notify('已保存并提交审核，待组织者或管理员审核通过后完成');
+        pushReviewGroupMessage(target, `📋 ${reviewerIdentity.name} 提交了任务「${target.title}」等待审核`);
+      } else {
+        notify(target.status === 'review' || target.status === 'done' ? '二次编辑已保存' : '任务已更新');
+        if (target.status === 'done' && values.assignee !== target.assignee) {
+          pushReviewGroupMessage(target, `✏️ ${reviewerIdentity.name} 二次编辑了「${target.title}」，负责人调整为 ${values.assignee}`);
+        }
+      }
+      setEditorOpen(false);
+      setEditingId(null);
+      if (remoteRef.current.token) void runRemoteSync('both', undefined, { silent: true });
+      return;
     }
+    setState((current) => addTask(current, enrichedValues));
     setEditorOpen(false);
     setEditingId(null);
+    if (remoteRef.current.token) void runRemoteSync('both', undefined, { silent: true });
+    notify('任务已加入群看板');
+  };
+
+  const RUNNING_STAGES: TaskRunStage[] = ['pull', 'folder', 'running', 'commit'];
+  const STAGE_LABEL: Record<TaskRunStage, string> = {
+    pull: '1 拉取', folder: '2 建目录', running: '3 AI 执行', commit: '4 自动提交', done: '已完成', error: '异常',
+  };
+  const [activeRuns, setActiveRuns] = useState<Record<string, TaskRunProgress>>({});
+  const runningTaskIdsRef = useRef<Set<string>>(new Set());
+  const workflow = state.taskWorkflow;
+  const visibleRuns = useMemo(
+    () => Object.values(activeRuns).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 4),
+    [activeRuns],
+  );
+  const isTaskRunning = (taskId: string) => {
+    const run = activeRuns[taskId];
+    return !!run && RUNNING_STAGES.includes(run.stage);
   };
 
   const executeTask = async (task: EnterpriseTask) => {
+    if (runningTaskIdsRef.current.has(task.id)) {
+      notify('该任务正在自动流水线中执行，请勿重复启动', true);
+      return;
+    }
     const model = getSelectedModel();
     if (!model) {
       notify('请先选择一个模型再执行任务', true);
-      toggleSettings();
+      openSettings('providers');
       return;
     }
-    setState((current) => setTaskStatus(current, task.id, 'doing'));
-    await sendMessage(task.prompt, model.providerId, model.id);
-  };
-
-  const handleExport = () => {
-    const payload = JSON.stringify({ app: 'ConeCode Enterprise', exportedAt: new Date().toISOString(), workspaces: state.cloudWorkspaces, tasks: state.tasks }, null, 2);
-    const blob = new Blob([payload], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `conecode-tasks-${new Date().toISOString().slice(0, 10)}.json`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    notify('已导出团队任务包');
-  };
-
-  const handleImportFile = async (file: File | undefined) => {
-    if (!file) return;
+    runningTaskIdsRef.current.add(task.id);
+    const connector = loadConnectorSettings().github;
+    const gitApi = hasElectron ? window.electronAPI?.git ?? null : null;
+    const fsApi = hasElectron ? window.electronAPI?.fs ?? null : null;
     try {
-      const parsed = JSON.parse(await file.text());
-      const list = Array.isArray(parsed) ? parsed : parsed?.tasks;
-      setState((current) => {
-        const result = importTasksBundle(current, list);
-        notify(result.count > 0 ? `已导入 ${result.count} 项新任务` : '任务包中没有可新增的任务', result.count === 0 && !Array.isArray(list));
-        return result.state;
+      await runTaskAutoWorkflow(task, stateRef.current.taskWorkflow, {
+        rootPath: useWorkspaceStore.getState().rootPath,
+        git: gitApi ? {
+          info: (cwd) => gitApi.info(cwd),
+          localBranches: (cwd) => gitApi.localBranches(cwd),
+          pullProject: (opts) => gitApi.pullProject(opts),
+          commitLocal: (opts) => gitApi.commitLocal(opts),
+          pushProject: (opts) => gitApi.pushProject(opts),
+        } : null,
+        fs: fsApi ? {
+          createDir: (dir) => fsApi.createDir(dir),
+          writeFile: (file, content) => fsApi.writeFile(file, content),
+        } : null,
+        remoteConnected: !!remoteRef.current.token,
+        githubRepo: connector.repo.trim() || undefined,
+        githubBranch: connector.branch.trim() || undefined,
+        pullRemoteBoard: () => runRemoteSync('pull', undefined, { silent: true }),
+        pushRemoteBoard: () => runRemoteSync('both', undefined, { silent: true }),
+        refreshFiles: () => useWorkspaceStore.getState().refreshFiles(),
+        ...(workflow.autoReview && canManageTaskWorkspace(task, stateRef.current.cloudWorkspaces, { userId: remoteRef.current.userId, selfName: stateRef.current.profile.name, platformRole: remoteRef.current.role, isRemoteConnected: !!remoteRef.current.token }) && isTaskAssignedToSelf(task, remoteRef.current.userId, stateRef.current.profile.name)
+          ? { completionStatus: 'done' as const }
+          : {}),
+        getModel: () => {
+          const current = getSelectedModel();
+          return current ? { providerId: current.providerId, id: current.id } : null;
+        },
+        newConversation: (providerId, modelId, folderPath) => useChatStore.getState().newConversation(providerId, modelId, folderPath),
+        sendMessage: (content, providerId, modelId) => useChatStore.getState().sendMessage(content, providerId, modelId),
+        getConversationError: (convId) => selectConversationError(useChatStore.getState(), convId),
+      }, {
+        onProgress: (progress) => setActiveRuns((current) => ({ ...current, [task.id]: progress })),
+        onStatusChange: (taskId, status) => changeTaskStatus(taskId, status),
+        onAppendNote: (taskId, body) => setState((current) => appendTaskNote(current, taskId, body)),
       });
-    } catch {
-      notify('任务包格式无效，请选择 JSON 文件', true);
+    } finally {
+      runningTaskIdsRef.current.delete(task.id);
     }
-    if (fileInputRef.current) fileInputRef.current.value = '';
   };
+
+  const [workflowMenuOpen, setWorkflowMenuOpen] = useState(false);
+  const updateWorkflow = (patch: Parameters<typeof setTaskWorkflow>[1]) => {
+    setState((current) => setTaskWorkflow(current, patch));
+  };
+  const runStageIndex: Record<TaskRunStage, number> = { pull: 0, folder: 1, running: 2, commit: 3, done: 4, error: -1 };
 
   const handleLoadProviderModels = async (providerId: string) => {
     setBusyProvider(providerId);
@@ -555,614 +582,1167 @@ export default function EnterpriseDashboard() {
     }
   };
 
-  const tabs: Array<{ id: DashboardTab; label: string; meta?: string; dot?: boolean }> = [
-    { id: 'tasks', label: '任务', meta: String(state.tasks.filter((t) => t.status !== 'done').length) },
-    { id: 'sync', label: '同步', dot: diff.toPush > 0 },
-    { id: 'models', label: '共享模型' },
-    { id: 'team', label: '团队与账号' },
-  ];
+  const groups = useMemo(
+    () => state.cloudWorkspaces.filter((ws) => !ws.isPersonal && !state.deletedWorkspaceIds[ws.id] && (!ws.rootPath || ws.deviceLabel === '组织群聊')),
+    [state.cloudWorkspaces, state.deletedWorkspaceIds],
+  );
+  const activeGroup = useMemo(() => groups.find((group) => group.id === selectedGroupId) || null, [groups, selectedGroupId]);
+  const autoSelectedGroupRef = useRef(false);
+  useEffect(() => {
+    const openTarget = (groupId: string, targetTab: 'chat' | 'tasks') => {
+      setSelectedGroupId(groupId);
+      setWorkspaceFilter(groupId === 'all' ? 'all' : groupId);
+      setTab(groupId === 'all' ? 'tasks' : targetTab);
+    };
+    const clearPending = () => { try { window.localStorage.removeItem('conecode.enterprise.pendingGroup'); } catch {} };
+    try {
+      const raw = window.localStorage.getItem('conecode.enterprise.pendingGroup');
+      if (raw) {
+        clearPending();
+        const parsed = JSON.parse(raw);
+        if (parsed?.groupId) {
+          autoSelectedGroupRef.current = true;
+          openTarget(String(parsed.groupId), parsed.targetTab === 'tasks' ? 'tasks' : 'chat');
+        }
+      }
+    } catch {}
+    const onOpen = (event: Event) => {
+      const detail = (event as CustomEvent<{ groupId: string; targetTab: 'chat' | 'tasks' }>).detail;
+      if (!detail?.groupId) return;
+      autoSelectedGroupRef.current = true;
+      clearPending();
+      openTarget(detail.groupId, detail.targetTab === 'tasks' ? 'tasks' : 'chat');
+    };
+    window.addEventListener(OPEN_GROUP_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_GROUP_EVENT, onOpen);
+  }, []);
+  useEffect(() => {
+    if (autoSelectedGroupRef.current || !groups.length) return;
+    autoSelectedGroupRef.current = true;
+    setSelectedGroupId(groups[0].id);
+    setWorkspaceFilter(groups[0].id);
+  }, [groups]);
 
-  return (
-    <div className="ed-root">
-      <header className="ed-topbar">
-        <div className="ed-topbar-left">
-          <h1 className="ed-title">企业工作台</h1>
-          <div className="ed-topbar-meta">
-            <span className={`ed-conn-badge${isRemoteConnected ? ' online' : ''}`}>
-              <i />{isRemoteConnected ? '云端已连接' : cloudProbeState === 'checking' ? '正在检测云端…' : cloudProbeState === 'offline' ? '云端不可达' : '未登录云端'}
-            </span>
-            <span className="ed-workspace" title={rootPath || undefined}><FiFolder size={13} />{workspaceLabel}</span>
-          </div>
-        </div>
-        <div className="ed-topbar-actions">
-          {workspaceChips.length > 0 && (
-            <select
-              className="ed-ws-select"
-              aria-label="切换工作区"
-              value={workspaceFilter}
-              onChange={(event) => { setWorkspaceFilter(event.target.value); setTab('tasks'); }}
-            >
-              <option value="all">全部工作区</option>
-              {workspaceChips.map((ws) => <option key={ws.id} value={ws.id}>{ws.label}{ws.sub ? `（${ws.sub}）` : ''}</option>)}
-            </select>
-          )}
-          <button type="button" className="ed-btn ed-btn-secondary" disabled={remoteBusy} onClick={() => (isRemoteConnected ? void runRemoteSync('both') : handleSyncAction('both'))}>
-            <FiRefreshCw size={14} className={remoteBusy ? 'ed-spin' : ''} />
-            <span>{remoteBusy ? '同步中' : '同步'}</span>
-          </button>
-          <button type="button" className="ed-btn ed-btn-primary" onClick={openCreateEditor}>
-            <FiPlus size={15} />
-            <span>新建任务</span>
-          </button>
-        </div>
-      </header>
+  const activeGroupId = activeGroup?.id || '';
+  const activeMessages = activeGroup ? (state.groupMessages[activeGroup.id] || []) : [];
+  const activeSharedModels = activeGroup ? (state.groupModels[activeGroup.id] || []) : [];
+  const activeSharedSkills = activeGroup ? (state.groupSkills[activeGroup.id] || []) : [];
+  const activeGroupMembers = useMemo(() => {
+    if (!activeGroup) return state.members.map(({ id, name }) => ({ id, name }));
+    const base = activeGroup.members?.length
+      ? [...activeGroup.members]
+      : state.members.filter((member) => (activeGroup.memberIds || []).includes(member.id)).map(({ id, name }) => ({ id, name }));
+    const byId = new Map(base.map((member) => [member.id, member]));
+    if (activeGroup.ownerId && !byId.has(activeGroup.ownerId)) byId.set(activeGroup.ownerId, { id: activeGroup.ownerId, name: activeGroup.owner });
+    const selfId = remote.userId || 'local-self';
+    if (![...byId.values()].some((member) => member.id === selfId)) {
+      byId.set(selfId, { id: selfId, name: selfName, ...(remote.email ? { email: remote.email } : {}) });
+    }
+    return [...byId.values()];
+  }, [activeGroup, state.members, remote.userId, remote.email, selfName]);
 
-      <nav className="ed-tabs" role="tablist" aria-label="企业工作台导航">
-        {tabs.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.id}
-            className={`ed-tab${tab === item.id ? ' active' : ''}`}
-            onClick={() => setTab(item.id)}
-          >
-            <span>{item.label}</span>
-            {item.meta && <span className="ed-tab-count">{item.meta}</span>}
-            {item.dot && <span className="ed-tab-dot" aria-label="有未同步变更" />}
-          </button>
-        ))}
-      </nav>
+  const taskViewer = useMemo(() => ({
+    userId: remote.userId,
+    selfName,
+    platformRole: remote.role,
+    isRemoteConnected,
+  }), [remote.userId, selfName, remote.role, isRemoteConnected]);
 
-      {notice && (
-        <div role="status" className={`ed-notice${noticeIsError ? ' error' : ''}`}>
-          <span>{notice}</span>
-          <button type="button" aria-label="关闭提示" onClick={() => setNotice('')}><FiX size={14} /></button>
-        </div>
-      )}
+  const canManageActiveGroup = canManageGroup(activeGroup, remote.userId, remote.role, isRemoteConnected);
+  const isOwnerActiveGroup = !!activeGroup && isGroupOwner(activeGroup, remote.userId, isRemoteConnected);
 
-      {tab === 'tasks' && (
-        <section aria-label="团队任务">
-          {workspaceChips.length > 0 && (
-            <div className="ed-ws-bar" aria-label="工作区筛选">
-              <span className="ed-ws-bar-label">工作区</span>
-              <div className="ed-ws-chips">
-                <button type="button" className={`ed-ws-chip${workspaceFilter === 'all' ? ' active' : ''}`} onClick={() => setWorkspaceFilter('all')}>
-                  全部 <span>{state.tasks.length}</span>
-                </button>
-                {workspaceChips.map((ws) => (
-                  <button type="button" key={ws.id} className={`ed-ws-chip${workspaceFilter === ws.id ? ' active' : ''}`} onClick={() => setWorkspaceFilter(ws.id)}>
-                    <FiFolder size={12} />{ws.label}<span>{ws.count}</span>
-                  </button>
-                ))}
-              </div>
+  useEffect(() => {
+    if (!activeGroupId || tab !== 'chat' || !remote.token) return;
+    let cancelled = false;
+    const pullMessages = async () => {
+      try {
+        const messages = await listRemoteGroupMessages(remote, activeGroupId);
+        if (!cancelled) setState((current) => mergeIncomingGroupMessages(current, messages));
+      } catch {
+        // Local messages stay visible and sendable while the network recovers.
+      }
+    };
+    void pullMessages();
+    const timer = window.setInterval(() => void pullMessages(), 4000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [activeGroupId, tab, remote.token, remote.baseUrl]);
+
+  useEffect(() => {
+    if (!activeGroupId || !remote.token || (tab !== 'models' && tab !== 'skills')) return;
+    let cancelled = false;
+    const load = async () => {
+      setGroupResourcesBusy(true);
+      try {
+        if (tab === 'models') {
+          const result = await listRemoteGroupModels(remote, activeGroupId);
+          if (!cancelled) setState((current) => ({ ...current, groupModels: { ...current.groupModels, [activeGroupId]: result.items } }));
+        } else {
+          const result = await listRemoteGroupSkills(remote, activeGroupId);
+          if (!cancelled) setState((current) => ({ ...current, groupSkills: { ...current.groupSkills, [activeGroupId]: result.items } }));
+        }
+      } catch {
+        // Offline cache remains available in the group panel.
+      } finally {
+        if (!cancelled) setGroupResourcesBusy(false);
+      }
+    };
+    void load();
+    return () => { cancelled = true; };
+  }, [activeGroupId, tab, remote.token, remote.baseUrl]);
+
+  const filteredGroups = useMemo(() => {
+    const q = groupSearch.trim().toLowerCase();
+    return groups
+      .filter((group) => !q || `${group.name} ${group.announcement || ''}`.toLowerCase().includes(q))
+      .sort((a, b) => {
+        const lastA = state.groupMessages[a.id]?.slice(-1)[0]?.createdAt || a.lastSyncedAt || a.updatedAt;
+        const lastB = state.groupMessages[b.id]?.slice(-1)[0]?.createdAt || b.lastSyncedAt || b.updatedAt;
+        return lastB - lastA;
+      });
+  }, [groups, groupSearch, state.groupMessages]);
+
+  const handleGroupSelect = (groupId: string) => {
+    setSelectedGroupId(groupId);
+    setWorkspaceFilter(groupId === 'all' ? 'all' : groupId);
+    if (groupId === 'all' && tab === 'chat') setTab('tasks');
+  };
+
+  const handleCreateGroup = async () => {
+    const name = newGroup.name.trim();
+    if (!name || creatingGroup) return;
+    setCreatingGroup(true);
+    try {
+      const created = createLocalGroup(stateRef.current, {
+        name,
+        announcement: newGroup.announcement,
+        ownerId: remote.userId || 'local-self',
+        ownerName: remote.userName || stateRef.current.profile.name,
+        ownerEmail: remote.email || undefined,
+      });
+      stateRef.current = created.state;
+      setState(created.state);
+      autoSelectedGroupRef.current = true;
+      setSelectedGroupId(created.group.id);
+      setWorkspaceFilter(created.group.id);
+      setNewGroup({ name: '', announcement: '' });
+      setCreateGroupOpen(false);
+      setTab('chat');
+      if (remote.token) {
+        const synced = await runRemoteSync('both', undefined, { silent: true });
+        notify(synced ? `已创建组织群「${name}」并同步到云端` : `组织群「${name}」已在本机创建，云端同步稍后重试`);
+      } else {
+        notify(`已创建组织群「${name}」，你现在是群主`);
+      }
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
+
+  const handleSaveGroupProfile = async (name: string, announcement: string) => {
+    if (!activeGroup) return;
+    try {
+      if (remote.token) {
+        const updated = await updateRemoteGroup(remote, { workspaceId: activeGroup.id, name, announcement });
+        setState((current) => ({ ...current, cloudWorkspaces: current.cloudWorkspaces.map((ws) => ws.id === updated.id ? { ...ws, ...updated } : ws) }));
+      } else {
+        setState((current) => updateLocalGroup(current, activeGroup.id, { name, announcement }));
+      }
+      notify('群资料已更新');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '群资料保存失败', true);
+      throw error;
+    }
+  };
+
+  const handleGroupInvite = async (value: string) => {
+    if (!activeGroup) return;
+    try {
+      if (remote.token) {
+        const message = await inviteRemoteWorkspace(remote, activeGroup.id, value.trim());
+        await runRemoteSync('pull', undefined, { silent: true });
+        notify(message);
+        return;
+      }
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '邀请失败，请检查网络后重试', true);
+      throw error;
+    }
+    const trimmed = value.trim();
+    const memberId = `local-member-${Date.now().toString(36)}`;
+    const members = [...(activeGroup.members || []), { id: memberId, name: trimmed }];
+    let next = updateLocalGroup(stateRef.current, activeGroup.id, { members, memberIds: members.map((member) => member.id) });
+    next = appendLocalGroupMessage(next, {
+      id: `msg-sys-${Date.now().toString(36)}`,
+      workspaceId: activeGroup.id,
+      senderId: '',
+      senderName: '群助手',
+      body: `${stateRef.current.profile.name} 邀请 ${trimmed} 加入了群聊`,
+      kind: 'system',
+      createdAt: Date.now(),
+    });
+    setState(next);
+    notify(`已将 ${trimmed} 加入本机群聊`);
+  };
+
+  const handleGroupRemoveMember = async (memberId: string) => {
+    if (!activeGroup || memberId === activeGroup.ownerId) return;
+    try {
+      if (remote.token) {
+        const updated = await removeRemoteGroupMember(remote, activeGroup.id, memberId);
+        setState((current) => ({ ...current, cloudWorkspaces: current.cloudWorkspaces.map((ws) => ws.id === updated.id ? { ...ws, ...updated } : ws) }));
+      } else {
+        setState((current) => removeLocalGroupMember(current, activeGroup.id, memberId));
+      }
+      notify('成员已移出团队');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '移除成员失败', true);
+    }
+  };
+
+  const handleGroupChangeRole = async (memberId: string, role: 'admin' | 'member') => {
+    if (!activeGroup || memberId === activeGroup.ownerId) return;
+    try {
+      if (remote.token) {
+        const currentAdminIds = activeGroup.adminIds || [];
+        const nextAdminIds = role === 'admin'
+          ? Array.from(new Set([...currentAdminIds, memberId]))
+          : currentAdminIds.filter((id) => id !== memberId);
+        const updated = await updateRemoteGroup(remote, { workspaceId: activeGroup.id, adminIds: nextAdminIds });
+        setState((current) => ({ ...current, cloudWorkspaces: current.cloudWorkspaces.map((ws) => ws.id === updated.id ? { ...ws, ...updated } : ws) }));
+        await runRemoteSync('pull', undefined, { silent: true });
+      } else {
+        setState((current) => setLocalGroupMemberRole(current, activeGroup.id, memberId, role));
+      }
+      notify(role === 'admin' ? '已分配为分管理员，拥有与总管理员相同的管理功能' : '已调整为普通成员');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '角色分配失败', true);
+      throw error;
+    }
+  };
+
+  const handleSendGroupMessage = async ({ body, asTask, resourceRef }: { body: string; asTask: boolean; resourceRef?: GroupResourceRef }) => {
+    if (!activeGroup) return;
+    const now = Date.now();
+    const localId = `msg-local-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const mentionedMember = activeGroupMembers.find((member) => body.includes(`@${member.name}`));
+    let taskId: string | undefined;
+    let next = stateRef.current;
+
+    if (asTask) {
+      const beforeIds = new Set(next.tasks.map((task) => task.id));
+      next = addTask(next, {
+        title: body.replace(/\s+/g, ' ').slice(0, 28),
+        prompt: body,
+        note: '',
+        assignee: mentionedMember?.name || selfName,
+        functionName: '群聊协作',
+        priority: '中',
+        workspaceId: activeGroup.id,
+        status: 'todo',
+      }, now);
+      taskId = next.tasks.find((task) => !beforeIds.has(task.id))?.id;
+    }
+
+    const localMessage: GroupMessage = {
+      id: localId,
+      workspaceId: activeGroup.id,
+      senderId: remote.userId || 'local-self',
+      senderName: selfName,
+      body,
+      kind: asTask && taskId ? 'task' : 'text',
+      ...(taskId ? { taskId } : {}),
+      ...(resourceRef ? { resourceRef } : {}),
+      createdAt: now,
+      ...(remote.token ? { pending: true } : {}),
+    };
+    next = appendLocalGroupMessage(next, localMessage);
+    stateRef.current = next;
+    setState(next);
+
+    if (remote.token) {
+      try {
+        const sent = await sendRemoteGroupMessage(remote, {
+          workspaceId: activeGroup.id,
+          body,
+          kind: localMessage.kind === 'task' ? 'task' : 'text',
+          ...(taskId ? { taskId } : {}),
+          ...(resourceRef ? { resourceRef } : {}),
+        });
+        setState((current) => {
+          const remaining = (current.groupMessages[activeGroup.id] || []).filter((message) => message.id !== localId);
+          return {
+            ...current,
+            groupMessages: {
+              ...current.groupMessages,
+              [activeGroup.id]: [...remaining, sent].sort((a, b) => a.createdAt - b.createdAt),
+            },
+          };
+        });
+      } catch (error) {
+        setState((current) => ({
+          ...current,
+          groupMessages: {
+            ...current.groupMessages,
+            [activeGroup.id]: (current.groupMessages[activeGroup.id] || []).map((message) => message.id === localId ? { ...message, pending: true } : message),
+          },
+        }));
+        notify(error instanceof Error ? error.message : '云端发送失败，消息已保存在本机', true);
+      }
+    }
+  };
+
+  const handleUseResourceInChat = (kind: 'model' | 'skill', item: { id: string; name: string }) => {
+    if (kind === 'model') {
+      const shared = activeSharedModels.find((model) => model.id === item.id);
+      if (shared) {
+        const provider = providers.find((p) => p.id === shared.provider || p.name.toLowerCase() === shared.provider.toLowerCase());
+        const model = provider ? (modelsByProvider.get(provider.id) || []).find((m) => m.id === shared.model || m.name === shared.name) : undefined;
+        if (model) selectModel(model.id, model.providerId, false);
+      }
+    }
+    setAttachment({ kind, id: item.id, name: item.name });
+    setTab('chat');
+  };
+
+  const handleInstallGroupSkill = async (skill: GroupSharedSkill): Promise<boolean> => {
+    const scope = rootPath ? 'project' : 'global';
+    const existing = installedSkills.find((item) => item.name === skill.name && item.scope === scope);
+    const ok = await saveCustomSkill({
+      name: skill.name,
+      description: skill.description || skill.name,
+      body: skill.content,
+      tags: ['group-shared'],
+    }, scope, existing?.id);
+    notify(ok ? `Skill「${skill.name}」已安装并放入群聊引用` : 'Skill 安装失败，请检查工作区权限或同名冲突', !ok);
+    return ok;
+  };
+
+  const saveGroupModel = async (draft: { id?: string; name: string; provider: string; model: string; endpoint: string; assignedUserIds: string[] }) => {
+    if (!activeGroup) return;
+    if (remote.token) {
+      try {
+        const result = await saveRemoteGroupModel(remote, { ...draft, workspaceId: activeGroup.id, enabled: true });
+        setState((current) => {
+          let next = upsertGroupModel(current, result.model);
+          if (result.message) next = mergeIncomingGroupMessages(next, [result.message]);
+          return next;
+        });
+        notify(`共享模型「${draft.name}」已同步到本群`);
+        return;
+      } catch (error) {
+        notify(error instanceof Error ? error.message : '共享模型保存失败', true);
+        throw error;
+      }
+    }
+    const localModel: GroupSharedModel = {
+      id: draft.id || `local-gmodel-${Date.now().toString(36)}`,
+      workspaceId: activeGroup.id,
+      name: draft.name.trim(),
+      provider: draft.provider.trim(),
+      model: draft.model.trim(),
+      endpoint: draft.endpoint.trim(),
+      enabled: true,
+      assignedUserIds: draft.assignedUserIds,
+      createdByName: selfName,
+      updatedAt: Date.now(),
+    };
+    setState((current) => upsertGroupModel(current, localModel));
+    notify(`共享模型「${localModel.name}」已保存到本机群配置`);
+  };
+
+  const removeGroupModel = async (id: string) => {
+    if (!activeGroup) return;
+    try {
+      if (remote.token) await removeRemoteGroupModel(remote, activeGroup.id, id);
+      setState((current) => removeGroupResource(current, 'model', activeGroup.id, id));
+      notify('共享模型已从本群移除');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '移除失败', true);
+    }
+  };
+
+  const saveGroupSkill = async (draft: { id?: string; name: string; description: string; content: string; assignedUserIds: string[] }) => {
+    if (!activeGroup) return;
+    if (remote.token) {
+      try {
+        const result = await saveRemoteGroupSkill(remote, { ...draft, workspaceId: activeGroup.id, enabled: true });
+        setState((current) => {
+          let next = upsertGroupSkill(current, result.skill);
+          if (result.message) next = mergeIncomingGroupMessages(next, [result.message]);
+          return next;
+        });
+        notify(`共享 Skill「${draft.name}」已同步到本群`);
+        return;
+      } catch (error) {
+        notify(error instanceof Error ? error.message : '共享 Skill 保存失败', true);
+        throw error;
+      }
+    }
+    const localSkill: GroupSharedSkill = {
+      id: draft.id || `local-gskill-${Date.now().toString(36)}`,
+      workspaceId: activeGroup.id,
+      name: draft.name.trim(),
+      description: draft.description.trim(),
+      content: draft.content,
+      enabled: true,
+      assignedUserIds: draft.assignedUserIds,
+      createdByName: selfName,
+      updatedAt: Date.now(),
+    };
+    setState((current) => upsertGroupSkill(current, localSkill));
+    notify(`共享 Skill「${localSkill.name}」已保存到本机群配置`);
+  };
+
+  const removeGroupSkill = async (id: string) => {
+    if (!activeGroup) return;
+    try {
+      if (remote.token) await removeRemoteGroupSkill(remote, activeGroup.id, id);
+      setState((current) => removeGroupResource(current, 'skill', activeGroup.id, id));
+      notify('共享 Skill 已从本群移除');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '移除失败', true);
+    }
+  };
+
+  const editingTask = editingId ? state.tasks.find((task) => task.id === editingId) || null : null;
+  const statusCounts = useMemo(() => {
+    const counts: Record<TaskStatus, number> = { todo: 0, doing: 0, review: 0, done: 0 };
+    for (const task of scopedTasks) counts[task.status] += 1;
+    return counts;
+  }, [scopedTasks]);
+  const completionRate = scopedTasks.length ? Math.round((statusCounts.done / scopedTasks.length) * 100) : 0;
+  const groupTasks = activeGroup ? state.tasks.filter((task) => task.workspaceId === activeGroup.id) : [];
+
+  const localModelsSection = (
+    <div className="ed-stack">
+      {enabledProviders.length === 0 ? (
+        <div className="ed-inline-empty">还没有已启用的模型提供商，可在设置 → 模型服务中添加并启用。</div>
+      ) : enabledProviders.map((provider) => {
+        const list = (modelsByProvider.get(provider.id) || []).filter((m) => m.supportsText !== false);
+        return (
+          <div key={provider.id} className="ed-local-provider">
+            <div className="ed-panel-head ed-provider-head">
+              <div><h3 className="ed-h3">{provider.name}</h3><span className="ed-sub">{provider.type}{provider.baseUrl ? ` · ${provider.baseUrl}` : ''}</span></div>
+              {hasElectron && <button type="button" className="ed-btn ed-btn-ghost ed-btn-sm" disabled={busyProvider === provider.id} onClick={() => void handleLoadProviderModels(provider.id)}><FiRefreshCw size={13} className={busyProvider === provider.id ? 'ed-spin' : ''} />{list.length ? '刷新模型' : '加载模型'}</button>}
             </div>
-          )}
-
-          <div className="ed-toolbar">
-            <div className="ed-segments" role="group" aria-label="任务筛选">
-              {([['all', '全部'], ['mine', '我的'], ['todo', '待开始'], ['doing', '进行中'], ['review', '待审核'], ['done', '已完成']] as Array<[TaskFilter, string]>).map(([value, label]) => (
-                <button key={value} type="button" aria-pressed={filter === value} className={`ed-segment${filter === value ? ' active' : ''}`} onClick={() => setFilter(value)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-            <label className="ed-search">
-              <FiSearch size={14} aria-hidden="true" />
-              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索任务、功能或负责人" aria-label="搜索任务" />
-              {query && <button type="button" aria-label="清空搜索" onClick={() => setQuery('')}><FiX size={13} /></button>}
-            </label>
-          </div>
-
-          {editorOpen && (
-            <div ref={editorRef} className="ed-editor">
-              <div className="ed-editor-head">
-                <h2>{editingId ? '编辑任务' : '新建待办任务'}</h2>
-                <button type="button" className="ed-icon-btn" aria-label="关闭编辑器" onClick={() => { setEditorOpen(false); setEditingId(null); }}><FiX size={16} /></button>
-              </div>
-              <div className="ed-field">
-                <label htmlFor="ed-task-title">任务标题</label>
-                <input id="ed-task-title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="例如：优化团队任务同步" />
-              </div>
-              <div className="ed-field">
-                <label htmlFor="ed-task-prompt">待办提示词</label>
-                <textarea id="ed-task-prompt" rows={3} value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })} placeholder="写下希望 AI 或团队完成的具体工作，执行时会直接作为指令发送" />
-              </div>
-              <div className="ed-field-grid">
-                <div className="ed-field">
-                  <label htmlFor="ed-task-fn">功能 / 领域</label>
-                  <input id="ed-task-fn" list="ed-function-options" value={form.functionName} onChange={(e) => setForm({ ...form, functionName: e.target.value })} placeholder="输入或选择功能" />
-                  <datalist id="ed-function-options">
-                    {functionSuggestions.map((name) => <option key={name} value={name} />)}
-                  </datalist>
-                </div>
-                <div className="ed-field">
-                  <label htmlFor="ed-task-assignee">负责人</label>
-                  <select id="ed-task-assignee" value={form.assignee} onChange={(e) => setForm({ ...form, assignee: e.target.value })}>
-                    {![...state.members.map((m) => m.name), form.assignee].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).map((name) => (
-                      <option key={name} value={name}>{name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="ed-field">
-                  <label htmlFor="ed-task-priority">优先级</label>
-                  <select id="ed-task-priority" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value as TaskPriority })}>
-                    <option value="高">高</option>
-                    <option value="中">中</option>
-                    <option value="低">低</option>
-                  </select>
-                </div>
-              </div>
-              <div className="ed-editor-actions">
-                <button type="button" className="ed-btn ed-btn-ghost" onClick={() => { setEditorOpen(false); setEditingId(null); }}>取消</button>
-                <button type="button" className="ed-btn ed-btn-primary" disabled={!form.title.trim() || !form.prompt.trim()} onClick={submitEditor}>
-                  {editingId ? '保存修改' : '创建任务'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="ed-surface ed-task-list">
-            {filteredTasks.length === 0 ? (
-              <div className="ed-empty">
-                <p className="ed-empty-title">{query || filter !== 'all' || workspaceFilter !== 'all' ? '当前筛选下没有任务' : '还没有团队任务'}</p>
-                <p className="ed-empty-desc">{isRemoteConnected ? '可点击右上角「同步」从 account.agibase.dev 拉取最新工作区与任务' : '在「同步」标签连接远端账号即可拉取团队云端任务'}</p>
-                {(query || filter !== 'all' || workspaceFilter !== 'all')
-                  ? <button type="button" className="ed-btn ed-btn-secondary" onClick={() => { setQuery(''); setFilter('all'); setWorkspaceFilter('all'); }}>清除筛选</button>
-                  : <button type="button" className="ed-btn ed-btn-primary" onClick={openCreateEditor}><FiPlus size={14} />新建任务</button>}
-              </div>
-            ) : filteredTasks.map((task) => {
-              const expanded = expandedId === task.id;
-              const taskWs = task.workspaceId ? workspaceChips.find((w) => w.id === task.workspaceId) : undefined;
-              return (
-                <div key={task.id} className={`ed-task-row${task.status === 'done' ? ' is-done' : ''}`}>
-                  <div className="ed-task-main-line">
-                    <button
-                      type="button"
-                      className={`ed-check${task.status === 'done' ? ' checked' : ''}`}
-                      aria-label={task.status === 'done' ? '标记为待开始' : '标记为已完成'}
-                      onClick={() => setState((current) => setTaskStatus(current, task.id, task.status === 'done' ? 'todo' : 'done'))}
-                    >
-                      {task.status === 'done' && <FiCheck size={12} />}
-                    </button>
-                    <button type="button" className="ed-task-summary" aria-expanded={expanded} onClick={() => setExpandedId(expanded ? null : task.id)}>
-                      <span className="ed-task-title-line">
-                        <span className="ed-task-title">{task.title}</span>
-                        <span className={`ed-pill ed-prio-${task.priority}`}>{task.priority}优先级</span>
-                        <span className="ed-fn-tag">{task.functionName}</span>
-                        {taskWs && workspaceFilter === 'all' && <span className="ed-fn-tag ed-fn-ws">· {taskWs.label}</span>}
-                      </span>
-                      <span className="ed-task-prompt-preview">{task.prompt}</span>
-                    </button>
-                    <div className="ed-task-meta">
-                      <span className="ed-assignee">
-                        <Avatar name={task.assignee} color={memberColor(task.assignee, state.members)} small />
-                        <span className="ed-assignee-name">{task.assignee}</span>
-                      </span>
-                      <span className="ed-updated">{relativeTime(task.updatedAt)}</span>
-                    </div>
-                    <div className="ed-task-controls">
-                      <select
-                        className={`ed-status-select st-${task.status}`}
-                        aria-label={`${task.title} 的状态`}
-                        value={task.status}
-                        onChange={(e) => setState((current) => setTaskStatus(current, task.id, e.target.value as TaskStatus))}
-                      >
-                        <option value="todo">{STATUS_LABEL.todo}</option>
-                        <option value="doing">{STATUS_LABEL.doing}</option>
-                        <option value="review">{STATUS_LABEL.review}</option>
-                        <option value="done">{STATUS_LABEL.done}</option>
-                      </select>
-                      <button type="button" className="ed-run-btn" title="在对话中用当前模型执行提示词" onClick={() => void executeTask(task)}>
-                        <FiPlay size={12} />
-                        <span>执行</span>
-                      </button>
-                      <button type="button" className="ed-icon-btn" aria-label={`编辑 ${task.title}`} onClick={() => openEditEditor(task)}><FiEdit2 size={14} /></button>
-                      <button type="button" className="ed-icon-btn danger" aria-label={`删除 ${task.title}`} onClick={() => setState((current) => removeTask(current, task.id))}><FiTrash2 size={14} /></button>
-                      <button type="button" className="ed-icon-btn ed-expand-btn" aria-label={expanded ? '收起详情' : '展开详情'} onClick={() => setExpandedId(expanded ? null : task.id)}>
-                        {expanded ? <FiChevronDown size={15} /> : <FiChevronRight size={15} />}
-                      </button>
-                    </div>
-                  </div>
-                  {expanded && (
-                    <div className="ed-task-detail">
-                      <div className="ed-detail-prompt">{task.prompt}</div>
-                      <div className="ed-detail-footer">
-                        <span>状态：{STATUS_LABEL[task.status]} · 下一步可流转为「{STATUS_LABEL[NEXT_STATUS[task.status]]}」</span>
-                        <button type="button" className="ed-text-btn" onClick={() => setState((current) => setTaskStatus(current, task.id, NEXT_STATUS[task.status]))}>
-                          流转为{STATUS_LABEL[NEXT_STATUS[task.status]]}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {tab === 'sync' && (
-        <section aria-label="云端同步" className="ed-stack">
-          <div className="ed-surface ed-sync-box">
-            <div className="ed-section-head">
-              <div>
-                <h2 className="ed-h2">远端服务器同步</h2>
-                <p className="ed-sub">连接 account.agibase.dev，团队成员共享云端工作区、任务进度与更新。</p>
-              </div>
-              {isRemoteConnected && <span className="ed-conn-badge online"><i />已连接</span>}
-            </div>
-
-            {isRemoteConnected ? (
-              <>
-                <div className="ed-remote-status">
-                  <div>
-                    <div className="ed-label-strong">{remote.baseUrl}</div>
-                    <div className="ed-sub">当前用户：{remote.userName || remote.email}（{remote.email}）· 上次同步：{state.lastSyncAt ? relativeTime(state.lastSyncAt) : '尚未同步'}</div>
-                  </div>
-                  <button type="button" className="ed-btn ed-btn-ghost" onClick={handleDisconnect}>断开连接</button>
-                </div>
-                <div className="ed-sync-metrics">
-                  <div className="ed-metric"><FiCloud size={15} /><strong>{state.cloudWorkspaces.length}</strong><span>云端工作区</span></div>
-                  <div className="ed-metric muted"><FiCheck size={15} /><strong>{state.cloudTasks.length}</strong><span>云端任务</span></div>
-                  <div className="ed-metric"><FiArrowUp size={15} /><strong>{diff.toPush}</strong><span>本地待推送</span></div>
-                </div>
-                <div className="ed-action-row">
-                  <button type="button" className="ed-btn ed-btn-primary" disabled={remoteBusy} onClick={() => void runRemoteSync('both')}><FiRefreshCw size={14} className={remoteBusy ? 'ed-spin' : ''} />立即同步（推送并拉取）</button>
-                  <button type="button" className="ed-btn ed-btn-secondary" disabled={remoteBusy} onClick={() => void runRemoteSync('pull')}><FiDownload size={14} />从云端拉取</button>
-                </div>
-              </>
-            ) : (
-              <form
-                className="ed-remote-form"
-                onSubmit={(e) => { e.preventDefault(); if (!remoteBusy) void handleRemoteConnect(); }}
-              >
-                <div className="ed-segments ed-auth-switch" role="group" aria-label="登录或注册云端账号">
-                  <button type="button" aria-pressed={remoteAuthMode === 'login'} className={`ed-segment${remoteAuthMode === 'login' ? ' active' : ''}`} onClick={() => setRemoteAuthMode('login')}>账号登录</button>
-                  <button type="button" aria-pressed={remoteAuthMode === 'register'} className={`ed-segment${remoteAuthMode === 'register' ? ' active' : ''}`} onClick={() => setRemoteAuthMode('register')}>开放注册</button>
-                </div>
-                <div className="ed-field">
-                  <label htmlFor="ed-remote-url">远端服务器地址</label>
-                  <input id="ed-remote-url" value={remoteUrlInput} onChange={(e) => setRemoteUrlInput(e.target.value)} placeholder={DEFAULT_REMOTE_URL} />
-                </div>
-                {remoteAuthMode === 'register' && (
-                  <div className="ed-field">
-                    <label htmlFor="ed-remote-name">你的姓名</label>
-                    <input id="ed-remote-name" value={remoteNameInput} onChange={(e) => setRemoteNameInput(e.target.value)} placeholder="姓名或昵称，会用于个人空间名称" maxLength={50} />
-                  </div>
-                )}
-                <div className="ed-field-grid ed-remote-creds">
-                  <div className="ed-field">
-                    <label htmlFor="ed-remote-email">账号邮箱</label>
-                    <input id="ed-remote-email" type="email" value={remoteEmailInput} onChange={(e) => setRemoteEmailInput(e.target.value)} placeholder="name@company.com" autoComplete="username" />
-                  </div>
-                  <div className="ed-field">
-                    <label htmlFor="ed-remote-password">{remoteAuthMode === 'register' ? '设置密码（至少 8 位）' : '登录密码'}</label>
-                    <input id="ed-remote-password" type="password" value={remotePassword} onChange={(e) => setRemotePassword(e.target.value)} placeholder={remoteAuthMode === 'register' ? '至少 8 个字符' : '登录密码'} autoComplete={remoteAuthMode === 'register' ? 'new-password' : 'current-password'} />
-                  </div>
-                </div>
-                <div className="ed-action-row">
-                  <button
-                    type="submit"
-                    className="ed-btn ed-btn-primary"
-                    disabled={remoteBusy || !remoteEmailInput.trim() || !remotePassword || (remoteAuthMode === 'register' && (!remoteNameInput.trim() || remotePassword.length < 8))}
-                  >
-                    <FiCloud size={14} />{remoteBusy ? '正在连接并同步…' : remoteAuthMode === 'register' ? '注册并进入我的工作区' : '登录并同步我的空间'}
-                  </button>
-                  <span className="ed-action-hint">每个账号拥有独立工作区；也可被邀请加入团队工作区。</span>
-                </div>
-              </form>
-            )}
-          </div>
-
-          <div className="ed-surface">
-            <div className="ed-panel-head">
-              <div className="ed-ws-head-row">
-                <div>
-                  <h3 className="ed-h3">我的云端工作区</h3>
-                  <p className="ed-sub">{isRemoteConnected ? '个人空间互相隔离，团队工作区邀请成员后共享任务。' : '登录或注册账号后，这里会列出你的个人空间和加入的团队工作区。'}</p>
-                </div>
-                {isRemoteConnected && (
-                  <button type="button" className="ed-btn ed-btn-secondary ed-btn-sm" disabled={remoteBusy} onClick={() => setNewTeamWsOpen((v) => !v)}>
-                    新建团队工作区
-                  </button>
-                )}
-              </div>
-            </div>
-            {isRemoteConnected && newTeamWsOpen && (
-              <form className="ed-inline-invite" onSubmit={(e) => { e.preventDefault(); void handleCreateTeamWorkspace(); }}>
-                <input value={newTeamWsName} onChange={(e) => setNewTeamWsName(e.target.value)} placeholder="团队工作区名称，如：客户端研发组" maxLength={120} aria-label="新团队工作区名称" />
-                <button type="submit" className="ed-btn ed-btn-primary ed-btn-sm" disabled={remoteBusy || !newTeamWsName.trim()}>创建</button>
-              </form>
-            )}
-            {state.cloudWorkspaces.length === 0 ? (
-              <div className="ed-inline-empty">{isRemoteConnected ? '尚未获取到云端工作区，点击上方「从云端拉取」刷新。' : '尚未登录或注册云端账号。'}</div>
-            ) : (
-              <ul className="ed-ws-list">
-                {state.cloudWorkspaces.map((ws) => {
-                  const count = state.tasks.filter((t) => t.workspaceId === ws.id).length;
-                  const isCurrentLocal = localWorkspace?.id === ws.id;
+            {list.length === 0 ? <div className="ed-inline-empty">尚未加载模型列表，点击右上角加载。</div> : (
+              <div className="ed-model-list">
+                {list.map((model) => {
+                  const key = `${provider.id}/${model.id}`;
+                  const shared = !!state.sharedModels[key];
+                  const isCurrent = selectedModelId === model.id && selectedProviderId === provider.id;
                   return (
-                    <li key={ws.id} className="ed-ws-item-wrap">
-                      <div className="ed-ws-item">
-                        <span className="ed-ws-icon"><FiFolder size={16} /></span>
-                        <div className="ed-ws-info">
-                          <div className="ed-label-strong">
-                            {ws.name}
-                            <span className={`ed-local-tag${ws.isPersonal ? '' : ' team'}`}>{ws.isPersonal ? '个人空间' : '团队工作区'}</span>
-                            {isCurrentLocal && <span className="ed-local-tag">当前本地</span>}
-                          </div>
-                          <div className="ed-sub">{ws.role === 'owner' ? '由你创建' : `由 ${ws.owner} 创建`} · {relativeTime(ws.lastSyncedAt)}</div>
-                        </div>
-                        <div className="ed-ws-actions">
-                          <span className="ed-tab-count">{count} 项任务</span>
-                          {isRemoteConnected && !ws.isPersonal && (
-                            <button type="button" className="ed-btn ed-btn-secondary ed-btn-sm" onClick={() => { setInviteForWs(inviteForWs === ws.id ? null : ws.id); setInviteEmail(''); }}>邀请</button>
-                          )}
-                          <button type="button" className="ed-btn ed-btn-secondary ed-btn-sm" onClick={() => { setWorkspaceFilter(ws.id); setTab('tasks'); }}>查看任务</button>
-                        </div>
+                    <div key={key} className="ed-model-row">
+                      <div className="ed-model-info"><span className="ed-model-name">{model.name || model.id}</span><span className="ed-model-meta">{formatContext(model.contextWindow)}{shared && <span className="ed-shared-tag">本机共享标记</span>}</span></div>
+                      <div className="ed-model-actions">
+                        {isCurrent ? <span className="ed-current-badge">当前使用</span> : <button type="button" className="ed-btn ed-btn-ghost ed-btn-sm" onClick={() => { selectModel(model.id, provider.id); notify(`已切换到 ${model.name || model.id}`); }}>切换</button>}
+                        <button type="button" role="switch" aria-checked={shared} aria-label={`${model.name || model.id} 共享标记`} className={`ed-switch${shared ? ' on' : ''}`} onClick={() => setState((current) => toggleSharedModel(current, key))}><span /></button>
                       </div>
-                      {inviteForWs === ws.id && (
-                        <form className="ed-inline-invite" onSubmit={(e) => { e.preventDefault(); void handleSendInvite(ws.id); }}>
-                          <input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="输入对方邮箱（未注册也可先邀请）" aria-label={`邀请成员到 ${ws.name}`} required />
-                          <button type="submit" className="ed-btn ed-btn-primary ed-btn-sm" disabled={remoteBusy || !inviteEmail.trim()}>{remoteBusy ? '发送中…' : '发送邀请'}</button>
-                        </form>
-                      )}
-                    </li>
+                    </div>
                   );
                 })}
-              </ul>
+              </div>
             )}
           </div>
+        );
+      })}
+    </div>
+  );
 
-          <div className="ed-surface ed-connector-box">
-            <div className="ed-panel-head">
-              <div>
-                <h3 className="ed-h3">数据连接器</h3>
-                <p className="ed-sub">Teams 负责团队协作。Google Drive 和 GitHub 用于保存或恢复当前用户的工作台快照，凭据只保存在桌面端安全存储。</p>
-              </div>
-            </div>
-            <div className="ed-connector-grid">
-              <div className="ed-connector-card">
-                <div className="ed-connector-head">
-                  <div className="ed-connector-brand"><FiCloud size={16} /><strong>Google Drive</strong></div>
-                  <span className={`ed-conn-badge${driveConnectorStatus.state === 'connected' ? ' online' : ''}`}><i />{driveConnectorStatus.state === 'connected' ? '已连接' : driveConnectorStatus.state === 'configured' ? '待连接' : driveConnectorStatus.state === 'unavailable' ? '桌面端可用' : '未连接'}</span>
-                </div>
-                <p className="ed-sub">个人快照保存在 Google Drive 的 appDataFolder。该位置只对当前 Google 账号可见。</p>
-                {driveConnectorStatus.account && <div className="ed-connector-account">{driveConnectorStatus.account}</div>}
-                {driveConnectorStatus.detail && <div className="ed-connector-detail">{driveConnectorStatus.detail}</div>}
-                <div className="ed-action-row">
-                  {driveConnectorStatus.state === 'connected' ? (
-                    <>
-                      <button type="button" className="ed-btn ed-btn-primary ed-btn-sm" disabled={connectorBusy !== null} onClick={() => void runConnector('drive', 'push')}>{connectorBusy === 'drive' ? '处理中…' : '保存快照'}</button>
-                      <button type="button" className="ed-btn ed-btn-secondary ed-btn-sm" disabled={connectorBusy !== null} onClick={() => void runConnector('drive', 'pull')}>恢复快照</button>
-                      <button type="button" className="ed-btn ed-btn-ghost ed-btn-sm" disabled={connectorBusy !== null} onClick={() => void handleDriveDisconnect()}>断开</button>
-                    </>
-                  ) : <button type="button" className="ed-btn ed-btn-secondary ed-btn-sm" disabled={connectorBusy !== null || driveConnectorStatus.state === 'unavailable'} onClick={() => void handleDriveConnect()}>{connectorBusy === 'drive' ? '正在连接…' : '连接 Google Drive'}</button>}
-                </div>
-              </div>
+  const priorityFilterOptions = [
+    { value: 'all', label: '全部优先级' },
+    { value: '高', label: '高优先级' },
+    { value: '中', label: '中优先级' },
+    { value: '低', label: '低优先级' },
+  ];
 
-              <div className="ed-connector-card">
-                <div className="ed-connector-head">
-                  <div className="ed-connector-brand"><FiGithub size={16} /><strong>GitHub</strong></div>
-                  <span className={`ed-conn-badge${githubConnectorStatus.state === 'connected' ? ' online' : ''}`}><i />{githubConnectorStatus.state === 'connected' ? '已连接' : githubConnectorStatus.state === 'unavailable' ? '不可用' : '未连接'}</span>
-                </div>
-                <p className="ed-sub">快照写入私有仓库的单个 JSON 文件。每次保存使用 GitHub Contents API 的版本号，避免静默覆盖他人的更新。</p>
-                <div className="ed-field-grid ed-connector-fields">
-                  <div className="ed-field"><label htmlFor="ed-github-repo">仓库</label><input id="ed-github-repo" value={connectorSettings.github.repo} onChange={(e) => updateConnectorSettings({ ...connectorSettings, github: { ...connectorSettings.github, repo: e.target.value } })} placeholder="owner/repository" /></div>
-                  <div className="ed-field"><label htmlFor="ed-github-branch">分支（可选）</label><input id="ed-github-branch" value={connectorSettings.github.branch} onChange={(e) => updateConnectorSettings({ ...connectorSettings, github: { ...connectorSettings.github, branch: e.target.value } })} placeholder="默认分支" /></div>
-                </div>
-                <div className="ed-field"><label htmlFor="ed-github-path">快照文件路径</label><input id="ed-github-path" value={connectorSettings.github.path} onChange={(e) => updateConnectorSettings({ ...connectorSettings, github: { ...connectorSettings.github, path: e.target.value } })} placeholder={DEFAULT_GITHUB_PATH} /></div>
-                {githubConnectorStatus.account && <div className="ed-connector-account">@{githubConnectorStatus.account}</div>}
-                {githubConnectorStatus.detail && <div className="ed-connector-detail">{githubConnectorStatus.detail}</div>}
-                <div className="ed-action-row">
-                  {githubConnectorStatus.state !== 'connected' ? <button type="button" className="ed-btn ed-btn-secondary ed-btn-sm" disabled={connectorBusy !== null || githubConnectorStatus.state === 'unavailable'} onClick={async () => { try { await window.electronAPI.githubAccount.begin(); await refreshConnectorStatuses(); } catch (error) { notify(error instanceof Error ? error.message : 'GitHub 登录失败', true); } }}>{connectorBusy === 'github' ? '正在连接…' : '登录 GitHub'}</button> : (
-                    <>
-                      <button type="button" className="ed-btn ed-btn-primary ed-btn-sm" disabled={connectorBusy !== null || !connectorSettings.github.repo.trim()} onClick={() => void runConnector('github', 'push')}>{connectorBusy === 'github' ? '处理中…' : '保存到 GitHub'}</button>
-                      <button type="button" className="ed-btn ed-btn-secondary ed-btn-sm" disabled={connectorBusy !== null || !connectorSettings.github.repo.trim()} onClick={() => void runConnector('github', 'pull')}>恢复快照</button>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
+  const statusDotClass: Record<TaskStatus, string> = {
+    todo: 'bg-[#8A8178]',
+    doing: 'bg-[var(--confirm-blue)]',
+    review: 'bg-[var(--warning)]',
+    done: 'bg-[var(--success)]',
+  };
+  const priorityBadgeClass: Record<TaskPriority, string> = {
+    高: 'bg-[var(--error-bg)] text-[var(--error)]',
+    中: 'bg-[var(--warning-bg)] text-[var(--warning)]',
+    低: 'bg-muted text-muted-foreground',
+  };
+  const statusSelectOptions = STATUS_SEQUENCE.map((value) => ({ value, label: STATUS_LABEL[value] }));
 
-          <div className="ed-surface ed-sync-box">
-            <div className="ed-export-row">
-              <div>
-                <div className="ed-label-strong">{isRemoteConnected ? '离线导出 / 导入任务包' : '本机团队空间（未连接远端时的离线快照）'}</div>
-                <div className="ed-sub">{isRemoteConnected ? '也可以导出 JSON 任务包发给同事离线导入。' : `本地快照当前有 ${state.cloudTasks.length} 项任务，可离线推送到本机快照。`}</div>
-              </div>
-              <div className="ed-action-group">
-                {!isRemoteConnected && <button type="button" className="ed-btn ed-btn-secondary" onClick={() => handleSyncAction('push')}><FiUpload size={14} />推送本机快照</button>}
-                <button type="button" className="ed-btn ed-btn-secondary" onClick={handleExport}>导出任务包</button>
-                <button type="button" className="ed-btn ed-btn-secondary" onClick={() => fileInputRef.current?.click()}>导入任务包</button>
-                <input ref={fileInputRef} type="file" accept=".json,application/json" hidden onChange={(e) => void handleImportFile(e.target.files?.[0])} />
-              </div>
-            </div>
-          </div>
+  const tasksPane = (
+    <section className="flex h-full min-h-0 w-full flex-col overflow-hidden px-3 py-2 sm:px-4" aria-label="任务看板">
+      <div className="grid grid-cols-4 gap-2">
+        {STATUS_SEQUENCE.map((status) => {
+          const active = filter === status;
+          return (
+            <button
+              key={status}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setFilter(active ? 'all' : status)}
+              className={`flex w-full min-w-0 items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${active ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]' : 'border-border bg-card hover:bg-muted/60'}`}
+            >
+              <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-foreground">
+                <i className={`size-2.5 shrink-0 rounded-full ${statusDotClass[status]}`} />
+                <span className="truncate">{STATUS_LABEL[status]}</span>
+              </span>
+              <b className="shrink-0 text-[26px] leading-none font-semibold tracking-tight text-foreground tabular-nums" style={{ fontFamily: '"Songti SC", "STSong", "SimSun", serif' }}>{statusCounts[status]}</b>
+            </button>
+          );
+        })}
+      </div>
 
-          <div className="ed-two-col">
-            <div className="ed-surface">
-              <div className="ed-panel-head"><h3 className="ed-h3">最近动态</h3></div>
-              <ul className="ed-feed">
-                {state.activity.slice(0, 8).map((item) => (
-                  <li key={item.id} className="ed-feed-item">
-                    <span className="ed-feed-dot" aria-hidden="true" />
-                    <span className="ed-feed-text">{item.text}</span>
-                    <span className="ed-feed-time">{relativeTime(item.time)}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div className="ed-surface">
-              <div className="ed-panel-head"><h3 className="ed-h3">同步偏好</h3></div>
-              <div className="ed-pref-row">
-                <div>
-                  <div className="ed-label-strong">自动拉取团队进度</div>
-                  <p className="ed-sub">每 15 秒自动从{isRemoteConnected ? ' teams 云端 ' : '本机团队空间 '}拉取新工作区与任务更新。</p>
+      <div className="mt-2 rounded-lg border border-border bg-card px-3 py-2">
+        <Progress value={completionRate} className="w-full" aria-label="完成进度">
+          <ProgressLabel className="text-[12px] text-muted-foreground">完成进度</ProgressLabel>
+          <ProgressValue />
+        </Progress>
+      </div>
+
+      <div className="mt-2 mb-2 flex min-w-max items-center gap-1.5 overflow-x-auto pb-1">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <ToggleGroup
+            value={filter === 'mine' ? ['mine'] : filter === 'all' ? ['all'] : []}
+            onValueChange={(next) => { if (next[0]) setFilter(next[0] as TaskFilter); }}
+            spacing={0}
+            className="h-9 rounded-xl p-0.5"
+            aria-label="负责人筛选"
+          >
+            <ToggleGroupItem value="all" className="h-8 px-2.5 text-[12px]">全部</ToggleGroupItem>
+            <ToggleGroupItem value="mine" className="h-8 px-2.5 text-[12px]">我的</ToggleGroupItem>
+          </ToggleGroup>
+
+          <Button
+            type="button"
+            variant={filter === 'toReview' ? 'default' : 'outline'}
+            size="sm"
+            className="h-9 text-[12px]"
+            aria-pressed={filter === 'toReview'}
+            title="查看待我审核（组织者/管理员审核成员提交的任务）"
+            onClick={() => setFilter(filter === 'toReview' ? 'all' : 'toReview')}
+          >
+            <LucideShieldCheck data-icon="inline-start" />
+            待我审核{myPendingReviewCount > 0 ? ` (${myPendingReviewCount})` : ''}
+          </Button>
+
+          <InputGroup className="h-9 w-36">
+            <InputGroupAddon><LucideSearch className="size-3.5" /></InputGroupAddon>
+            <InputGroupInput value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索任务" aria-label="搜索任务" />
+          </InputGroup>
+
+          <Select items={priorityFilterOptions} value={priorityFilter} onValueChange={(value) => { if (typeof value === 'string') setPriorityFilter(value as 'all' | TaskPriority); }}>
+            <SelectTrigger size="sm" className="h-9 w-32 text-[12px] data-[size=sm]:text-[12px]" aria-label="优先级筛选"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {priorityFilterOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+
+          {activeGroup && workspaceFilter !== 'all' && workspaceFilter !== activeGroup.id && (
+            <Button type="button" variant="ghost" size="sm" onClick={() => setWorkspaceFilter(activeGroup.id)}>只看本群</Button>
+          )}
+        </div>
+
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <Popover open={workflowMenuOpen} onOpenChange={setWorkflowMenuOpen}>
+            <PopoverTrigger
+              render={<Button type="button" variant="outline" size="sm" className="text-[12px]" aria-label="自动流水线设置" title={describeTaskWorkflowFlow(workflow)} />}
+            >
+              <LucideWorkflow data-icon="inline-start" />
+              自动流水线
+              <LucideChevronDown data-icon="inline-end" className="size-3.5 text-muted-foreground" />
+            </PopoverTrigger>
+            <PopoverContent align="end" side="bottom" sideOffset={6} aria-label="自动流水线配置" className="w-[320px] gap-3 p-3">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <span className="text-[13px] font-semibold text-foreground">自动执行流水线</span>
+                <span className="text-[11px] text-muted-foreground">点击「执行」时生效</span>
+              </div>
+              <ol className="m-0 flex list-none flex-col gap-1 p-0">
+                <li>
+                  <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/60">
+                    <Checkbox checked={workflow.autoPull} onCheckedChange={(checked) => updateWorkflow({ autoPull: checked === true })} aria-label="执行前先拉取" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium text-foreground">先拉取最新</span>
+                      <span className="block text-[12px] text-muted-foreground">看板与 Git 分支；脏工作区自动跳过</span>
+                    </span>
+                  </label>
+                </li>
+                <li>
+                  <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/60">
+                    <Checkbox checked={workflow.createFolder} onCheckedChange={(checked) => updateWorkflow({ createFolder: checked === true })} aria-label="新建任务文件夹" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium text-foreground">新建任务文件夹</span>
+                      <span className="block text-[12px] text-muted-foreground">独立目录存放产出，附 TASK.md 说明</span>
+                    </span>
+                  </label>
+                </li>
+                <li className="flex items-center gap-2.5 rounded-lg bg-muted/60 px-2 py-1.5" aria-current="step">
+                  <span className="flex size-4 items-center justify-center rounded bg-card text-foreground"><LucidePlay className="size-2.5" /></span>
+                  <span className="min-w-0 flex-1 text-[13px] font-medium text-foreground">AI 执行</span>
+                  <span className="text-[11px] text-muted-foreground">固定步骤</span>
+                </li>
+                <li>
+                  <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/60">
+                    <Checkbox checked={workflow.autoCommit} onCheckedChange={(checked) => updateWorkflow({ autoCommit: checked === true })} aria-label="完成后自动提交" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium text-foreground">完成后自动提交</span>
+                      <span className="block text-[12px] text-muted-foreground">本地 commit，有远端时再推送</span>
+                    </span>
+                  </label>
+                </li>
+              </ol>
+              {workflow.createFolder && (
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-2.5 py-2">
+                  <label htmlFor="wf-folder-parent" className="shrink-0 text-[12px] text-muted-foreground">目录前缀</label>
+                  <Input
+                    id="wf-folder-parent"
+                    key={workflow.folderParent}
+                    defaultValue={workflow.folderParent}
+                    aria-label="任务文件夹父目录"
+                    className="h-7 w-32 px-2 text-[12px]"
+                    onBlur={(event) => { if (event.currentTarget.value !== workflow.folderParent) updateWorkflow({ folderParent: event.currentTarget.value }); }}
+                    onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+                  />
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={state.autoPull}
-                  aria-label="自动拉取团队进度"
-                  className={`ed-switch${state.autoPull ? ' on' : ''}`}
-                  onClick={() => setState((current) => setAutoPull(current, !current.autoPull))}
-                >
-                  <span />
-                </button>
+              )}
+              <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
+                <span className="min-w-0 truncate text-[11px] text-muted-foreground" title={describeTaskWorkflowFlow(workflow)}>
+                  {workflow.autoReview ? '完成后自动移至待审核' : '完成后保留当前列（不自动移列）'}
+                </span>
+                <Button type="button" variant="ghost" size="xs" className="shrink-0 text-[12px]" onClick={() => { setWorkflowMenuOpen(false); openAccountSettingsTab('sync'); }}>
+                  详细设置
+                  <LucideChevronRight data-icon="inline-end" />
+                </Button>
               </div>
-            </div>
-          </div>
-        </section>
-      )}
+            </PopoverContent>
+          </Popover>
+          <ToggleGroup value={[taskView]} onValueChange={(next) => { if (next[0]) setTaskView(next[0] as TaskView); }} spacing={0} className="h-9 rounded-xl p-0.5" aria-label="任务视图">
+            <ToggleGroupItem value="board" className="h-8 px-2.5 text-[12px]"><LayoutGrid className="size-3.5" />看板</ToggleGroupItem>
+            <ToggleGroupItem value="list" className="h-8 px-2.5 text-[12px]"><List className="size-3.5" />列表</ToggleGroupItem>
+          </ToggleGroup>
+          <Button type="button" size="sm" onClick={() => openCreateEditor()}>
+            <LucidePlus data-icon="inline-start" />
+            新建任务
+          </Button>
+        </div>
+      </div>
 
-      {tab === 'models' && (
-        <section aria-label="共享模型" className="ed-stack">
-          <div className="ed-section-head">
-            <div>
-              <h2 className="ed-h2">共享模型</h2>
-              <p className="ed-sub">选择团队共享使用的模型，密钥仍由本机模型配置安全管理。</p>
-            </div>
-            <button type="button" className="ed-btn ed-btn-secondary" onClick={toggleSettings}><FiSettings size={14} />模型与密钥设置</button>
-          </div>
-
-          {enabledProviders.length === 0 ? (
-            <div className="ed-surface ed-empty">
-              <FiCpu size={22} className="ed-empty-icon" />
-              <p className="ed-empty-title">还没有已启用的模型提供商</p>
-              <p className="ed-empty-desc">在模型设置中启用提供商并填写密钥后，可在这里统一管理共享范围。</p>
-              <button type="button" className="ed-btn ed-btn-primary" onClick={toggleSettings}>打开模型设置</button>
-            </div>
-          ) : enabledProviders.map((provider) => {
-            const list = (modelsByProvider.get(provider.id) || []).filter((m) => m.supportsText !== false);
+      {visibleRuns.length > 0 && (
+        <div aria-label="自动执行进度" className="mb-2 flex shrink-0 gap-2 overflow-x-auto pb-1">
+          {visibleRuns.map((run) => {
+            const running = RUNNING_STAGES.includes(run.stage);
+            const stageIdx = runStageIndex[run.stage];
+            const subline = run.warnings[0] || (run.folderPath ? run.folderPath.split(/[\\/]/).slice(-2).join('/') : run.commitSummary || run.detail);
             return (
-              <div key={provider.id} className="ed-surface">
-                <div className="ed-panel-head ed-provider-head">
-                  <div>
-                    <h3 className="ed-h3">{provider.name}</h3>
-                    <span className="ed-sub">{provider.type}{provider.baseUrl ? ` · ${provider.baseUrl}` : ''}</span>
-                  </div>
-                  {hasElectron && (
-                    <button type="button" className="ed-btn ed-btn-ghost" disabled={busyProvider === provider.id} onClick={() => void handleLoadProviderModels(provider.id)}>
-                      <FiRefreshCw size={13} className={busyProvider === provider.id ? 'ed-spin' : ''} />
-                      {list.length ? '刷新模型' : '加载模型'}
-                    </button>
-                  )}
+              <div key={run.taskId} className={`w-[272px] shrink-0 rounded-xl border p-2.5 ${run.stage === 'error' ? 'border-destructive/40 bg-destructive/5' : 'border-border bg-card'}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    {running && <Spinner className="size-3.5 shrink-0" />}
+                    <span className="truncate text-[12px] font-semibold text-foreground" title={run.title}>{run.title}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1">
+                    {run.conversationId && (
+                      <Button type="button" variant="ghost" size="xs" className="h-6 px-1.5 text-[11px]" onClick={() => { void useChatStore.getState().setActiveConversation(run.conversationId!); }}>对话</Button>
+                    )}
+                    {!running && (
+                      <Button type="button" variant="ghost" size="icon-xs" className="size-6" aria-label={`关闭 ${run.title} 的进度提示`} title="关闭提示（不会中断任务）" onClick={() => setActiveRuns((current) => { const next = { ...current }; delete next[run.taskId]; return next; })}>
+                        <LucideX className="size-3.5" />
+                      </Button>
+                    )}
+                  </span>
                 </div>
-                {list.length === 0 ? (
-                  <div className="ed-inline-empty">尚未加载模型列表{hasElectron ? '，点击右上角「加载模型」获取。' : '。'}</div>
-                ) : (
-                  <div className="ed-model-list">
-                    {list.map((model) => {
-                      const key = `${provider.id}/${model.id}`;
-                      const shared = !!state.sharedModels[key];
-                      const isCurrent = selectedModelId === model.id && selectedProviderId === provider.id;
-                      return (
-                        <div key={key} className="ed-model-row">
-                          <div className="ed-model-info">
-                            <span className="ed-model-name">{model.name || model.id}</span>
-                            <span className="ed-model-meta">
-                              {formatContext(model.contextWindow)}
-                              {shared && <span className="ed-shared-tag">团队共享</span>}
-                            </span>
-                          </div>
-                          <div className="ed-model-actions">
-                            {isCurrent ? <span className="ed-current-badge">当前使用</span> : (
-                              <button type="button" className="ed-btn ed-btn-ghost" onClick={() => { selectModel(model.id, provider.id); notify(`已切换到 ${model.name || model.id}`); }}>切换</button>
-                            )}
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={shared}
-                              aria-label={`${model.name || model.id} 团队共享`}
-                              className={`ed-switch${shared ? ' on' : ''}`}
-                              onClick={() => setState((current) => toggleSharedModel(current, key))}
-                            >
-                              <span />
-                            </button>
-                          </div>
-                        </div>
-                      );
+                <div className="mt-2 flex items-center gap-2">
+                  <div className="grid flex-1 grid-cols-4 gap-1" aria-hidden="true">
+                    {[0, 1, 2, 3].map((index) => {
+                      const filled = run.stage === 'done' || (stageIdx >= 0 && index <= stageIdx);
+                      return <span key={index} className={`h-1 rounded-full ${filled ? (run.stage === 'error' && index === 3 ? 'bg-destructive' : 'bg-[var(--accent)]') : 'bg-muted'}`} />;
                     })}
                   </div>
-                )}
+                  <span className={`shrink-0 text-[11px] tabular-nums ${run.stage === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}>{STAGE_LABEL[run.stage]}</span>
+                </div>
+                <p className={`mt-1.5 m-0 truncate text-[11px] ${run.warnings.length || run.stage === 'error' ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}`} title={run.detail}>{subline}</p>
               </div>
             );
           })}
-        </section>
+        </div>
       )}
 
-      {tab === 'team' && (
-        <section aria-label="团队与账号" className="ed-two-col ed-team-grid">
-          <div className="ed-surface ed-account-box">
-            <div className="ed-panel-head"><h3 className="ed-h3">我的账号</h3></div>
-            <div className="ed-account-body">
-              <div className="ed-profile-summary">
-                <Avatar name={profileDraft.name || selfName} color={memberColor(selfName, state.members)} />
-                <div>
-                  <div className="ed-label-strong">{profileDraft.name || selfName}</div>
-                  <div className="ed-sub">{profileDraft.role}</div>
+      {taskView === 'board' && (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-auto overflow-y-hidden pb-1">
+          <div className="grid min-h-0 min-w-[720px] flex-1 grid-cols-4 gap-1.5">
+            {STATUS_SEQUENCE.map((status) => {
+              const columnTasks = filteredTasks.filter((task) => task.status === status);
+              return (
+                <section
+                  key={status}
+                  aria-label={STATUS_LABEL[status]}
+                  onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; if (draggingTaskId) setDragOverStatus(status); }}
+                  onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOverStatus((current) => current === status ? null : current); }}
+                  onDrop={(event) => { event.preventDefault(); const id = event.dataTransfer.getData('text/task-id') || draggingTaskId; if (id) requestTaskStatus(id, status); setDraggingTaskId(null); setDragOverStatus(null); }}
+                  className={`flex min-h-0 min-w-0 flex-col rounded-lg bg-[var(--bg-1)] p-1.5 transition-shadow ${dragOverStatus === status ? 'ring-2 ring-[var(--accent)]' : ''}`}
+                >
+                  <header className="mb-1 flex items-center justify-between px-1 py-0.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <i className={`size-2 shrink-0 rounded-full ${statusDotClass[status]}`} />
+                      <h3 className="truncate text-[13px] font-semibold text-foreground">{STATUS_LABEL[status]}</h3>
+                      <span className="text-[12px] text-muted-foreground tabular-nums">{columnTasks.length}</span>
+                    </div>
+                    <Button type="button" variant="ghost" size="icon-xs" className="size-7" aria-label={`在${STATUS_LABEL[status]}列新建任务`} title="新建任务" onClick={() => openCreateEditor(status)}>
+                      <LucidePlus className="size-3.5" />
+                    </Button>
+                  </header>
+
+                  <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-0.5">
+                    {columnTasks.length === 0 ? (
+                      <Empty className="flex-1 py-8">
+                        <EmptyHeader><EmptyTitle className="text-[12px] font-normal text-muted-foreground">暂无任务</EmptyTitle></EmptyHeader>
+                        <EmptyContent>
+                          <Button type="button" variant="outline" size="sm" className="h-7 text-[12px]" onClick={() => openCreateEditor(status)}>添加任务</Button>
+                        </EmptyContent>
+                      </Empty>
+                    ) : columnTasks.map((task) => (
+                      <Card
+                        key={task.id}
+                        draggable
+                        onDragStart={(event) => { setDraggingTaskId(task.id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/task-id', task.id); }}
+                        onDragEnd={() => { setDraggingTaskId(null); setDragOverStatus(null); }}
+                        className={`cursor-grab gap-1.5 p-2.5 transition-shadow hover:shadow-sm active:cursor-grabbing ${draggingTaskId === task.id ? 'opacity-50' : ''}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge variant="secondary" className={`h-5 px-2 text-[11px] ${priorityBadgeClass[task.priority]}`}>{task.priority}</Badge>
+                          <Button type="button" variant="ghost" size="icon-xs" disabled={isTaskRunning(task.id)} className="size-7 text-muted-foreground hover:text-foreground" title={isTaskRunning(task.id) ? '自动流水线执行中' : '交给 AI 执行（自动拉取 → 建目录 → 执行 → 提交）'} aria-label={`执行 ${task.title}`} onClick={() => void executeTask(task)}>
+                            {isTaskRunning(task.id) ? <Spinner className="size-3.5" /> : <LucidePlay className="size-3" />}
+                          </Button>
+                        </div>
+                        <button type="button" onClick={() => openEditEditor(task)} className="block w-full text-left outline-none focus-visible:underline">
+                          <span className="line-clamp-2 text-[14px] font-semibold leading-snug text-foreground">{task.title}</span>
+                          <span className="mt-1 block line-clamp-1 text-[12px] leading-relaxed text-muted-foreground">{task.prompt}</span>
+                        </button>
+                        {task.status === 'review' && (
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-[var(--warning-bg)]/40 px-2 py-1.5 text-[11px] text-muted-foreground">
+                            <span>{isReviewerForTask(task) ? '待你审核' : '待组织者/管理员审核'}</span>
+                            {isReviewerForTask(task) && (
+                              <span className="flex items-center gap-1">
+                                <Button type="button" variant="outline" size="xs" className="h-6 px-2 text-[11px]" onClick={() => openEditEditor(task)}>审核</Button>
+                                <Button type="button" size="xs" className="h-6 px-2 text-[11px]" onClick={() => handleReviewDecision(task.id, true, '')}>通过</Button>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {task.status !== 'done' && task.status !== 'review' && task.reviewNote && (
+                          <p className="m-0 rounded-lg bg-[var(--warning-bg)]/40 px-2 py-1 text-[11px] leading-relaxed text-muted-foreground line-clamp-2">退回意见：{task.reviewNote}</p>
+                        )}
+                        {task.status === 'done' && task.reviewedBy && (
+                          <p className="m-0 text-[11px] text-muted-foreground line-clamp-1">审核人：{task.reviewedBy}{canEditTaskContent(task, workspaceOfTask(task), reviewerIdentity) ? ' · 可二次编辑' : ''}</p>
+                        )}
+                        <div className="mt-0.5 flex items-center justify-between gap-2 pt-1">
+                          <span className="flex min-w-0 items-center gap-2">
+                            <MemberAvatar name={task.assignee || selfName} size={22} />
+                            <span className="truncate text-[12px] font-medium text-foreground">{task.assignee || '未分配'}</span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-0.5">
+                            {canSkipReviewForTask(task, groups, taskViewer) && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                className="size-7 text-muted-foreground hover:text-foreground"
+                                title={task.assignee === selfName || (remote.userId && task.assigneeId === remote.userId) ? '管理员自己的任务免审核，直接移至已完成' : '免审核，直接移至已完成'}
+                                aria-label={`将 ${task.title} 直接移至已完成（免审核）`}
+                                onClick={() => requestTaskStatus(task.id, 'done')}
+                              >
+                                <LucideCheckCircle2 className="size-3.5" />
+                              </Button>
+                            )}
+                            {task.status !== 'done' && (
+                              <Button type="button" variant="ghost" size="icon-xs" className="size-7 text-muted-foreground hover:text-foreground" title={NEXT_STATUS[task.status] === 'review' ? '提交审核（移至待审核）' : `移至${STATUS_LABEL[NEXT_STATUS[task.status]]}`} aria-label={NEXT_STATUS[task.status] === 'review' ? `将 ${task.title} 提交审核` : `将 ${task.title} 移至下一阶段`} onClick={() => requestTaskStatus(task.id, NEXT_STATUS[task.status])}>
+                                <LucideArrowRight className="size-3.5" />
+                              </Button>
+                            )}
+                          </span>
+                        </div>
+                      </Card>
+                    ))}
+                  </div>
+
+                  <Button type="button" variant="ghost" className="mt-1 h-7 w-full justify-start text-[12px] text-muted-foreground hover:text-foreground" onClick={() => openCreateEditor(status)}>
+                    <LucidePlus className="size-3.5" data-icon="inline-start" />
+                    添加任务
+                  </Button>
+                </section>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {taskView === 'list' && (
+        <Card className="min-h-0 flex-1 overflow-y-auto">
+          {filteredTasks.length === 0 ? (
+            <Empty className="py-14">
+              <EmptyHeader>
+                <EmptyTitle>当前筛选下没有任务</EmptyTitle>
+                <EmptyDescription>调整筛选条件，或新建一条任务加入看板。</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button type="button" size="lg" onClick={() => openCreateEditor()}><LucidePlus data-icon="inline-start" />新建任务</Button>
+              </EmptyContent>
+            </Empty>
+          ) : filteredTasks.map((task) => (
+            <div key={task.id} className="flex flex-wrap items-center gap-4 border-b border-border px-5 py-4 last:border-b-0">
+              <button type="button" className="min-w-0 flex-1 text-left" onClick={() => openEditEditor(task)}>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-[16px] font-semibold text-foreground">{task.title}</span>
+                  <Badge variant="secondary" className={`h-6 px-2.5 text-[13px] ${priorityBadgeClass[task.priority]}`}>{task.priority}</Badge>
                 </div>
-              </div>
-              <div className="ed-field">
-                <label htmlFor="ed-profile-name">显示姓名</label>
-                <input id="ed-profile-name" value={profileDraft.name} onChange={(e) => setProfileDraft({ ...profileDraft, name: e.target.value })} />
-              </div>
-              <div className="ed-field">
-                <label htmlFor="ed-profile-email">邮箱（选填）</label>
-                <input id="ed-profile-email" type="email" placeholder="name@company.com" value={profileDraft.email} onChange={(e) => setProfileDraft({ ...profileDraft, email: e.target.value })} />
-              </div>
-              <div className="ed-field">
-                <label htmlFor="ed-profile-role">团队角色</label>
-                <select id="ed-profile-role" value={profileDraft.role} onChange={(e) => setProfileDraft({ ...profileDraft, role: e.target.value })}>
-                  <option value="工作区管理员">工作区管理员</option>
-                  <option value="项目负责人">项目负责人</option>
-                  <option value="开发成员">开发成员</option>
-                  <option value="设计成员">设计成员</option>
-                </select>
-              </div>
-              <div className="ed-editor-actions">
-                <button type="button" className="ed-btn ed-btn-primary" disabled={!profileDraft.name.trim()} onClick={() => { setState((current) => saveProfile(current, profileDraft)); notify('账号资料已保存'); }}>保存资料</button>
-              </div>
+                <p className="mt-1 line-clamp-1 text-[14px] text-muted-foreground">{task.prompt}</p>
+              </button>
+              <span className="flex items-center gap-2 text-[14px] font-medium">
+                <MemberAvatar name={task.assignee || selfName} size={28} />
+                {task.assignee || '未分配'}
+              </span>
+              <Select items={statusSelectOptions} value={task.status} onValueChange={(value) => { if (typeof value === 'string') requestTaskStatus(task.id, value as TaskStatus); }}>
+                <SelectTrigger size="sm" className="w-32" aria-label={`${task.title} 的状态`}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {statusSelectOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <Button type="button" variant="outline" size="sm" disabled={isTaskRunning(task.id)} onClick={() => void executeTask(task)}>
+                {isTaskRunning(task.id) ? <Spinner data-icon="inline-start" /> : null}
+                {isTaskRunning(task.id) ? '执行中' : '执行'}
+              </Button>
             </div>
+          ))}
+        </Card>
+      )}
+    </section>
+  );
+
+  const groupTabItems: Array<{ id: DashboardTab; label: string; meta?: number }> = activeGroup ? [
+    { id: 'chat', label: '群聊' },
+    { id: 'tasks', label: '看板', meta: groupTasks.filter((t) => t.status !== 'done').length },
+    { id: 'models', label: '共享模型', meta: activeSharedModels.length },
+    { id: 'skills', label: '共享 Skill', meta: activeSharedSkills.length },
+  ] : [];
+  const validTabValues: DashboardTab[] = activeGroup ? ['chat', 'tasks', 'models', 'skills'] : ['tasks'];
+
+  return (
+    <div className="org-workspace flex h-full min-h-0 w-full flex-col overflow-hidden bg-transparent text-foreground">
+      <div className="org-shell flex min-h-0 flex-1">
+        <aside className="org-rail flex w-[232px] shrink-0 flex-col border-r border-border bg-card" aria-label="组织群列表">
+          <div className="px-3 pt-4 pb-2">
+            <h1 className="text-[18px] font-semibold tracking-tight text-foreground">工作台</h1>
+            <Button type="button" size="default" className="mt-3 w-full rounded-lg" onClick={() => setCreateGroupOpen(true)} aria-expanded={createGroupOpen}>
+              <LucidePlus data-icon="inline-start" />
+              新建组织
+            </Button>
           </div>
 
-          <div className="ed-surface">
-            <div className="ed-panel-head"><h3 className="ed-h3">团队成员</h3><span className="ed-tab-count">{state.members.length}</span></div>
-            <form
-              className="ed-member-add"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!newMember.name.trim()) return;
-                setState((current) => addMember(current, newMember.name, newMember.role));
-                setNewMember({ name: '', role: '' });
-                notify('已添加团队成员');
-              }}
-            >
-              <input aria-label="新成员姓名" placeholder="姓名" value={newMember.name} onChange={(e) => setNewMember({ ...newMember, name: e.target.value })} />
-              <input aria-label="新成员职能" placeholder="职能" value={newMember.role} onChange={(e) => setNewMember({ ...newMember, role: e.target.value })} />
-              <button type="submit" className="ed-btn ed-btn-secondary" disabled={!newMember.name.trim()}><FiPlus size={14} />添加</button>
-            </form>
-            <ul className="ed-member-list">
-              {state.members.map((member) => {
-                const count = state.tasks.filter((t) => t.assignee === member.name).length;
-                const isSelf = member.name === selfName;
-                return (
-                  <li key={member.id} className="ed-member-item">
-                    <Avatar name={member.name} color={member.color} />
-                    <div className="ed-member-info">
-                      <div className="ed-label-strong">{member.name}{isSelf ? '（我）' : ''}</div>
-                      <div className="ed-sub">{member.role} · {count} 项任务</div>
-                    </div>
-                    {!isSelf && <button type="button" className="ed-icon-btn danger" aria-label={`移除成员 ${member.name}`} onClick={() => setState((current) => removeMember(current, member.id))}><FiTrash2 size={14} /></button>}
-                  </li>
-                );
-              })}
-            </ul>
+          <div className="px-3 pb-2">
+            <InputGroup>
+              <InputGroupAddon><LucideSearch className="size-4" /></InputGroupAddon>
+              <InputGroupInput value={groupSearch} onChange={(event) => setGroupSearch(event.target.value)} placeholder="搜索组织群" aria-label="搜索组织群" />
+              {groupSearch && (
+                <InputGroupAddon align="inline-end" className="pr-2">
+                  <button type="button" className="rounded-md p-1 text-muted-foreground hover:text-foreground" aria-label="清空组织搜索" onClick={() => setGroupSearch('')}>
+                    <LucideX className="size-4" />
+                  </button>
+                </InputGroupAddon>
+              )}
+            </InputGroup>
           </div>
-        </section>
+
+          <div className="org-group-list min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-1">
+            {filteredGroups.length === 0 ? (
+              <div className="px-3 py-8 text-center text-[14px] text-muted-foreground">
+                {groups.length ? '没有匹配的组织群' : '还没有组织群'}
+              </div>
+            ) : filteredGroups.map((group) => {
+              const groupMsgs = state.groupMessages[group.id] || [];
+              const lastMessage = groupMsgs[groupMsgs.length - 1];
+              const preview = lastMessage
+                ? `${lastMessage.kind === 'system' ? '' : `${lastMessage.senderName}：`}${lastMessage.body}`
+                : group.announcement || `${group.memberIds?.length || group.members?.length || 1} 位成员`;
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  onClick={() => handleGroupSelect(group.id)}
+                  className={`mb-1 flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${selectedGroupId === group.id ? 'bg-muted text-foreground' : 'text-foreground hover:bg-muted/60'}`}
+                >
+                  <GroupAvatar group={group} size={38} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-semibold leading-5">{group.name}</span>
+                    <span className="block truncate text-[11px] leading-4 text-muted-foreground">{preview}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+        </aside>
+
+        <main className="flex min-w-0 flex-1 flex-col bg-[var(--bg-0)]">
+          {activeGroup ? (
+            <header className="shrink-0 border-b border-border bg-card">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-3 pb-0.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <button type="button" onClick={() => setGroupDrawerOpen(true)} title="查看群资料" aria-label="查看群资料" className="shrink-0 rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring">
+                    <GroupAvatar group={activeGroup} size={38} />
+                  </button>
+                  <h2 className="truncate text-[18px] font-semibold tracking-tight text-foreground">{activeGroup.name}</h2>
+                </div>
+                <div className="flex items-center gap-2">
+                  {isRemoteConnected ? (
+                    <Button type="button" variant="outline" size="sm" disabled={remoteBusy} title={cloudProbeState === 'offline' ? '云端连接异常，点击重试同步' : '与云端同步最新进度'} onClick={() => void runRemoteSync('both')}>
+                      <LucideRefreshCw data-icon="inline-start" className={remoteBusy ? 'animate-spin' : ''} />
+                      同步
+                    </Button>
+                  ) : (
+                    <Button type="button" variant="outline" size="sm" onClick={() => openSettings('account')}>
+                      <FiCloud data-icon="inline-start" />
+                      连接云端
+                    </Button>
+                  )}
+                  <Button type="button" variant="outline" size="sm" onClick={() => setGroupDrawerOpen(true)}>
+                    <LucideUserPlus data-icon="inline-start" />
+                    邀请成员
+                  </Button>
+                  <Button type="button" variant="ghost" size="icon-sm" className="size-8" title="群聊信息" aria-label="打开群聊信息" onClick={() => setGroupDrawerOpen(true)}>
+                    <Settings2 className="size-4" />
+                  </Button>
+                </div>
+              </div>
+              <div className="px-5">
+                <Tabs value={validTabValues.includes(tab) ? tab : 'tasks'} onValueChange={(value) => { if (typeof value === 'string' && validTabValues.includes(value as DashboardTab)) setTab(value as DashboardTab); }}>
+                  <TabsList variant="line" aria-label="群功能切换" className="h-auto">
+                    {groupTabItems.map((item) => (
+                      <TabsTrigger key={item.id} value={item.id} className="text-[13px]">
+                        {item.label}
+                        {item.meta !== undefined && item.meta > 0 && <span className="text-[13px] font-normal text-muted-foreground tabular-nums">{item.meta}</span>}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
+              </div>
+            </header>
+          ) : (
+            <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-5 py-3">
+              <h2 className="text-[18px] font-semibold tracking-tight text-foreground">全部组织看板</h2>
+              {isRemoteConnected ? (
+                <Button type="button" variant="outline" size="sm" disabled={remoteBusy} onClick={() => void runRemoteSync('both')}>
+                  <LucideRefreshCw data-icon="inline-start" className={remoteBusy ? 'animate-spin' : ''} />
+                  同步
+                </Button>
+              ) : (
+                <Button type="button" variant="outline" size="sm" onClick={() => openSettings('account')}>
+                  <FiCloud data-icon="inline-start" />
+                  连接云端
+                </Button>
+              )}
+            </header>
+          )}
+
+          {notice && (
+            <div role="status" className={`flex shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-2 text-[12px] font-medium ${noticeIsError ? 'bg-[var(--error-bg)] text-[var(--error)]' : 'bg-[var(--accent-bg)] text-foreground'}`}>
+              <span>{notice}</span>
+              <button type="button" aria-label="关闭提示" className="rounded-md p-1 hover:bg-black/5" onClick={() => setNotice('')}><LucideX className="size-4" /></button>
+            </div>
+          )}
+
+          <div className={`flex min-h-0 flex-1 flex-col ${(tab === 'chat' && activeGroup) || tab === 'tasks' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
+            {tab === 'chat' && activeGroup && (
+              <GroupChatPanel
+                group={activeGroup}
+                messages={activeMessages}
+                members={activeGroupMembers}
+                sharedModels={activeSharedModels}
+                sharedSkills={activeSharedSkills}
+                selfId={remote.userId || 'local-self'}
+                selfName={selfName}
+                attachment={attachment}
+                onAttachmentChange={setAttachment}
+                onSend={handleSendGroupMessage}
+                onOpenTask={(taskId) => {
+                  const task = state.tasks.find((item) => item.id === taskId);
+                  if (task) { setWorkspaceFilter(task.workspaceId || activeGroup.id); openEditEditor(task); setTab('tasks'); }
+                  else notify('关联任务已不在本机看板中', true);
+                }}
+              />
+            )}
+
+            {tab === 'chat' && !activeGroup && (
+              <Empty className="flex-1 py-24">
+                <EmptyHeader>
+                  <EmptyTitle className="text-[20px]">选择一个组织群开始聊天</EmptyTitle>
+                  <EmptyDescription>新建组织群后，你将成为群主并可以共享模型与 Skill。</EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button type="button" size="lg" onClick={() => setCreateGroupOpen(true)}><LucidePlus data-icon="inline-start" />新建组织</Button>
+                </EmptyContent>
+              </Empty>
+            )}
+
+            {tab === 'tasks' && tasksPane}
+
+            {tab === 'models' && activeGroup && (
+              <div className="pb-6">
+                <GroupResourcesPanel
+                  kind="model"
+                  group={activeGroup}
+                  canManage={canManageActiveGroup}
+                  remoteConnected={isRemoteConnected}
+                  members={activeGroupMembers}
+                  models={activeSharedModels}
+                  skills={[]}
+                  installedSkillNames={installedSkills.map((item) => item.name)}
+                  busy={groupResourcesBusy}
+                  onSaveModel={saveGroupModel}
+                  onRemoveModel={removeGroupModel}
+                  onSaveSkill={saveGroupSkill}
+                  onRemoveSkill={removeGroupSkill}
+                  onInstallSkill={handleInstallGroupSkill}
+                  onUseInChat={handleUseResourceInChat}
+                  onOpenLocalModels={() => openSettings('providers')}
+                />
+                <details className="mx-auto w-full max-w-[1180px] px-6 pb-8">
+                  <summary className="cursor-pointer py-2 text-[14px] font-medium text-muted-foreground outline-none hover:text-foreground">查看本机模型库</summary>
+                  <div className="pt-3">{localModelsSection}</div>
+                </details>
+              </div>
+            )}
+
+            {tab === 'skills' && activeGroup && (
+              <GroupResourcesPanel
+                kind="skill"
+                group={activeGroup}
+                canManage={canManageActiveGroup}
+                remoteConnected={isRemoteConnected}
+                members={activeGroupMembers}
+                models={[]}
+                skills={activeSharedSkills}
+                installedSkillNames={installedSkills.map((item) => item.name)}
+                busy={groupResourcesBusy}
+                onSaveModel={saveGroupModel}
+                onRemoveModel={removeGroupModel}
+                onSaveSkill={saveGroupSkill}
+                onRemoveSkill={removeGroupSkill}
+                onInstallSkill={handleInstallGroupSkill}
+                onUseInChat={handleUseResourceInChat}
+                onOpenLocalModels={() => openSettings('providers')}
+              />
+            )}
+
+          </div>
+        </main>
+      </div>
+
+      <Sheet open={createGroupOpen} onOpenChange={(open) => { if (!creatingGroup) setCreateGroupOpen(open); }}>
+        <SheetContent side="right" className="w-full sm:max-w-[480px]">
+          <SheetHeader>
+            <SheetTitle>新建组织群聊</SheetTitle>
+          </SheetHeader>
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(event) => { event.preventDefault(); void handleCreateGroup(); }}
+          >
+            <div className="flex-1 px-6 py-6">
+              <FieldGroup>
+                <Field>
+                  <FieldLabel htmlFor="ed-new-group-name">组织群名称</FieldLabel>
+                  <Input id="ed-new-group-name" className="h-11 text-[15px]" autoFocus value={newGroup.name} onChange={(event) => setNewGroup({ ...newGroup, name: event.target.value })} placeholder="例如：产品研发协作群" maxLength={120} required />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="ed-new-group-ann">群公告（可选）</FieldLabel>
+                  <Textarea id="ed-new-group-ann" className="min-h-28 text-[14px]" rows={4} value={newGroup.announcement} onChange={(event) => setNewGroup({ ...newGroup, announcement: event.target.value })} placeholder="本群协作目标或约定" maxLength={500} />
+                </Field>
+              </FieldGroup>
+            </div>
+            <SheetFooter>
+              <Button type="button" variant="outline" size="lg" onClick={() => setCreateGroupOpen(false)}>取消</Button>
+              <Button type="submit" size="lg" disabled={!newGroup.name.trim() || creatingGroup}>
+                {creatingGroup && <Spinner data-icon="inline-start" />}
+                创建组织群
+              </Button>
+            </SheetFooter>
+          </form>
+        </SheetContent>
+      </Sheet>
+
+      {activeGroup && (
+        <GroupSettingsDrawer
+          open={groupDrawerOpen}
+          group={activeGroup}
+          modelCount={activeSharedModels.length}
+          skillCount={activeSharedSkills.length}
+          taskCount={groupTasks.length}
+          remoteConnected={isRemoteConnected}
+          canManage={canManageActiveGroup}
+          isOwner={isOwnerActiveGroup}
+          busy={remoteBusy}
+          onClose={() => setGroupDrawerOpen(false)}
+          onSaveProfile={handleSaveGroupProfile}
+          onInvite={handleGroupInvite}
+          onRemoveMember={handleGroupRemoveMember}
+          onChangeRole={handleGroupChangeRole}
+          onOpenTab={(nextTab) => { setGroupDrawerOpen(false); setTab(nextTab); }}
+        />
+      )}
+
+      {editorOpen && (
+        <TaskEditorDrawer
+          key={`${editingId || 'new'}-${editorInitialStatus}-${editorWorkspaceId}`}
+          open={editorOpen}
+          task={editingTask}
+          initialStatus={editorInitialStatus}
+          defaultWorkspaceId={editorWorkspaceId}
+          groups={groups}
+          localWorkspace={localWorkspace ? { id: localWorkspace.id, name: localWorkspace.name } : null}
+          assignees={activeGroup ? activeGroupMembers.map((member) => member.name) : state.members.map((member) => member.name)}
+          functionSuggestions={functionSuggestions}
+          selfName={selfName}
+          workflow={state.taskWorkflow}
+          rootPath={rootPath}
+          remoteConnected={isRemoteConnected}
+          remoteMembers={activeGroup ? activeGroupMembers : remoteMembers}
+          noteDraft={editingTask ? (noteDrafts[editingTask.id] || '') : ''}
+          onNoteDraftChange={(value) => { if (editingTask) setNoteDrafts((current) => ({ ...current, [editingTask.id]: value })); }}
+          onClose={() => { setEditorOpen(false); setEditingId(null); }}
+          onSubmit={handleSaveTask}
+          canReview={editingTask
+            ? isReviewerForTask(editingTask)
+            : isTaskReviewer({ workspaceId: editorWorkspaceId }, editorWorkspaceId ? state.cloudWorkspaces.find((ws) => ws.id === editorWorkspaceId) : undefined, reviewerIdentity)}
+          canEditContent={editingTask ? canEditTaskContent(editingTask, workspaceOfTask(editingTask), reviewerIdentity) : true}
+          onSubmitReview={(taskId) => { handleSubmitTaskReview(taskId); setEditorOpen(false); setEditingId(null); }}
+          onReviewDecision={handleReviewDecision}
+          onAddNote={(taskId) => { const target = state.tasks.find((item) => item.id === taskId); if (target) void handleAddTaskNote(target); }}
+          canSkipReview={editingTask ? canSkipReviewForTask(editingTask, groups, taskViewer) : false}
+          {...(isRemoteConnected && editingTask && canManageTaskWorkspace(editingTask, groups, taskViewer) ? {
+            onAssign: async (taskId: string, assigneeId: string, prompt: string, status?: TaskStatus) => {
+              try {
+                await assignRemoteTask(remote, taskId, assigneeId, prompt, status ? { status } : {});
+                await runRemoteSync('pull', undefined, { silent: true });
+                notify(status === 'review' ? '任务已指派并移至待审核' : status === 'done' ? '任务已指派并直接完成（免审核）' : '任务已指派给群成员');
+              } catch (error) {
+                notify(error instanceof Error ? error.message : '指派失败', true);
+                throw error;
+              }
+            },
+            onClaim: async (taskId: string) => {
+              try {
+                await claimRemoteTask(remote, taskId);
+                await runRemoteSync('pull', undefined, { silent: true });
+                notify('已领取这项任务');
+              } catch (error) {
+                notify(error instanceof Error ? error.message : '领取失败', true);
+              }
+            },
+          } : {})}
+          onExecute={(task) => void executeTask(task)}
+        />
       )}
     </div>
   );

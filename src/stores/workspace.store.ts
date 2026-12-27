@@ -47,6 +47,8 @@ export interface ContextFile {
   size?: number;
   /** Number of non-hidden top-level entries for a folder card. */
   entryCount?: number;
+  /** Dragged-in attachment consumed by the next sent/queued turn rather than pinned context. */
+  turnScoped?: boolean;
 }
 
 const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'avif'];
@@ -94,6 +96,15 @@ const emptyWorkspace: WorkspaceSnapshot = {
 };
 
 let workspaceVersion = 0;
+
+/**
+ * Monotonic token for operations that replace the mounted workspace. Consumers
+ * that prepare asynchronous conversation data can use it to discard a result
+ * after an explicit folder/worktree navigation wins the race.
+ */
+export function getWorkspaceVersion(): number {
+  return workspaceVersion;
+}
 
 interface WorkspaceStore extends ProjectConfig {
   rootPath: string | null;
@@ -706,7 +717,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
 
   addContextFileEntry: (file) => {
-    set((s) => s.contextFiles.some((item) => item.path === file.path) ? s : { contextFiles: [...s.contextFiles, file] });
+    // Re-dropping a path upgrades an existing pinned card to a dragged, turn-scoped one.
+    set((s) => s.contextFiles.some((item) => item.path === file.path)
+      ? { contextFiles: s.contextFiles.map((item) => item.path === file.path ? { ...item, ...file } : item) }
+      : { contextFiles: [...s.contextFiles, file] });
   },
 
   // Attach an image pasted straight into the chat input. There's no file on

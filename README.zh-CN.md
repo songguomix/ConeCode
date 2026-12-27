@@ -241,7 +241,7 @@ Dream 是运行在 Memory 2.0 之上的**只读离线回看层**：
 
 | 插件 | 功能说明 |
 |---|---|
-| **GitHub 同步** | 保存多套仓库预设，支持通过免费的 [GitHub CLI](https://cli.github.com/) 浏览器登录或填写 PAT；支持新建分支、选择本地分支与远程目标一键推送；与 **GitHub Release 发布** 及 **Issue/PR 回复助手** 共用凭据（回复助手在本地起草、人工确认后发布；如需 7×24 Webhook 自动值守，可部署仓库内的自托管服务 [`github-reply-bot/`](github-reply-bot/README.md)） |
+| **GitHub 同步** | 保存多套仓库预设，支持通过免费的 [GitHub CLI](https://cli.github.com/) 浏览器登录或填写 PAT；支持新建分支、一键推送与 GitHub Release 发布；内置 **自动 Bot** 页签，可在插件内直接开启自动检查 PR（CI Checks / 合并冲突）、自动拉取 Issue 任务（手动执行或自动交给后台 Agent）与自动回复，无需单独部署 webhook 服务；另保留人工确认后发布的 **回复助手** |
 | **性能巡检** | 按规则巡检应用自身性能缺陷，只出诊断报告、不自动改代码 |
 | **安全审查** | 按规则审查代码安全漏洞，支持全仓扫描或仅审查本次变更文件 |
 | **TODO 扫描** | 全仓扫描 `TODO`/`FIXME` 注释并按陈旧程度排序 |

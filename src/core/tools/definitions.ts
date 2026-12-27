@@ -71,6 +71,31 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
     promptExample: '{"action":"plugin_call","id":"aegis-search","operation":"scan","args":{"urls":["https://example.com"]}}',
   },
   {
+    name: 'credential_list',
+    description:
+      'List user-saved credentials (accounts, passwords metadata, server IPs, ports, URLs, notes) that the user authorized for AI access under Settings → Passwords. ' +
+      'Never returns passwords themselves — call credential_get with an entry id when you need to log in or authenticate.',
+    parameters: {
+      type: 'object',
+      properties: { query: str('Optional filter by name, server IP/host, username, URL or notes') },
+    },
+    promptExample: '{"action": "credential_list", "query": "production server"}',
+  },
+  {
+    name: 'credential_get',
+    description:
+      'Retrieve a user-saved credential (username, password, server IP, port, login URL) that the user authorized for AI access. ' +
+      'Pass "id" from credential_list, or a specific "query". Use only for the user\'s authorized task and never echo the password in your final reply.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: str('Exact credential id from credential_list'),
+        query: str('Optional search query if id is unknown; if several entries match, returns candidates to pick from'),
+      },
+    },
+    promptExample: '{"action": "credential_get", "id": "credential-id"}',
+  },
+  {
     name: 'read_file',
     description: 'Read text from a local file. For PNG, JPEG, WebP or GIF, the image itself is returned for visual inspection. Use an absolute path.',
     parameters: {
@@ -669,7 +694,7 @@ export const MUTATING_TOOLS = new Set(BUILTIN_TOOLS.filter((tl) => tl.mutating).
 
 /** Exact Plan Mode allowlist, shared by schema filtering and the executor gate. */
 export const PLAN_MODE_TOOLS = new Set([
-  'plugin_list',
+  'plugin_list', 'credential_list',
   'read_file', 'view_image', 'list_dir', 'search', 'glob', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'background_status', 'git_status', 'git_diff',
   'web_fetch', 'web_search', 'use_skill', 'spawn_agent', 'generate_image', 'auto_screenshot', 'memory_search',
 ]);

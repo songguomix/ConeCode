@@ -34,10 +34,9 @@ interface StorageLike {
 }
 
 export const ENTERPRISE_CONNECTOR_KEY = 'conecode.enterprise.connectors.v1';
-export const DEFAULT_GITHUB_PATH = '.agibase/conecode-enterprise.json';
 export const DEFAULT_CONNECTOR_SETTINGS: EnterpriseConnectorSettings = {
   googleDrive: { enabled: false },
-  github: { enabled: false, repo: '', path: DEFAULT_GITHUB_PATH, branch: '' },
+  github: { enabled: false, repo: '', path: '', branch: '' },
 };
 
 function storage(): StorageLike | null {
@@ -152,35 +151,16 @@ export async function pullGoogleDriveSnapshot(email: string): Promise<Enterprise
   return raw ? parseEnterpriseSnapshot(raw) : null;
 }
 
-function githubBridge() { return typeof window !== 'undefined' ? window.electronAPI?.enterprise : undefined; }
-
-export async function getGithubConnectorStatus(repo?: string): Promise<ConnectorStatus> {
-  const bridge = githubBridge();
-  if (!bridge?.githubStatus) return { state: 'unavailable', detail: '当前运行环境没有 GitHub 数据连接器' };
+export async function getGithubConnectorStatus(): Promise<ConnectorStatus> {
+  if (typeof window === 'undefined' || !window.electronAPI?.githubAccount) {
+    return { state: 'unavailable', detail: 'GitHub CLI 连接只在 ConeCode 桌面端可用' };
+  }
   try {
-    const status = await bridge.githubStatus(repo);
-    if (status.state === 'signed-in') return { state: 'connected', account: status.login, detail: repo ? `将写入 ${repo}` : '已连接 GitHub，等待设置仓库' };
-    if (status.state === 'error') return { state: 'error', detail: 'GitHub 账号状态读取失败' };
+    const status = await window.electronAPI.githubAccount.status();
+    if (status.state === 'signed-in') return { state: 'connected', account: status.login, detail: '已连接本机 GitHub CLI，代码只推送到当前工作区的 origin' };
+    if (status.state === 'error') return { state: 'error', detail: 'GitHub CLI 账号状态读取失败' };
     if (status.state === 'unavailable') return { state: 'unavailable', detail: '未找到 GitHub CLI' };
     return { state: 'signed-out', detail: '请先登录 GitHub 账号' };
   } catch (error) { return { state: 'error', detail: error instanceof Error ? error.message : '无法读取 GitHub 状态' }; }
-}
-
-export async function pushGithubSnapshot(settings: EnterpriseConnectorSettings['github'], snapshot: EnterpriseConnectorSnapshot): Promise<{ url?: string }> {
-  const bridge = githubBridge();
-  if (!bridge?.githubPush) throw new Error('当前运行环境没有 GitHub 数据连接器');
-  if (!settings.repo.trim()) throw new Error('请先填写 GitHub owner/repository');
-  const result = await bridge.githubPush({ repo: settings.repo.trim(), path: settings.path.trim() || DEFAULT_GITHUB_PATH, branch: settings.branch.trim() || undefined, content: serializeEnterpriseSnapshot(snapshot), message: `Update ConeCode enterprise snapshot (${new Date(snapshot.savedAt).toISOString()})` });
-  if (!result.ok) throw new Error(result.error || 'GitHub 快照写入失败');
-  return { url: result.url };
-}
-
-export async function pullGithubSnapshot(settings: EnterpriseConnectorSettings['github']): Promise<EnterpriseConnectorSnapshot | null> {
-  const bridge = githubBridge();
-  if (!bridge?.githubPull) throw new Error('当前运行环境没有 GitHub 数据连接器');
-  if (!settings.repo.trim()) throw new Error('请先填写 GitHub owner/repository');
-  const result = await bridge.githubPull({ repo: settings.repo.trim(), path: settings.path.trim() || DEFAULT_GITHUB_PATH, branch: settings.branch.trim() || undefined });
-  if (!result.ok) { if (result.error?.includes('不存在')) return null; throw new Error(result.error || 'GitHub 快照读取失败'); }
-  return result.content ? parseEnterpriseSnapshot(result.content) : null;
 }
 

@@ -10,6 +10,7 @@ import {
   type MemoryEntry,
 } from '../core/memory/memory';
 import { usePromptStore } from './prompt.store';
+import { cachedSystemMessage, stablePromptCacheKey } from '../core/providers/promptCache';
 
 // How many messages of the exchange to show the extractor. Enough to see a
 // correction and its context, small enough to stay cheap.
@@ -128,8 +129,9 @@ export const useMemoryStore = create<MemoryStore>((set, get) => ({
         // transcript's streaming view.
         silent: true,
         maxTokens: 600,
+        conversationId: stablePromptCacheKey('memory-learn', projectPath ?? '', modelId),
         messages: [
-          { role: 'system', content: usePromptStore.getState().getPrompt('memory_extract') },
+          cachedSystemMessage(usePromptStore.getState().getPrompt('memory_extract')),
           {
             role: 'user',
             content: `Existing memory (do not repeat these):\n${known || '(empty)'}\n\n---\nRecent exchange:\n${transcript}`,

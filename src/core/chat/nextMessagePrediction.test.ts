@@ -64,6 +64,8 @@ describe('next-message prediction context', () => {
     expect(params.messages.at(-1).role).toBe('user');
     expect(params.messages.at(-1).content).toContain('Predict the single next message');
     expect(params.messages.at(-1).content).toContain('the language the user writes in');
+    expect(params.messages.at(-2).cacheControl).toEqual({ type: 'ephemeral' });
+    expect(params.messages.at(-1).cacheControl).toBeUndefined();
     expect(params.messages.some((item: any) => item.content === 'discarded pre-summary context')).toBe(false);
     expect(params.messages.some((item: any) => item.content === 'Check shared context too')).toBe(true);
     expect(params.messages.some((item: any) => item.content === 'Sharing it now.')).toBe(true);

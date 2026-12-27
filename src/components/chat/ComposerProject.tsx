@@ -60,7 +60,7 @@ export default function ComposerProject({ draft }: { draft: string }) {
           </select>
         </label>
       </div>
-      {creating && <ProjectDialog onClose={() => setCreating(false)} onCreated={openProject} />}
+      {creating && <ProjectDialog onClose={() => setCreating(false)} onCreated={(paths) => openProject(paths[0])} />}
     </>
   );
 }

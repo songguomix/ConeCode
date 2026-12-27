@@ -88,6 +88,7 @@ interface UIStore {
   workProjectPaths: string[];
   settingsOpen: boolean;
   settingsPluginId?: string;
+  settingsSection?: string;
   modelSelectorOpen: boolean;
   terminalOpen: boolean;
   changedFilesOpen: boolean;
@@ -112,6 +113,7 @@ interface UIStore {
   toggleSidebar: () => void;
   toggleFileTree: () => void;
   toggleSettings: () => void;
+  openSettings: (section?: string) => void;
   toggleModelSelector: () => void;
   closeModelSelector: () => void;
   toggleTerminal: () => void;
@@ -191,7 +193,8 @@ export const useUIStore = create<UIStore>((set) => ({
     try { localStorage.setItem(FILE_TREE_OPEN_KEY, next ? '1' : '0'); } catch {}
     return { fileTreeOpen: next };
   }),
-  toggleSettings: () => set((s) => ({ settingsOpen: !s.settingsOpen, settingsPluginId: undefined })),
+  toggleSettings: () => set((s) => ({ settingsOpen: !s.settingsOpen, settingsPluginId: undefined, settingsSection: undefined })),
+  openSettings: (section) => set({ settingsOpen: true, settingsPluginId: undefined, settingsSection: section }),
   toggleModelSelector: () => set((s) => ({ modelSelectorOpen: !s.modelSelectorOpen })),
   closeModelSelector: () => set({ modelSelectorOpen: false }),
   toggleTerminal: () => set((s) => ({ terminalOpen: !s.terminalOpen })),

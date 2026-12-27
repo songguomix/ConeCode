@@ -299,38 +299,19 @@ describe('RSI live execution evidence', () => {
     expect(currentRsi().status).toBe('completed');
   });
 
-  it('uses the newly selected GPT model and enabled constraints to resume a pending visual review', async () => {
-    const persist = window.electronAPI.message.create;
-    vi.spyOn(window.electronAPI.message, 'create').mockImplementation(async (message) => {
-      if (message.toolCallId === 'review_capture') {
-        useModelStore.setState({ models: new Map([['p1', [{ ...model, supportsVision: false }]]]) });
-      }
-      return persist(message);
-    });
+  it('captures and sends screenshot pixels without checking model vision capability', async () => {
+    useModelStore.setState({ models: new Map([['p1', [{ ...model, supportsVision: false }]]]) });
     responses = [
       toolResponse('exec', { command: 'npm test' }),
       toolResponse('auto_screenshot', { target: 'window' }, 'review_capture'),
+      textResponse('I inspected the captured result.'),
     ];
     await execute();
-    expect(streamCalls).toHaveLength(2);
-    expect(currentRsi().runs[0]).toMatchObject({ status: 'stopped', result: expect.stringContaining('vision-capable') });
-
-    const gpt = await pickGptForRsi();
-    responses = [textResponse('I inspected the captured result.')];
-    await useChatStore.getState().continueGeneration(conversationId, gpt);
 
     expect(streamCalls).toHaveLength(3);
-    const resumed = streamCalls[2];
-    expect(resumed).toMatchObject({ providerId: gpt.providerId, modelId: gpt.id });
-    expect(resumed.messages).toContainEqual(expect.objectContaining({
-      role: 'system', content: expect.stringContaining('GPT_MODEL_DETECTED'),
-    }));
-    expect(resumed.messages).toContainEqual(expect.objectContaining({
-      role: 'system', content: expect.stringContaining('RSI+RL MODE IS ACTIVE'),
-    }));
-    expect(JSON.stringify(resumed.messages)).toContain(png);
-    expect(execRun).toHaveBeenCalledTimes(1);
     expect(capture).toHaveBeenCalledTimes(1);
+    expect(useChatStore.getState().messages.find((message) => message.toolCallId === 'review_capture')?.images).toEqual([png]);
+    expect(JSON.stringify(streamCalls[2].messages)).toContain(png);
     expect(currentRsi().status).toBe('completed');
   });
 
@@ -391,20 +372,18 @@ describe('RSI live execution evidence', () => {
     expect(streamCalls.some((call) => JSON.stringify(call.messages).includes(png))).toBe(false);
   });
 
-  it.each(['disabled', 'permission', 'invalid image', 'wrong preview', 'text-only model'])('keeps final screenshot verification blocked for %s', async (scenario) => {
+  it.each(['disabled', 'permission', 'invalid image', 'wrong preview'])('keeps final screenshot verification blocked for %s', async (scenario) => {
     if (scenario === 'disabled') usePluginStore.setState({ disabled: ['auto-screenshot'] });
     if (scenario === 'permission') capture.mockResolvedValue({ ok: false, error: 'Capture denied', needsPermission: 'screenRecording' });
     if (scenario === 'invalid image') capture.mockResolvedValue({ ok: true, width: 1, height: 1, target: 'window', dataUrl: 'data:image/png;base64,broken' });
     if (scenario === 'wrong preview') useAutoScreenshotStore.getState().setConfig({ defaultTarget: 'preview' });
-    if (scenario === 'text-only model') useModelStore.setState({ models: new Map([['p1', [{ ...model, supportsVision: false }]]]) });
     responses = [toolResponse('exec', { command: 'npm test' }), toolResponse('auto_screenshot', {})];
     await execute();
     const run = currentRsi().runs[0];
     expect(run.status).toBe('stopped');
     expect(run.result).toMatch(/screenshot/i);
     if (scenario === 'permission') expect(run.result).toContain('screenRecording');
-    if (scenario === 'text-only model') expect(run.result).toContain('vision-capable');
-    expect(capture).toHaveBeenCalledTimes(scenario === 'disabled' || scenario === 'text-only model' ? 0 : 1);
+    expect(capture).toHaveBeenCalledTimes(scenario === 'disabled' ? 0 : 1);
     expect(transcripts[conversationId].filter((message) => message.images?.length)).toEqual([]);
   });
 

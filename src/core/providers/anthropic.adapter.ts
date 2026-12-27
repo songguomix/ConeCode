@@ -153,9 +153,10 @@ export class AnthropicAdapter extends BaseAdapter {
       ...(system.length ? { system } : {}),
       messages,
       temperature: params.temperature ?? 0.7,
-      // With an explicit history marker, caching the tail would both spend an
-      // extra breakpoint and store runtime observations that won't be replayed.
-      ...(!hasHistoryBreakpoint && { cache_control: { type: 'ephemeral' } }),
+      // With any explicit marker (including a stable system-only breakpoint),
+      // caching the tail would spend an extra breakpoint and store volatile
+      // observations or one-off transcripts that won't be replayed.
+      ...(!hasHistoryBreakpoint && !system.some((block: any) => block.cache_control) && { cache_control: { type: 'ephemeral' } }),
     };
 
     if (budget > 0) {

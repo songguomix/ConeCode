@@ -12,6 +12,7 @@ import {
 } from '../core/memory/v2';
 import { useModelStore } from './model.store';
 import { completeDream } from '../core/memory/v2/dream/completion';
+import { cachedSystemMessage, stablePromptCacheKey } from '../core/providers/promptCache';
 import {
   loadWikiContext,
   loadWikiIndex,
@@ -201,8 +202,9 @@ async function llm(req: MemoryExtractionRequest): Promise<string> {
     modelId: model.id,
     silent: true,
     maxTokens: 900,
+    conversationId: stablePromptCacheKey('memory-v2-extract', req.system),
     messages: [
-      { role: 'system', content: req.system },
+      cachedSystemMessage(req.system),
       { role: 'user', content: req.reference, cacheControl: { type: 'ephemeral' } },
       { role: 'user', content: req.user },
     ],
@@ -239,8 +241,9 @@ function dreamLlm(
     modelId: model.id,
     silent: true,
     maxTokens,
+    conversationId: stablePromptCacheKey('dream', system),
     messages: [
-      { role: 'system', content: system },
+      cachedSystemMessage(system),
       { role: 'user', content: user },
     ],
   }));

@@ -74,6 +74,32 @@ async function account(action: 'begin' | 'cancel' | 'logout' | 'status', ctx: Co
   return { state: status.state, login: status.login, error: status.error };
 }
 
+function botConfigArgs(a: Args): Partial<import('./githubBot.store').GithubBotConfig> {
+  const out: Partial<import('./githubBot.store').GithubBotConfig> = {};
+  if (a.repo !== undefined) out.repo = repo(a.repo);
+  if (a.intervalSec !== undefined) out.intervalSec = integer(a.intervalSec, 20, 86400);
+  if (a.prLimit !== undefined) out.prLimit = integer(a.prLimit, 1, 30);
+  if (a.taskLimit !== undefined) out.taskLimit = integer(a.taskLimit, 1, 50);
+  for (const key of ['autoCheckPrs', 'autoPullTasks', 'autoReply', 'replyIncludeIssues', 'replyUseAi', 'taskIncludePrs', 'taskAutoRun'] as const) {
+    if (a[key] !== undefined) out[key] = flag(a[key]);
+  }
+  if (a.replyLanguage !== undefined) out.replyLanguage = choice(a.replyLanguage, ['auto', 'zh', 'en'] as const);
+  if (a.taskLabels !== undefined) {
+    const labels = typeof a.taskLabels === 'string'
+      ? a.taskLabels.split(/[,，、]/).map((s) => s.trim()).filter(Boolean)
+      : Array.isArray(a.taskLabels) && a.taskLabels.every((s) => typeof s === 'string')
+        ? a.taskLabels
+        : null;
+    if (!labels) throw new Error('Expected taskLabels as a comma-separated string or string[].');
+    out.taskLabels = labels;
+  }
+  if (a.taskAssignee !== undefined) {
+    if (typeof a.taskAssignee !== 'string') throw new Error('Expected taskAssignee to be a GitHub login string.');
+    out.taskAssignee = a.taskAssignee;
+  }
+  return out;
+}
+
 const github: Operations = {
   status: { params: '', run: async (_, ctx) => {
     const { repos, repo, tokenSet } = useMarketStore.getState();
@@ -165,6 +191,54 @@ const github: Operations = {
     const { useGithubFollowStore } = await import('./githubFollow.store');
     const { config, running, checking, lastCheckAt, lastError, stats, logs } = useGithubFollowStore.getState();
     return { config, running, checking, lastCheckAt, lastError, stats, recentLogs: logs.slice(0, 10) };
+  } },
+  bot_status: { params: '', run: async () => {
+    const { useGithubBotStore } = await import('./githubBot.store');
+    const { useGithubFollowStore } = await import('./githubFollow.store');
+    const s = useGithubBotStore.getState();
+    return {
+      config: s.config, running: s.running, checking: s.checking,
+      lastCheckAt: s.lastCheckAt, prCheckedAt: s.prCheckedAt, lastPullAt: s.lastPullAt,
+      lastError: s.lastError, prError: s.prError, taskError: s.taskError,
+      stats: s.stats, replyStats: useGithubFollowStore.getState().stats,
+      prChecks: s.prChecks.slice(0, 20),
+      tasks: s.tasks.slice(0, 30).map(({ body, ...task }) => task),
+      recentLogs: s.logs.slice(0, 10),
+    };
+  } },
+  bot_start: { params: 'repo?, intervalSec? (min 20), autoCheckPrs?, autoPullTasks?, autoReply? (posts comments automatically; default stays current/false), replyIncludeIssues?, replyUseAi?, replyLanguage?:auto|zh|en, taskLabels? (comma-separated or string[]), taskAssignee?, taskIncludePrs?, taskAutoRun? (launch pulled tasks as background agents), prLimit?, taskLimit? — starts the unified Bot and runs one cycle immediately, no popups', run: async (a) => {
+    const { useGithubBotStore } = await import('./githubBot.store');
+    const summary = await useGithubBotStore.getState().start(botConfigArgs(a));
+    const s = useGithubBotStore.getState();
+    return { running: s.running, config: s.config, summary: summary.text };
+  } },
+  bot_stop: { params: '', run: async () => {
+    const { useGithubBotStore } = await import('./githubBot.store');
+    useGithubBotStore.getState().stop();
+    return { running: false };
+  } },
+  bot_run_once: { params: '', run: async () => {
+    const { useGithubBotStore } = await import('./githubBot.store');
+    const summary = await useGithubBotStore.getState().runOnce();
+    return { ok: summary.ok, message: summary.text, summary: summary.text };
+  } },
+  check_prs: { params: 'repo? (checks open PR CI check-runs and merge conflicts now, without posting)', run: async (a) => {
+    const { useGithubBotStore } = await import('./githubBot.store');
+    if (a.repo !== undefined) useGithubBotStore.getState().setConfig({ repo: repo(a.repo) });
+    return useGithubBotStore.getState().runPrChecks();
+  } },
+  pull_tasks: { params: 'repo?, labels? (string[] or comma string, match ANY label), assignee?, includePrs?, limit? — pulls open GitHub tasks into the Bot queue now', run: async (a) => {
+    const { useGithubBotStore } = await import('./githubBot.store');
+    const patch = botConfigArgs({
+      ...(a.repo !== undefined ? { repo: a.repo } : {}),
+      ...(a.labels !== undefined ? { taskLabels: a.labels } : {}),
+      ...(a.assignee !== undefined ? { taskAssignee: a.assignee } : {}),
+      ...(a.includePrs !== undefined ? { taskIncludePrs: a.includePrs } : {}),
+      ...(a.limit !== undefined ? { taskLimit: a.limit } : {}),
+    });
+    if (Object.keys(patch).length) useGithubBotStore.getState().setConfig(patch);
+    const result = await useGithubBotStore.getState().pullTasksNow();
+    return { ...result, message: result.message || `Pulled ${result.pulled} tasks (${result.added} new, ${result.launched} launched).` };
   } },
 };
 

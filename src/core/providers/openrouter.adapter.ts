@@ -58,7 +58,8 @@ export class OpenRouterAdapter extends OpenAIAdapter {
       // OpenRouter's Chat Completions tool-result shape doesn't accept an
       // Anthropic block marker. When present, use the last eligible history
       // block above instead of caching the volatile context at the very end.
-      if (boundary === -1 || toolContinuation) body.cache_control = { type: 'ephemeral' };
+      const hasSystemBreakpoint = params.messages.some((message) => message.role === 'system' && !!message.cacheControl);
+      if ((boundary === -1 && !hasSystemBreakpoint) || toolContinuation) body.cache_control = { type: 'ephemeral' };
     }
     return body;
   }

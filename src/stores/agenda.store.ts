@@ -16,6 +16,7 @@ import { useWorkspaceStore } from './workspace.store';
 import { useChatStore } from './chat.store';
 import { useCodeChangesStore } from './codeChanges.store';
 import { usePromptStore } from './prompt.store';
+import { cachedSystemMessage, stablePromptCacheKey } from '../core/providers/promptCache';
 
 // Suggestions are cached per project so reopening the app shows yesterday's
 // proposals instantly instead of spending tokens again. Kept in localStorage:
@@ -200,19 +201,17 @@ export const useAgendaStore = create<AgendaStore>((set, get) => ({
         // Silent: this must not appear in the transcript's streaming view.
         silent: true,
         maxTokens,
+        conversationId: stablePromptCacheKey('agenda-suggest', rootPath, providerId, modelId, currentLocale),
         messages: [
-          {
-            role: 'system',
-            content: usePromptStore.getState().getPrompt('suggest') + (
-              currentLocale === 'zh'
-                ? '\n- IMPORTANT: Output the title, rationale, and prompt in Simplified Chinese (简体中文).'
-                : currentLocale === 'zhHant'
-                ? '\n- IMPORTANT: Output the title, rationale, and prompt in Traditional Chinese (繁體中文).'
-                : currentLocale === 'ja'
-                ? '\n- IMPORTANT: Output the title, rationale, and prompt in Japanese (日本語).'
-                : '\n- IMPORTANT: Output the title, rationale, and prompt in English.'
-            ),
-          },
+          cachedSystemMessage(usePromptStore.getState().getPrompt('suggest') + (
+            currentLocale === 'zh'
+              ? '\n- IMPORTANT: Output the title, rationale, and prompt in Simplified Chinese (简体中文).'
+              : currentLocale === 'zhHant'
+              ? '\n- IMPORTANT: Output the title, rationale, and prompt in Traditional Chinese (繁體中文).'
+              : currentLocale === 'ja'
+              ? '\n- IMPORTANT: Output the title, rationale, and prompt in Japanese (日本語).'
+              : '\n- IMPORTANT: Output the title, rationale, and prompt in English.'
+          )),
           { role: 'user', content: buildScanBriefing(scan) },
         ],
       });

@@ -3,10 +3,15 @@ import type { Conversation, Message } from './chat.types';
 import type { SubAgentRun } from './subAgent.types';
 import type { ProviderConfig } from './provider.types';
 import type {
-  GithubAccountStatus, GithubBranches, GithubCreateBranchOptions, GithubLocalBranches,
+  GithubAccountStatus, GithubBranches, GithubCommitLocalOptions, GithubCommitLocalResult,
+  GithubCreateBranchOptions, GithubLocalBranches, GithubPullOptions,
   GithubPushOptions, GithubRemoteOptions,
 } from './github.types';
 import type {
+  PrCheckListResult,
+  PrCheckRequest,
+  PullTasksRequest,
+  PullTasksResult,
   ReplyContextRequest,
   ReplyContextResult,
   ReplyListRequest,
@@ -213,9 +218,6 @@ export interface ElectronAPI {
   };
   enterprise?: {
     remoteRequest: (payload: { url: string; method?: 'GET' | 'POST'; token?: string; body?: unknown }) => Promise<{ ok: boolean; status: number; data?: unknown; error?: string }>;
-    githubStatus?: (repo?: string) => Promise<{ state: import('./github.types').GithubAccountStatus['state']; login?: string; repo?: string }>;
-    githubPull?: (options: { repo: string; path: string; branch?: string }) => Promise<{ ok: boolean; error?: string; content?: string; sha?: string; url?: string; branch?: string }>;
-    githubPush?: (options: { repo: string; path: string; branch?: string; content: string; message?: string; sha?: string }) => Promise<{ ok: boolean; error?: string; sha?: string; url?: string; branch?: string }>;
     onBeforeClose?: (callback: () => void) => () => void;
     autoSaveComplete?: () => void;
   };
@@ -275,6 +277,13 @@ export interface ElectronAPI {
     get: () => Promise<any>;
     update: (data: any) => Promise<any>;
   };
+  /** Saved credentials vault (Settings → Passwords). Optional for non-Electron runtimes. */
+  credentials?: import('../core/credentials/credentialTool').CredentialToolClient & {
+    list: () => Promise<{ items: import('../../electron/credentialVault').CredentialSummary[]; encrypted: boolean }>;
+    get: (id: string) => Promise<import('../../electron/credentialVault').CredentialEntry | null>;
+    save: (input: import('../../electron/credentialVault').CredentialInput) => Promise<{ ok: true; item: import('../../electron/credentialVault').CredentialSummary } | { ok: false; error: string }>;
+    remove: (id: string) => Promise<{ ok: boolean }>;
+  };
   favorite: {
     list: () => Promise<string[]>;
     toggle: (modelId: string) => Promise<string[]>;
@@ -295,7 +304,7 @@ export interface ElectronAPI {
     saveFile: (defaultPath?: string) => Promise<string | null>;
   };
   fs: {
-    readFile: (filePath: string) => Promise<string | null>;
+    readFile: (filePath: string, maxBytes?: number) => Promise<string | null>;
     readFileBase64: (filePath: string) => Promise<string | null>;
     writeFile: (filePath: string, content: string, options?: { expected?: string; exclusive?: boolean }) => Promise<boolean>;
     writeFileBase64: (filePath: string, base64: string) => Promise<boolean>;
@@ -323,6 +332,15 @@ export interface ElectronAPI {
     getAppMetrics: () => Promise<AppMetricsSnapshot>;
     getVersion: () => Promise<string>;
   };
+  account: {
+    beginAuth: () => Promise<{ ok: boolean; token?: string; user?: { id: string; email: string; name: string; role?: string }; error?: string }>;
+    getToken: () => Promise<string>;
+    setToken: (token: string) => Promise<boolean>;
+    clearToken: () => Promise<boolean>;
+    getE2EPassphrase?: () => Promise<string>;
+    setE2EPassphrase?: (passphrase: string) => Promise<boolean>;
+    clearE2EPassphrase?: () => Promise<boolean>;
+  };
   /** Self-update: metadata from agibase, installer fetched by Chromium. */
   update: {
     check: () => Promise<import('../core/updates/updateClient').UpdateCheckResult>;
@@ -340,7 +358,11 @@ export interface ElectronAPI {
     localBranches: (cwd: string) => Promise<GithubLocalBranches>;
     remoteBranches: (opts: GithubRemoteOptions) => Promise<GithubBranches>;
     createBranch: (opts: GithubCreateBranchOptions) => Promise<{ ok: boolean; message: string }>;
+    commitLocal: (opts: GithubCommitLocalOptions) =>
+      Promise<GithubCommitLocalResult>;
     pushProject: (opts: GithubPushOptions) =>
+      Promise<{ ok: boolean; message: string }>;
+    pullProject: (opts: GithubPullOptions) =>
       Promise<{ ok: boolean; message: string }>;
     review: (cwd: string, options: {
       scope: 'uncommitted' | 'base' | 'commit';
@@ -353,11 +375,13 @@ export interface ElectronAPI {
     cancel: () => Promise<GithubAccountStatus>;
     logout: () => Promise<GithubAccountStatus>;
   };
-  /** GitHub plugin: manual reply assistant for open issues and pull requests. */
+  /** GitHub plugin: reply assistant plus built-in Bot PR checks and task pull. */
   githubReply: {
     list: (options: ReplyListRequest) => Promise<ReplyListResult>;
     context: (options: ReplyContextRequest) => Promise<ReplyContextResult>;
     post: (options: ReplyPostRequest) => Promise<ReplyPostResult>;
+    checkPrs: (options: PrCheckRequest) => Promise<PrCheckListResult>;
+    pullTasks: (options: PullTasksRequest) => Promise<PullTasksResult>;
   };
   worktree: {
     list: (cwd: string) => Promise<{ ok: boolean; mainPath?: string; currentPath?: string; managedRoot?: string; worktrees: GitWorktree[]; error?: string }>;

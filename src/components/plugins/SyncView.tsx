@@ -1,6 +1,6 @@
-import GithubAccountPanel from './GithubAccountPanel';
 import GithubReleaseView from './GithubReleaseView';
 import ReplyAssistantView from './ReplyAssistantView';
+import GithubBotPanel from './GithubBotPanel';
 import { useEffect, useState } from 'react';
 import { FiGitBranch, FiRefreshCw, FiUpload } from 'react-icons/fi';
 import { useMarketStore } from '../../stores/market.store';
@@ -103,7 +103,7 @@ export default function SyncView() {
   const [repoDraft, setRepoDraft] = useState('');
   const [repoError, setRepoError] = useState(false);
   const [askedHint, setAskedHint] = useState<string | null>(null);
-  const [tab, setTab] = useState<'push' | 'reply'>('push');
+  const [tab, setTab] = useState<'push' | 'bot' | 'reply'>('push');
   const repoOptions = repo && !repos.includes(repo) ? [repo, ...repos] : repos;
 
   useEffect(() => { void refresh(); }, [refresh, rootPath]);
@@ -157,22 +157,29 @@ export default function SyncView() {
         {repoError && <p role="alert" className="text-xs text-[var(--error)]">{t('githubRepoInvalid')}</p>}
       </div>
 
-      <GithubAccountPanel />
+      <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-2)] px-3 py-2 text-xs">
+        <span className="min-w-0 text-[var(--text-secondary)]">{t('githubAccountSettingsHint')}</span>
+        <button type="button" onClick={() => useUIStore.getState().openSettings('account')} className={buttonClass}>
+          {t('githubOpenAccountSettings')}
+        </button>
+      </div>
 
       <div role="tablist" aria-label={t('githubPluginSections')}
         className="mb-2 flex gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg-2)] p-0.5">
-        {(['push', 'reply'] as const).map((value) => (
+        {(['push', 'bot', 'reply'] as const).map((value) => (
           <button key={value} role="tab" aria-selected={tab === value} onClick={() => setTab(value)}
             className={'flex-1 cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ' + (
               tab === value ? 'bg-[var(--bg-4)] text-[var(--text-primary)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
             )}>
-            {t(value === 'push' ? 'replyTabPush' : 'replyTabReply')}
+            {t(value === 'push' ? 'replyTabPush' : value === 'bot' ? 'replyTabBot' : 'replyTabReply')}
           </button>
         ))}
       </div>
 
       {tab === 'reply' ? (
         <ReplyAssistantView onConfigureRepo={() => setTab('push')} />
+      ) : tab === 'bot' ? (
+        <GithubBotPanel />
       ) : (
         <>
           <div className="mb-2 flex min-w-0 items-start justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-2)] px-3 py-2">

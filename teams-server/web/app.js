@@ -2,56 +2,61 @@
   'use strict';
 
   const LS_SESSION = 'conecode.teams.web.session.v1';
-  const LS_VIEW = 'conecode.teams.viewMode';
   const LS_THEME = 'conecode.teams.theme';
-
-  const STATUS_ORDER = ['todo', 'doing', 'review', 'done'];
-  const STATUS_LABEL = { todo: '待开始', doing: '进行中', review: '待审核', done: '已完成' };
-  const PRIORITIES = ['高', '中', '低'];
+  const CODE_COOLDOWN_MS = 60_000;
+  const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
 
   const ICONS = {
-    plus: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
-    search: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
-    sync: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-15.5 6M3 12a9 9 0 0 1 15.5-6"/><path d="M18 3v5h5M6 21v-5H1"/></svg>',
-    grid: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg>',
-    user: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 8 0 0 1 16 0v1"/></svg>',
-    users: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M15 21v-1a6 6 0 0 0-12 0v1"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-1a6 6 0 0 0-4-5.65M16 3.35a4 4 0 0 1 0 7.3"/></svg>',
-    list: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>',
-    board: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="5" height="16" rx="1.2"/><rect x="10" y="4" width="5" height="11" rx="1.2"/><rect x="17" y="4" width="4" height="14" rx="1.2"/></svg>',
-    edit: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
-    trash: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>',
-    close: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>',
-    menu: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
-    logout: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>',
-    sun: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
-    mail: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3 7 9 6 9-6"/></svg>',
-    shield: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6Z"/><path d="m9 12 2 2 4-4"/></svg>',
-    desktop: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
+    sun: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>',
+    moon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg>',
+    eye: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
+    eyeOff: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 3 18 18M10.6 5.7A9.8 9.8 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17.4 17.4 0 0 1-3 3.9M6.4 6.4C3.9 8.3 2.5 12 2.5 12S6 18.5 12 18.5a9.7 9.7 0 0 0 4.1-.9M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>',
+    desktop: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 20h8M12 17v3"/></svg>',
+    mail: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7 8.5 6 8.5-6"/></svg>',
+    lock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10" width="15" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2"/></svg>',
+    user: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1.5A5.5 5.5 0 0 1 10.5 13h3a5.5 5.5 0 0 1 5.5 5.5V20"/></svg>',
+    shield: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.7 3.1 7.9 7.5 9.5 4.4-1.6 7.5-4.8 7.5-9.5V6L12 3Z"/><path d="m8.8 12 2.1 2.1 4.4-4.4"/></svg>',
+    sync: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v4h-4M4 17v-4h4"/><path d="M6.1 9a6.5 6.5 0 0 1 11.1-2L20 11M4 13l2.8 4a6.5 6.5 0 0 0 11.1-2"/></svg>',
+    users: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1.5A5.5 5.5 0 0 1 8.5 13h1A5.5 5.5 0 0 1 15 18.5V20M16 5.5a3 3 0 0 1 0 5.5M18 13.5a4.5 4.5 0 0 1 3 4V20"/></svg>',
+    back: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg>',
+    checkCircle: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>',
+    alertCircle: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg>',
+    info: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
+    settings: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19.4 15 .1.1-1.5 2.6-.2-.1a2 2 0 0 0-2.8.7l-.1.2h-3l-.1-.2a2 2 0 0 0-2.8-.7l-.2.1-1.5-2.6.1-.1a2 2 0 0 0 0-3l-.1-.1 1.5-2.6.2.1a2 2 0 0 0 2.8-.7l.1-.2h3l.1.2a2 2 0 0 0 2.8.7l.2-.1 1.5 2.6-.1.1a2 2 0 0 0 0 3Z"/></svg>',
   };
 
   const state = {
     token: '',
     user: null,
-    workspaces: [],
-    tasks: [],
-    lastSyncAt: 0,
-    syncing: false,
-    activeWsId: 'all',
-    statusFilter: 'all',
-    query: '',
-    viewMode: safeGet(LS_VIEW) || 'list',
-    theme: safeGet(LS_THEME) || 'light',
-    mobileNavOpen: false,
+    theme: safeGet(LS_THEME) === 'dark' ? 'dark' : 'light',
+    serviceOnline: true,
     authMode: 'login',
+    loginMethod: 'password',
     authBusy: false,
+    authCodeSent: false,
+    authCodeSentAt: 0,
+    authCode: '',
+    authChallengeToken: '',
+    authPasswordSetup: false,
+    authEmail: '',
+    authName: '',
+    authAccountId: '',
     authError: '',
     authInfo: '',
-    serviceOnline: true,
+    authorizing: false,
+    authorizeError: '',
+    oauthProviders: { google: false, github: false },
+    settingsLoading: false,
+    settingsError: '',
+    settingsInfo: '',
   };
 
   const appEl = document.getElementById('app');
-  const modalRoot = document.getElementById('modal-root');
   const toastRoot = document.getElementById('toast-root');
+  let cooldownTimer = null;
+  let desktopAuthTimer = null;
+  let desktopPreflightInFlight = false;
+  let authRequestSeq = 0;
 
   function safeGet(key) {
     try { return window.localStorage.getItem(key); } catch { return null; }
@@ -74,7 +79,7 @@
   function loadSavedSession() {
     try {
       const raw = JSON.parse(safeGet(LS_SESSION) || 'null');
-      if (raw && typeof raw.token === 'string') {
+      if (raw && typeof raw.token === 'string' && raw.token) {
         state.token = raw.token;
         state.user = raw.user || null;
       }
@@ -97,32 +102,8 @@
     return text.slice(0, 2).toUpperCase();
   }
 
-  function avatarHtml(name) {
-    return `<span class="avatar">${esc(initials(name))}</span>`;
-  }
-
-  function relTime(ts) {
-    if (!ts) return '—';
-    const diff = Math.max(0, Date.now() - ts);
-    if (diff < 60_000) return '刚刚';
-    if (diff < 3600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-    if (diff < 86400_000) return `${Math.floor(diff / 3600_000)} 小时前`;
-    if (diff < 7 * 86400_000) return `${Math.floor(diff / 86400_000)} 天前`;
-    const d = new Date(ts);
-    return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')}`;
-  }
-
-  function prioHtml(priority) {
-    const cls = priority === '高' ? 'prio-high' : priority === '中' ? 'prio-mid' : 'prio-low';
-    return `<span class="ed-pill ${cls}">${esc(priority || '中')}</span>`;
-  }
-
-  function statusSelectHtml(task) {
-    const opts = STATUS_ORDER.map((s) => `<option value="${s}"${task.status === s ? ' selected' : ''}>${STATUS_LABEL[s]}</option>`).join('');
-    return `<select class="status-select st-${esc(task.status)}" data-status-task="${esc(task.id)}" aria-label="任务状态">${opts}</select>`;
-  }
-
   function toast(message, isError = false) {
+    if (!message) return;
     const el = document.createElement('div');
     el.className = isError ? 'toast error' : 'toast';
     el.setAttribute('role', isError ? 'alert' : 'status');
@@ -137,995 +118,843 @@
     if (state.token) headers.Authorization = `Bearer ${state.token}`;
     let res;
     try {
-      res = await fetch(path, { method, headers, credentials: 'same-origin', body: body !== undefined ? JSON.stringify(body) : undefined });
+      res = await fetch(path, {
+        method,
+        headers,
+        credentials: 'same-origin',
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
     } catch {
       state.serviceOnline = false;
+      updateChrome();
       throw new Error('无法连接到服务器，请检查网络后重试');
     }
     const text = await res.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch { throw new Error(`服务器响应异常（HTTP ${res.status}）`); }
-    if (res.ok) state.serviceOnline = true;
-    if (res.status === 401 && !path.startsWith('/api/auth/login') && !path.startsWith('/api/auth/register')) {
-      const hadSession = Boolean(state.token);
+    if (res.ok) { state.serviceOnline = true; updateChrome(); }
+    if (res.status === 401 && state.token) {
       saveSession('', null);
-      state.workspaces = [];
-      state.tasks = [];
-      closeModal();
-      if (hadSession) state.authError = '登录已过期，请重新登录';
-      renderAuth();
+      stopCooldownTicker();
+      clearDesktopTimer();
+      state.authCodeSent = false;
+      state.authCode = '';
+      state.authChallengeToken = '';
+      state.authBusy = false;
+      state.authInfo = '';
+      state.authError = '登录已过期，请重新验证邮箱';
+      renderAuth('auth-email');
     }
     return { ok: res.ok, status: res.status, data };
   }
 
-  // ---------- Auth ----------
-  function brandMarkHtml(large = false) {
-    return `<img src="/app-icon.png" alt="" class="${large ? 'app-icon-lg' : 'app-icon'}" />`;
+  function updateChrome() {
+    const pill = document.getElementById('service-pill');
+    if (pill) {
+      const cls = state.serviceOnline ? 'online' : 'offline';
+      pill.className = `service-pill ${cls}`;
+      pill.innerHTML = `<i class="status-dot" aria-hidden="true"></i><span>${state.serviceOnline ? '服务正常' : '服务连接异常'}</span>`;
+    }
+    const themeBtn = document.getElementById('theme-toggle');
+    if (themeBtn) {
+      const dark = state.theme === 'dark';
+      themeBtn.innerHTML = dark ? ICONS.sun : ICONS.moon;
+      themeBtn.setAttribute('aria-label', dark ? '切换到浅色模式' : '切换到深色模式');
+      themeBtn.title = dark ? '切换到浅色模式' : '切换到深色模式';
+    }
   }
 
-  function renderAuth() {
+  function mountFrame() {
     applyTheme();
-    const isReg = state.authMode === 'register';
     appEl.innerHTML = `
-      <div class="auth-page">
-        <div class="auth-topbar">
-          <button type="button" class="icon-btn" data-action="toggle-theme" aria-label="切换深浅色主题" title="切换主题">${ICONS.sun}</button>
-        </div>
-        <div class="auth-center">
-          <div class="auth-brand-block">
-            ${brandMarkHtml(true)}
-            <div class="auth-brand-line">
-              <span class="auth-brand-name serif-brand">ConeCode</span>
-              <span class="tag-soft">团队工作区</span>
+      <div class="account-page">
+        <header class="topbar">
+          <div class="topbar-brand"><img src="/app-icon.png" alt="" class="app-icon" /><span>ConeCode 账号</span></div>
+          <div class="topbar-actions">
+            <div class="service-pill" id="service-pill" role="status"><i class="status-dot" aria-hidden="true"></i><span>正在检查服务</span></div>
+            <button type="button" class="icon-btn" id="theme-toggle" data-action="toggle-theme" aria-label="切换深浅色主题"></button>
+          </div>
+        </header>
+        <main class="page-main">
+          <div class="login-layout">
+            <div class="login-shell">
+              <aside class="auth-aside" aria-label="产品介绍">
+                <div>
+                  <div class="aside-logo"><img src="/app-icon.png" alt="" /></div>
+                  <h2>连接你的团队，<br />继续创造。</h2>
+                  <p class="aside-lead">一个账号，同步你的工作空间、团队任务与桌面端配置。</p>
+                </div>
+                <ul class="aside-features">
+                  <li>${ICONS.sync}<div><strong>工作区实时同步</strong><span>任务与协作数据在设备间保持一致</span></div></li>
+                  <li>${ICONS.users}<div><strong>团队共同协作</strong><span>成员、分工与共享模型统一管理</span></div></li>
+                  <li>${ICONS.shield}<div><strong>安全的桌面授权</strong><span>标准 PKCE 校验，保护每一次连接</span></div></li>
+                </ul>
+                <div class="aside-security">${ICONS.lock}<span>加密传输 · 受保护的账号会话</span></div>
+              </aside>
+              <section class="panel" id="panel" aria-label="账号登录"></section>
             </div>
-            <p class="auth-brand-sub">个人空间独立，团队工作区协作，与桌面端实时同步。</p>
+            <footer class="page-foot">ConeCode 账号服务 · 登录即代表你同意以安全方式使用本服务</footer>
           </div>
-
-          <div class="auth-card">
-            <h1>${isReg ? '创建你的账号' : '登录团队工作区'}</h1>
-            <p class="auth-card-sub">${isReg ? '注册后自动创建个人空间，也可以加入团队工作区。' : '使用邮箱和密码登录，自动同步你的云端工作区。'}</p>
-            <div class="seg auth-seg" role="group" aria-label="登录或注册">
-              <button type="button" class="${!isReg ? 'active' : ''}" data-action="auth-mode" data-mode="login" aria-pressed="${!isReg}">账号登录</button>
-              <button type="button" class="${isReg ? 'active' : ''}" data-action="auth-mode" data-mode="register" aria-pressed="${isReg}">开放注册</button>
-            </div>
-            <form id="auth-form" class="form-stack" novalidate>
-              ${state.authError ? `<div class="notice error" role="alert">${esc(state.authError)}</div>` : ''}
-              ${state.authInfo ? `<div class="notice">${esc(state.authInfo)}</div>` : ''}
-              ${isReg ? `<div class="field"><label for="auth-name">姓名 / 昵称</label><input id="auth-name" name="name" type="text" placeholder="例如：林墨" maxlength="50" autocomplete="name" required /></div>` : ''}
-              <div class="field"><label for="auth-email">邮箱</label><input id="auth-email" name="email" type="email" placeholder="name@company.com" autocomplete="username" required /></div>
-              <div class="field">
-                <label for="auth-password">${isReg ? '设置密码' : '密码'}</label>
-                <input id="auth-password" name="password" type="password" placeholder="${isReg ? '至少 8 个字符' : '输入登录密码'}" minlength="${isReg ? '8' : '1'}" autocomplete="${isReg ? 'new-password' : 'current-password'}" required />
-                ${isReg ? '<span class="field-hint">密码至少 8 位，仅保存加密哈希。</span>' : ''}
-              </div>
-              <button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-submit"${state.authBusy ? ' disabled' : ''}>${state.authBusy ? '请稍候…' : (isReg ? '注册并进入个人空间' : '登录并同步工作区')}</button>
-            </form>
-            <div class="auth-divider"><span>或</span></div>
-            <button type="button" class="btn btn-secondary btn-lg btn-block github-login-btn" data-action="github-login">使用 GitHub 登录</button>
-            <p class="field-hint auth-github-hint">登录后可把工作区保存到你有权限的 GitHub 仓库，并在其他设备拉取。</p>
-          </div>
-
-          <div class="auth-foot">
-            <span class="ed-conn-badge${state.serviceOnline ? ' online' : ''}"><i></i>${state.serviceOnline ? 'account.agibase.dev 服务正常' : '服务暂时不可达'}</span>
-            <span class="auth-foot-note">数据与 ConeCode 桌面端 Work 实时同步</span>
-          </div>
-        </div>
+        </main>
       </div>`;
+    updateChrome();
+  }
 
+  function focusField(id) {
+    if (!id) return;
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(id);
+      if (el) el.focus({ preventScroll: true });
+    });
+  }
+
+  function desktopBannerHtml() {
+    const req = getDesktopAuthRequest();
+    if (!req) return '';
+    return `<div class="desktop-banner">${ICONS.desktop}<div><strong>桌面端登录授权</strong><span>完成验证后，请点击授权按钮返回 ConeCode 桌面软件</span></div></div>`;
+  }
+
+  function stepProgressHtml(step) {
+    const label = step === 2 ? '认证进度：设置或输入密码，第 2 步（共 2 步）' : '认证进度：验证邮箱，第 1 步（共 2 步）';
+    return `<div class="step-progress" role="progressbar" aria-valuemin="1" aria-valuemax="2" aria-valuenow="${step}" aria-label="${label}"><span class="progress-seg active"></span><span class="progress-seg${step >= 2 ? ' active' : ''}"></span></div>`;
+  }
+
+  function oauthButtonsHtml() {
+    const googleEnabled = Boolean(state.oauthProviders.google);
+    const githubEnabled = Boolean(state.oauthProviders.github);
+    const disabled = state.authBusy ? ' aria-disabled="true"' : '';
+    return `<div class="oauth-divider"><span>或使用以下方式继续</span></div>
+      <div class="oauth-buttons">
+        <a class="oauth-btn${googleEnabled ? '' : ' is-disabled'}" href="${googleEnabled ? oauthStartHref('google') : '#'}"${googleEnabled ? '' : ' aria-disabled="true" tabindex="-1" title="Google 登录尚未配置"'}>${googleMarkHtml()}<span>Continue with Google</span></a>
+        <a class="oauth-btn${githubEnabled ? '' : ' is-disabled'}" href="${githubEnabled ? oauthStartHref('github') : '#'}"${githubEnabled ? '' : ' aria-disabled="true" tabindex="-1" title="GitHub 登录尚未配置"'}>${githubMarkHtml()}<span>Continue with GitHub</span></a>
+      </div>${!googleEnabled && !githubEnabled ? '<p class="oauth-hint">第三方登录正在配置中，你也可以使用邮箱登录。</p>' : ''}`;
+  }
+
+  function googleMarkHtml() {
+    return '<span class="oauth-mark google-mark" aria-hidden="true">G</span>';
+  }
+
+  function githubMarkHtml() {
+    return '<svg class="oauth-mark github-mark" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5a9.5 9.5 0 0 0-3 18.52c.47.09.64-.2.64-.45v-1.74c-2.63.57-3.19-1.12-3.19-1.12-.43-1.1-1.05-1.39-1.05-1.39-.86-.59.07-.58.07-.58.95.07 1.45.98 1.45.98.85 1.45 2.23 1.03 2.78.79.09-.62.33-1.03.6-1.27-2.1-.24-4.3-1.05-4.3-4.67 0-1.03.37-1.87.98-2.53-.1-.24-.43-1.2.09-2.5 0 0 .8-.26 2.62.97a9.12 9.12 0 0 1 4.77 0c1.82-1.23 2.62-.97 2.62-.97.52 1.3.19 2.26.09 2.5.61.66.98 1.5.98 2.53 0 3.63-2.21 4.42-4.32 4.66.34.3.64.87.64 1.75v2.6c0 .25.17.54.65.45A9.5 9.5 0 0 0 12 2.5Z"/></svg>';
+  }
+
+  function oauthStartHref(provider) {
+    const current = new URLSearchParams(window.location.search);
+    const query = new URLSearchParams();
+    for (const key of ['authorize', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method']) {
+      const value = current.get(key);
+      if (value) query.set(key, value);
+    }
+    const suffix = query.toString();
+    return `/api/auth/oauth/${provider}/start${suffix ? `?${suffix}` : ''}`;
+  }
+
+  function noticeHtml(kind, message) {
+    if (!message) return '';
+    const icon = kind === 'error' ? ICONS.alertCircle : ICONS.info;
+    return `<div class="notice ${kind}"${kind === 'error' ? ' role="alert"' : ''}>${icon}<span>${esc(message)}</span></div>`;
+  }
+
+  function busyLabel(text) {
+    return `<span class="btn-spinner" aria-hidden="true"></span><span>${text}</span>`;
+  }
+
+  function fieldIconHtml(id, label, type, autocomplete, placeholder, icon, extra = '') {
+    return `<div class="field"><label for="${id}">${label}</label><div class="input-wrap"><span class="input-leading-icon">${icon}</span><input class="field-input has-leading-icon" id="${id}" type="${type}" autocomplete="${autocomplete}" placeholder="${placeholder}"${extra} required /></div></div>`;
+  }
+
+  function renderAuth(focusId = 'auth-email') {
+    stopCooldownTicker();
+    clearDesktopTimer();
+    applyTheme();
+    const panel = document.getElementById('panel');
+    if (!panel) return;
+
+    const isReg = state.authMode === 'register';
+    const passwordStep = Boolean(state.authChallengeToken);
+    const codeStep = state.authCodeSent && !passwordStep;
+    const disabled = state.authBusy ? ' disabled' : '';
+    const tabsHtml = `<div class="auth-tabs" role="tablist" aria-label="账号操作">
+      <button type="button" role="tab" aria-selected="${!isReg}" class="${!isReg ? 'active' : ''}" data-action="auth-mode" data-mode="login"${disabled}>登录</button>
+      <button type="button" role="tab" aria-selected="${isReg}" class="${isReg ? 'active' : ''}" data-action="auth-mode" data-mode="register"${disabled}>注册账号</button>
+    </div>`;
+
+    let bodyHtml = '';
+    if (passwordStep) {
+      bodyHtml = `
+        <button type="button" class="back-btn" data-action="auth-email-edit"${disabled}>${ICONS.back}返回上一步</button>
+        ${stepProgressHtml(2)}
+        <div class="panel-head"><h1>${state.authPasswordSetup ? '设置登录密码' : '输入登录密码'}</h1><p class="panel-sub">${state.authPasswordSetup ? '邮箱验证成功。设置密码后，今后也可以直接使用邮箱密码登录。' : '邮箱验证已通过，输入密码以确认你的身份。'}</p></div>
+        <form id="auth-form" class="form-stack" novalidate>
+          ${noticeHtml('error', state.authError)}
+          <div class="identity-strip"><span class="identity-label">验证账号</span><span class="identity-text">${esc(state.authEmail)}</span><button type="button" class="link-btn" data-action="auth-reset"${disabled}>更换</button></div>
+          <div class="field">
+            <div class="field-head"><label for="auth-password">密码</label>${state.authPasswordSetup ? '<span class="field-side">8–200 个字符</span>' : ''}</div>
+            <div class="input-wrap">
+              <span class="input-leading-icon">${ICONS.lock}</span>
+              <input class="field-input has-leading-icon password-input" id="auth-password" type="password" minlength="8" maxlength="200" autocomplete="${state.authPasswordSetup ? 'new-password' : 'current-password'}" placeholder="${state.authPasswordSetup ? '设置至少 8 位的登录密码' : '输入你的登录密码'}"${disabled} required />
+              <button type="button" class="input-trailing-btn" data-action="toggle-password" aria-label="显示密码" aria-pressed="false">${ICONS.eye}</button>
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-block" id="auth-submit"${disabled}>${state.authBusy ? busyLabel(state.authPasswordSetup ? '正在设置并登录…' : '正在登录…') : (state.authPasswordSetup ? '设置密码并登录' : '登录并继续')}</button>
+          </div>
+        </form>`;
+    } else if (codeStep) {
+      const nameField = isReg ? `<div class="field"><label for="auth-name">姓名或昵称</label><div class="input-wrap"><span class="input-leading-icon">${ICONS.user}</span><input class="field-input has-leading-icon" id="auth-name" type="text" maxlength="50" autocomplete="name" placeholder="你的姓名或昵称" value="${esc(state.authName)}"${disabled} required /></div></div>` : '';
+      const accountIdStrip = isReg && state.authAccountId ? `<div class="identity-strip"><span class="identity-label">账号 ID</span><span class="identity-text">${esc(state.authAccountId)}</span></div>` : '';
+      bodyHtml = `
+        <button type="button" class="back-btn" data-action="auth-email-edit"${disabled}>${ICONS.back}返回修改注册信息</button>
+        ${stepProgressHtml(1)}
+        <div class="panel-head"><h1>输入验证码</h1><p class="panel-sub">我们已向你的邮箱发送了一封验证邮件，请输入 6 位数字验证码。</p></div>
+        <form id="auth-form" class="form-stack" novalidate>
+          ${noticeHtml('error', state.authError)}
+          <div class="identity-strip"><span class="identity-label">发送至</span><span class="identity-text">${esc(state.authEmail)}</span><button type="button" class="link-btn" data-action="auth-reset"${disabled}>更换</button></div>
+          ${accountIdStrip}
+          ${nameField}
+          <div class="field">
+            <div class="field-head"><label for="auth-code">邮箱验证码</label><span class="field-side">10 分钟内有效</span></div>
+            <div class="code-field-row">
+              <input class="field-input code-input" id="auth-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="输入 6 位验证码" autocomplete="one-time-code" value="${esc(state.authCode)}" required />
+              <button type="button" class="btn btn-secondary btn-resend" id="auth-resend" data-action="auth-resend"${disabled}>重新发送</button>
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-block" id="auth-submit"${disabled}>${state.authBusy ? busyLabel('正在验证…') : '验证并继续'}</button>
+          </div>
+        </form>`;
+    } else {
+      const title = isReg ? '创建 ConeCode 账号' : (state.loginMethod === 'password' ? '登录你的账号' : '使用验证码登录');
+      const sub = isReg
+        ? '填写基本信息，验证邮箱后即可创建账号。'
+        : (state.loginMethod === 'password' ? '欢迎回来，请使用邮箱和密码登录。' : '无需密码，通过邮箱验证码安全登录。');
+      const accountIdField = isReg ? `
+        <div class="field">
+          <div class="field-head"><label for="auth-account-id">账号 ID</label><span class="field-side">必填 · 3–32 位字母、数字、_ 或 -</span></div>
+          <div class="input-wrap">
+            <span class="input-leading-icon">${ICONS.shield}</span>
+            <input class="field-input has-leading-icon" id="auth-account-id" type="text" minlength="3" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" autocomplete="username" placeholder="设置你的专属账号 ID，如 zhangsan01" value="${esc(state.authAccountId)}"${disabled} required />
+          </div>
+        </div>` : '';
+      const nameField = isReg ? fieldIconHtml('auth-name', '姓名或昵称', 'text', 'name', '请输入姓名或昵称', ICONS.user, ` maxlength="50" value="${esc(state.authName)}"${disabled}`) : '';
+      const emailField = fieldIconHtml('auth-email', '邮箱地址', 'email', 'email', 'name@example.com', ICONS.mail, ` value="${esc(state.authEmail)}"${disabled}`);
+      let passwordOrAction = '';
+      if (!isReg && state.loginMethod === 'password') {
+        passwordOrAction = `
+          <div class="field">
+            <div class="field-head"><label for="auth-password">密码</label><button type="button" class="link-btn" data-action="auth-method" data-method="code"${disabled}>使用验证码登录</button></div>
+            <div class="input-wrap">
+              <span class="input-leading-icon">${ICONS.lock}</span>
+              <input class="field-input has-leading-icon password-input" id="auth-password" type="password" minlength="8" maxlength="200" autocomplete="current-password" placeholder="输入登录密码"${disabled} required />
+              <button type="button" class="input-trailing-btn" data-action="toggle-password" aria-label="显示密码" aria-pressed="false">${ICONS.eye}</button>
+            </div>
+          </div>`;
+      } else if (!isReg && state.loginMethod === 'code') {
+        passwordOrAction = `<div class="method-switch-row"><span>更习惯使用密码？</span><button type="button" class="link-btn" data-action="auth-method" data-method="password"${disabled}>使用密码登录</button></div>`;
+      }
+      const submitText = isReg ? '发送验证码，继续注册' : (state.loginMethod === 'password' ? '登录' : '发送验证码');
+      bodyHtml = `
+        ${tabsHtml}
+        <div class="panel-head"><h1>${title}</h1><p class="panel-sub">${sub}</p></div>
+        <form id="auth-form" class="form-stack" novalidate>
+          ${noticeHtml('error', state.authError)}
+          ${noticeHtml('info', state.authInfo)}
+          ${accountIdField}
+          ${nameField}
+          ${emailField}
+          ${passwordOrAction}
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-block btn-login" id="auth-submit"${disabled}>${state.authBusy ? busyLabel('请稍候…') : submitText}</button>
+          </div>
+        </form>
+        <div class="panel-security-note">${ICONS.shield}<span>${isReg ? '账号 ID 与邮箱均可用于邀请你加入团队' : '首次使用？点击上方「注册账号」并填写账号 ID'}</span></div>`;
+    }
+
+    panel.innerHTML = `${desktopBannerHtml()}${bodyHtml}${!passwordStep && !codeStep ? oauthButtonsHtml() : ''}`;
     document.getElementById('auth-form')?.addEventListener('submit', onAuthSubmit);
+    if (state.authCodeSent && !passwordStep) startCooldownTicker();
+    focusField(focusId);
+  }
+
+  function renderAccount() {
+    stopCooldownTicker();
+    applyTheme();
+    const panel = document.getElementById('panel');
+    if (!panel) return;
+    const user = state.user || { name: '用户', email: '', role: 'member' };
+    const desktopReq = getDesktopAuthRequest();
+    const isAdmin = user.role === 'admin';
+    const sourceLabels = { email: '邮箱', google: 'Google', github: 'GitHub' };
+    const sourceLabel = sourceLabels[user.registrationSource] || '邮箱';
+    const metaRows = desktopReq
+      ? `<div class="meta-row"><span class="meta-key">账号状态</span><span class="meta-value status-ok">${ICONS.checkCircle}已验证</span></div>
+         <div class="meta-row"><span class="meta-key">桌面端授权</span><span class="meta-value">${state.authorizing ? '正在跳转…' : (state.authorizeError ? '需要处理' : '等待确认')}</span></div>`
+      : `<div class="meta-row"><span class="meta-key">账号状态</span><span class="meta-value status-ok">${ICONS.checkCircle}授权有效</span></div>
+         <div class="meta-row"><span class="meta-key">账号 ID</span><span class="meta-value">${esc(user.accountId || '未设置')}</span></div>
+         <div class="meta-row"><span class="meta-key">账号角色</span><span class="meta-value">${isAdmin ? '管理员' : '成员'}</span></div>
+         <div class="meta-row"><span class="meta-key">注册来源</span><span class="meta-value">${sourceLabel}</span></div>
+         <div class="meta-row"><span class="meta-key">当前服务</span><span class="meta-value">${esc(window.location.host)}</span></div>`;
+
+    const mainAction = desktopReq
+      ? `<button type="button" class="btn btn-primary btn-block" data-action="authorize-desktop">${state.authorizing ? '正在返回桌面端…' : '授权并返回桌面端'}</button>`
+      : '';
+
+    panel.innerHTML = `
+      ${desktopBannerHtml()}
+      ${desktopReq ? stepProgressHtml(2) : ''}
+      <div class="panel-head">
+        <h1>${desktopReq ? '完成桌面端授权' : '账号已就绪'}</h1>
+        <p class="panel-sub">${desktopReq ? '授权完成后会自动回到桌面软件，无需在此页面继续操作。' : '当前浏览器已登录。桌面端授权请在 ConeCode 桌面软件中发起。'}</p>
+      </div>
+      <div class="account-profile">
+        <span class="avatar" aria-hidden="true">${esc(initials(user.name))}</span>
+        <div class="account-profile-info">
+          <div class="account-profile-name">${esc(user.name)}</div>
+          <div class="account-profile-email">${esc(user.email)}</div>
+        </div>
+      </div>
+      <div class="meta-list">${metaRows}</div>
+      ${noticeHtml('error', state.authorizeError)}
+      ${desktopReq ? '' : `<div class="desktop-note">${ICONS.desktop}<p>在桌面软件的「团队与账号 → 同步」中点击「打开 account.agibase.dev 登录」，浏览器会自动完成跳转授权。</p></div>`}
+      <div class="panel-actions">
+        ${mainAction}
+        ${!desktopReq ? `<button type="button" class="btn btn-secondary btn-block" data-action="account-settings">${ICONS.settings}<span>账号设置</span></button>` : ''}
+        <button type="button" class="btn ${desktopReq ? 'btn-ghost' : 'btn-secondary'} btn-block" data-action="logout">退出登录</button>
+      </div>`;
+  }
+
+  function renderSettings() {
+    stopCooldownTicker();
+    applyTheme();
+    const panel = document.getElementById('panel');
+    if (!panel) return;
+    const user = state.user || {};
+    const sourceLabels = { email: '邮箱验证码 / 密码', google: 'Google', github: 'GitHub' };
+    const sourceLabel = sourceLabels[user.registrationSource] || '邮箱';
+    const linked = Array.isArray(user.linkedProviders) && user.linkedProviders.length ? user.linkedProviders.map((p) => sourceLabels[p] || p).join('、') : '暂无';
+    panel.innerHTML = `${desktopBannerHtml()}
+      <button type="button" class="back-btn" data-action="account-back">${ICONS.back}返回账号</button>
+      <div class="panel-head"><h1>账号设置</h1><p class="panel-sub">管理你的显示信息，并查看账号的登录与注册来源。</p></div>
+      ${noticeHtml('error', state.settingsError)}${noticeHtml('info', state.settingsInfo)}
+      <form id="settings-form" class="form-stack" novalidate>
+        <div class="field"><label for="settings-name">姓名或昵称</label><div class="input-wrap"><span class="input-leading-icon">${ICONS.user}</span><input class="field-input has-leading-icon" id="settings-name" type="text" maxlength="50" autocomplete="name" value="${esc(user.name || '')}" required /></div></div>
+        <div class="identity-strip"><span class="identity-label">登录邮箱</span><span class="identity-text">${esc(user.email || '')}</span></div>
+        <div class="form-actions"><button type="submit" class="btn btn-primary btn-block"${state.settingsLoading ? ' disabled' : ''}>${state.settingsLoading ? busyLabel('正在保存…') : '保存设置'}</button></div>
+      </form>
+      <div class="settings-details">
+        <div class="settings-detail"><span>注册来源</span><strong>${sourceLabel}</strong></div>
+        <div class="settings-detail"><span>已关联登录方式</span><strong>${esc(linked)}</strong></div>
+        <div class="settings-detail"><span>账号 ID</span><strong>${esc(user.accountId || '—')}</strong></div>
+      </div>
+      <div class="panel-actions"><button type="button" class="btn btn-secondary btn-block" data-action="logout">退出登录</button></div>`;
+    document.getElementById('settings-form')?.addEventListener('submit', onSettingsSubmit);
+    focusField('settings-name');
+  }
+
+  function renderSessionLoading() {
+    const panel = document.getElementById('panel');
+    if (!panel) return;
+    panel.innerHTML = `<div aria-busy="true" aria-label="正在恢复登录状态"><div class="skeleton-block"><span class="skeleton-line w40"></span><span class="skeleton-line w70"></span><span class="skeleton-box"></span><span class="skeleton-btn"></span></div></div>`;
+  }
+
+  // ---------- Cooldown ticker ----------
+  function cooldownRemaining() {
+    if (!state.authCodeSent || !state.authCodeSentAt) return 0;
+    return Math.max(0, Math.ceil((state.authCodeSentAt + CODE_COOLDOWN_MS - Date.now()) / 1000));
+  }
+
+  function syncCooldownUi() {
+    const btn = document.getElementById('auth-resend');
+    if (!btn) { stopCooldownTicker(); return; }
+    const remain = cooldownRemaining();
+    btn.disabled = state.authBusy || remain > 0;
+    btn.textContent = state.authBusy ? '发送中…' : (remain > 0 ? `${remain} 秒后重发` : '重新发送');
+  }
+
+  function startCooldownTicker() {
+    stopCooldownTicker();
+    syncCooldownUi();
+    if (document.getElementById('auth-resend')) {
+      cooldownTimer = window.setInterval(syncCooldownUi, 500);
+    }
+  }
+
+  function stopCooldownTicker() {
+    if (cooldownTimer) { window.clearInterval(cooldownTimer); cooldownTimer = null; }
+  }
+
+  // ---------- Auth requests ----------
+  function resetAuthFlow(keepEmail = true) {
+    authRequestSeq++;
+    state.authCodeSent = false;
+    state.authCodeSentAt = 0;
+    state.authCode = '';
+    state.authChallengeToken = '';
+    state.authPasswordSetup = false;
+    state.authBusy = false;
+    state.authError = '';
+    state.authInfo = '';
+    if (!keepEmail) state.authEmail = '';
+  }
+
+  async function onRequestCode(isResend = false) {
+    if (state.authBusy) return;
+    const emailEl = document.getElementById('auth-email');
+    const emailInputValue = emailEl ? String(emailEl.value || '').trim().toLowerCase() : state.authEmail;
+    const nameEl = document.getElementById('auth-name');
+    const nameInputValue = nameEl ? String(nameEl.value || '').trim() : state.authName;
+    const accountIdEl = document.getElementById('auth-account-id');
+    const accountIdInputValue = accountIdEl ? String(accountIdEl.value || '').trim().toLowerCase() : state.authAccountId;
+    const email = emailInputValue || state.authEmail;
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      state.authError = '请输入有效的邮箱地址';
+      renderAuth('auth-email');
+      return;
+    }
+    if (state.authMode === 'register' && !accountIdInputValue && !isResend) {
+      state.authError = '注册必须填写账号 ID';
+      renderAuth('auth-account-id');
+      return;
+    }
+    if (state.authMode === 'register' && !/^[a-z0-9_-]{3,32}$/.test(accountIdInputValue)) {
+      state.authError = '账号 ID 需为 3–32 位字母、数字、_ 或 -';
+      renderAuth('auth-account-id');
+      return;
+    }
+    if (state.authMode === 'register' && !nameInputValue && !isResend) {
+      state.authError = '请填写姓名或昵称';
+      renderAuth('auth-name');
+      return;
+    }
+
+    const seq = ++authRequestSeq;
+    state.authBusy = true;
+    state.authError = '';
+    state.authInfo = '';
+    state.authEmail = email;
+    if (accountIdInputValue || !isResend) state.authAccountId = accountIdInputValue;
+    if (nameInputValue || !isResend) state.authName = nameInputValue;
+    state.authChallengeToken = '';
+    state.authPasswordSetup = false;
+    renderAuth(isResend ? 'auth-code' : 'auth-email');
+
+    try {
+      const res = await api('/api/auth/request-code', 'POST', {
+        email,
+        mode: state.authMode,
+        ...(state.authAccountId ? { accountId: state.authAccountId } : {}),
+      });
+      if (seq !== authRequestSeq) return;
+      if (!res.ok || !res.data.ok) throw new Error(res.data.error || '验证码发送失败');
+      state.authCodeSent = true;
+      state.authCodeSentAt = Date.now();
+      state.authCode = '';
+      state.authBusy = false;
+      renderAuth('auth-code');
+    } catch (err) {
+      if (seq !== authRequestSeq) return;
+      state.authBusy = false;
+      const msg = err.message || '验证码发送失败';
+      state.authError = msg;
+      // Only the per-email 60s resend cooldown ("验证码已发送") means a code is already in flight;
+      // the IP-wide rate limit ("验证码请求过于频繁") sends no code and must stay on the email step.
+      if (msg.includes('验证码已发送')) {
+        state.authCodeSent = true;
+        state.authCodeSentAt = Date.now();
+      }
+      renderAuth(msg.includes('账号 ID') ? 'auth-account-id' : isResend ? 'auth-code' : 'auth-email');
+    }
   }
 
   async function onAuthSubmit(e) {
     e.preventDefault();
     if (state.authBusy) return;
-    const isReg = state.authMode === 'register';
-    const email = String(document.getElementById('auth-email')?.value || '').trim().toLowerCase();
-    const password = String(document.getElementById('auth-password')?.value || '');
-    const name = String(document.getElementById('auth-name')?.value || '').trim();
-    state.authError = '';
-    state.authInfo = '';
-    if (!email || !email.includes('@')) { state.authError = '请输入有效的邮箱地址'; renderAuth(); return; }
-    if (!password || (isReg && password.length < 8)) { state.authError = isReg ? '密码至少需要 8 个字符' : '请输入登录密码'; renderAuth(); return; }
-    if (isReg && !name) { state.authError = '请填写你的姓名或昵称'; renderAuth(); return; }
 
-    state.authBusy = true;
-    renderAuth();
-    try {
-      const res = await api(isReg ? '/api/auth/register' : '/api/auth/login', 'POST', isReg ? { email, password, name } : { email, password });
-      if (!res.ok || !res.data.ok || !res.data.token) {
-        state.authError = res.data.error || '操作失败，请稍后重试';
-        state.authBusy = false;
-        renderAuth();
+    if (!state.authCodeSent && !state.authChallengeToken) {
+      await onRequestCode(false);
+      return;
+    }
+
+    const isReg = state.authMode === 'register';
+    if (state.authChallengeToken) {
+      const password = String(document.getElementById('auth-password')?.value || '');
+      if (password.length < 8) {
+        state.authError = '密码长度至少需要 8 位';
+        renderAuth('auth-password');
         return;
       }
-      saveSession(res.data.token, res.data.user);
-      state.authBusy = false;
+      const seq = ++authRequestSeq;
+      state.authBusy = true;
       state.authError = '';
-      state.activeWsId = 'all';
-      state.statusFilter = 'all';
-      renderShell();
-      await loadSync({ silent: true });
-      toast(isReg ? `注册成功，欢迎加入，${res.data.user?.name || name}！` : `欢迎回来，${res.data.user?.name || ''}！`);
-    } catch (err) {
-      state.authBusy = false;
-      state.authError = err.message || '请求失败';
       renderAuth();
+      try {
+        const res = await api('/api/auth/password', 'POST', { challengeToken: state.authChallengeToken, password });
+        if (seq !== authRequestSeq) return;
+        if (!res.ok || !res.data.ok || !res.data.token) throw new Error(res.data.error || '密码验证失败');
+        saveSession(res.data.token, res.data.user);
+        const passwordWasSet = state.authPasswordSetup;
+        resetAuthFlow(true);
+        renderAccount();
+        toast(passwordWasSet ? `账号已创建，欢迎加入，${res.data.user?.name || ''}` : `欢迎回来，${res.data.user?.name || ''}`);
+      } catch (err) {
+        if (seq !== authRequestSeq) return;
+        state.authBusy = false;
+        state.authError = err.message || '密码验证失败';
+        renderAuth('auth-password');
+      }
+      return;
+    }
+
+    const code = String(document.getElementById('auth-code')?.value || '').trim();
+    const nameInput = String(document.getElementById('auth-name')?.value || '').trim();
+    if (nameInput) state.authName = nameInput;
+    state.authCode = code;
+    state.authError = '';
+    if (!/^\d{6}$/.test(code)) {
+      state.authError = '请输入 6 位数字验证码';
+      renderAuth('auth-code');
+      return;
+    }
+
+    const seq = ++authRequestSeq;
+    state.authBusy = true;
+    renderAuth('auth-code');
+    try {
+      const res = await api('/api/auth/verify-code', 'POST', { email: state.authEmail, code, name: state.authName, accountId: state.authAccountId });
+      if (seq !== authRequestSeq) return;
+      if (!res.ok || !res.data.ok || !res.data.challengeToken) {
+        const code = res.data.code || '';
+        if (code === 'ACCOUNT_ID_REQUIRED' || code === 'ACCOUNT_ID_INVALID' || code === 'ACCOUNT_ID_TAKEN') {
+          state.authBusy = false;
+          state.authCodeSent = false;
+          state.authCode = '';
+          state.authError = res.data.error || '请检查账号 ID';
+          renderAuth('auth-account-id');
+          return;
+        }
+        throw new Error(res.data.error || '验证码验证失败');
+      }
+      state.authBusy = false;
+      state.authChallengeToken = res.data.challengeToken;
+      state.authPasswordSetup = Boolean(res.data.passwordSetupRequired);
+      state.authCode = '';
+      state.authError = '';
+      state.authInfo = '';
+      renderAuth('auth-password');
+    } catch (err) {
+      if (seq !== authRequestSeq) return;
+      state.authBusy = false;
+      state.authError = err.message || '验证码验证失败';
+      renderAuth('auth-code');
+    }
+  }
+
+  async function onSettingsSubmit(e) {
+    e.preventDefault();
+    if (state.settingsLoading) return;
+    const name = String(document.getElementById('settings-name')?.value || '').trim();
+    if (!name || name.length > 50) {
+      state.settingsError = '姓名或昵称需要为 1–50 个字符';
+      renderSettings();
+      return;
+    }
+    state.settingsLoading = true;
+    state.settingsError = '';
+    state.settingsInfo = '';
+    renderSettings();
+    try {
+      const res = await api('/api/account/settings', 'POST', { name });
+      if (!res.ok || !res.data.ok) throw new Error(res.data.error || '保存设置失败');
+      state.user = res.data.user || state.user;
+      saveSession(state.token, state.user);
+      state.settingsLoading = false;
+      state.settingsInfo = '账号设置已保存。';
+      renderSettings();
+    } catch (err) {
+      state.settingsLoading = false;
+      state.settingsError = err.message || '保存设置失败';
+      renderSettings();
     }
   }
 
   async function logout() {
+    authRequestSeq++;
+    clearDesktopTimer();
+    stopCooldownTicker();
     try { await api('/api/auth/logout', 'POST', {}); } catch {}
     saveSession('', null);
-    state.workspaces = [];
-    state.tasks = [];
-    state.activeWsId = 'all';
+    resetAuthFlow(true);
+    state.authorizing = false;
+    state.authorizeError = '';
     state.authInfo = '已退出当前账号。';
-    state.authError = '';
-    closeModal();
-    renderAuth();
+    renderAuth('auth-email');
   }
 
-  // ---------- Shell & views ----------
-  function activeWorkspace() {
-    return state.workspaces.find((w) => w.id === state.activeWsId) || null;
-  }
-
-  function wsNameOf(id) {
-    return state.workspaces.find((w) => w.id === id)?.name || '工作区';
-  }
-
-  function filteredTasks() {
-    const q = state.query.trim().toLowerCase();
-    return state.tasks.filter((t) => {
-      if (state.activeWsId !== 'all' && t.workspaceId !== state.activeWsId) return false;
-      if (state.statusFilter !== 'all' && t.status !== state.statusFilter) return false;
-      if (q) {
-        const hay = `${t.title} ${t.prompt} ${t.assignee} ${t.functionName}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  }
-
-  function renderShell() {
-    applyTheme();
-    const u = state.user || { name: '用户', email: '' };
-    appEl.innerHTML = `
-      <div class="shell">
-        <aside class="sidebar${state.mobileNavOpen ? ' open' : ''}" id="sidebar" aria-label="工作区导航">
-          <div class="sidebar-head">
-            <div class="sidebar-brand">${brandMarkHtml()}<span class="serif-brand">ConeCode</span><span class="tag-mini">Teams</span></div>
-            <button type="button" class="icon-btn sidebar-close" data-action="close-mobile-nav" aria-label="关闭侧栏">${ICONS.close}</button>
-          </div>
-          <nav class="sidebar-nav" id="sidebar-nav"></nav>
-          <div class="sidebar-bottom">
-            <div class="conn-card">
-              <div class="conn-row"><span>云端同步</span><span class="ed-conn-badge online"><i></i>已连接</span></div>
-              <div class="conn-sub" id="conn-sub">account.agibase.dev</div>
-              <button type="button" class="btn btn-secondary btn-sm" data-action="refresh-sync">${ICONS.sync} 立即同步</button>
-            </div>
-            <div class="user-chip">
-              ${avatarHtml(u.name)}
-              <div class="user-chip-info">
-                <div class="user-chip-name">${esc(u.name)}</div>
-                <div class="user-chip-email">${esc(u.email)}</div>
-              </div>
-              <button type="button" class="icon-btn" data-action="logout" aria-label="退出登录" title="退出登录">${ICONS.logout}</button>
-            </div>
-          </div>
-        </aside>
-        <div class="main-col">
-          <header class="topbar">
-            <button type="button" class="icon-btn mobile-menu-btn" data-action="open-mobile-nav" aria-label="打开导航">${ICONS.menu}</button>
-            <div class="topbar-crumb" id="topbar-crumb"></div>
-            <div class="ed-search">
-              ${ICONS.search}
-              <input id="task-search" type="search" placeholder="搜索任务、负责人或提示词…" value="${esc(state.query)}" aria-label="搜索任务" />
-            </div>
-            <div class="topbar-actions">
-              <div class="seg seg-compact" role="group" aria-label="视图方式">
-                <button type="button" data-action="set-view" data-view="list" class="${state.viewMode === 'list' ? 'active' : ''}">${ICONS.list} 列表</button>
-                <button type="button" data-action="set-view" data-view="board" class="${state.viewMode === 'board' ? 'active' : ''}">${ICONS.board} 看板</button>
-              </div>
-              <button type="button" class="icon-btn" data-action="toggle-theme" aria-label="切换深浅色主题" title="切换主题">${ICONS.sun}</button>
-              <button type="button" class="btn btn-primary" data-action="new-task">${ICONS.plus} 新建任务</button>
-            </div>
-          </header>
-          <main class="content" id="content"></main>
-        </div>
-      </div>`;
-
-    document.getElementById('task-search')?.addEventListener('input', (e) => {
-      state.query = e.target.value;
-      renderContent();
-    });
-
-    renderSidebar();
-    renderTopbarCrumb();
-    renderContent();
-  }
-
-  function renderSidebar() {
-    const nav = document.getElementById('sidebar-nav');
-    if (!nav) return;
-    const item = (id, icon, label, count, extra) => `
-      <button type="button" class="nav-item${state.activeWsId === id ? ' active' : ''}" data-action="select-ws" data-ws-id="${esc(id)}" aria-current="${state.activeWsId === id ? 'true' : 'false'}">
-        <span class="nav-item-icon">${icon}</span>
-        <span class="nav-item-label">${esc(label)}</span>
-        ${extra || ''}
-        <span class="nav-count">${count}</span>
-      </button>`;
-    nav.innerHTML = `
-      ${item('all', ICONS.grid, '全部工作区', state.tasks.length, '')}
-      <div class="nav-group-label">
-        <span>我的工作区</span>
-        <button type="button" class="icon-btn" data-action="new-ws" aria-label="新建团队工作区" title="新建团队工作区">${ICONS.plus}</button>
-      </div>
-      ${state.workspaces.map((ws) => {
-        const count = state.tasks.filter((t) => t.workspaceId === ws.id).length;
-        return item(ws.id, ws.isPersonal ? ICONS.user : ICONS.users, ws.name, count, `<span class="ws-kind-mini">${ws.isPersonal ? '个人' : '团队'}</span>`);
-      }).join('')}
-      <div class="nav-tools">
-        <button type="button" class="nav-item" data-action="github-workspace"><span class="nav-item-icon">↕</span><span class="nav-item-label">GitHub 工作区</span></button>
-        ${state.user?.role === 'admin' ? '<button type="button" class="nav-item" data-action="admin-models"><span class="nav-item-icon">◆</span><span class="nav-item-label">模型分发</span></button>' : ''}
-      </div>`;
-  }
-
-  function renderTopbarCrumb() {
-    const crumb = document.getElementById('topbar-crumb');
-    if (!crumb) return;
-    const ws = activeWorkspace();
-    crumb.innerHTML = ws ? `<span>工作区</span><span>/</span><strong>${esc(ws.name)}</strong>` : '<strong>全部工作区</strong>';
-    const sub = document.getElementById('conn-sub');
-    if (sub) sub.textContent = state.lastSyncAt ? `account.agibase.dev · ${relTime(state.lastSyncAt)}同步` : 'account.agibase.dev';
-  }
-
-  function renderContent() {
-    const root = document.getElementById('content');
-    if (!root) return;
-    const ws = activeWorkspace();
-    const scoped = state.activeWsId === 'all' ? state.tasks : state.tasks.filter((t) => t.workspaceId === state.activeWsId);
-    const counts = { all: scoped.length, todo: 0, doing: 0, review: 0, done: 0 };
-    for (const t of scoped) counts[t.status] = (counts[t.status] || 0) + 1;
-
-    const title = ws ? ws.name : '全部工作区';
-    const meta = ws
-      ? (ws.isPersonal
-        ? `你的专属个人空间，其他成员无法查看。共 ${scoped.length} 项任务。`
-        : `${(ws.members || []).length} 名成员 · ${ws.role === 'owner' ? '由你创建' : `由 ${ws.owner} 创建`} · ${scoped.length} 项任务`)
-      : `汇总你在 ${state.workspaces.length} 个可见工作区中的全部任务（${state.workspaces.length} 个工作区）。`;
-
-    const filterPill = (key, label) => `<button type="button" role="tab" aria-selected="${state.statusFilter === key}" class="ed-tab${state.statusFilter === key ? ' active' : ''}" data-action="filter-status" data-status="${key}">${label}<span class="ed-tab-count">${counts[key]}</span></button>`;
-
-    root.innerHTML = `
-      <div class="ws-banner">
-        <div>
-          <div class="ws-title-row">
-            <h1 class="ws-title">${esc(title)}</h1>
-            ${ws ? `<span class="${ws.isPersonal ? 'tag-soft' : 'tag-accent'}">${ws.isPersonal ? '个人空间' : '团队工作区'}</span>` : '<span class="tag-soft">全局视图</span>'}
-          </div>
-          <p class="ws-meta">${esc(meta)}</p>
-        </div>
-        <div class="ws-actions">
-          ${ws ? `
-            ${!ws.isPersonal ? `<button type="button" class="btn btn-secondary" data-action="open-members" data-ws-id="${esc(ws.id)}">${ICONS.users} 成员</button>` : ''}
-            <button type="button" class="btn btn-secondary" data-action="invite-open" data-ws-id="${esc(ws.id)}">${ICONS.mail} 邀请成员</button>
-            ${!ws.isPersonal ? `<button type="button" class="btn btn-ghost btn-sm" data-action="rename-ws" data-ws-id="${esc(ws.id)}">重命名</button>` : ''}
-            ${!ws.isPersonal && ws.role === 'owner' ? `<button type="button" class="btn btn-danger btn-sm" data-action="delete-ws" data-ws-id="${esc(ws.id)}">删除</button>` : ''}
-          ` : `<button type="button" class="btn btn-secondary" data-action="new-ws">${ICONS.plus} 新建团队工作区</button>`}
-        </div>
-      </div>
-
-      ${!ws ? `
-        <div class="ed-sync-metrics">
-          <div class="ed-metric"><strong>${counts.all}</strong><span>全部任务</span></div>
-          <div class="ed-metric"><strong>${counts.doing}</strong><span>进行中</span></div>
-          <div class="ed-metric"><strong>${counts.review}</strong><span>待审核</span></div>
-          <div class="ed-metric"><strong>${counts.done}</strong><span>已完成</span></div>
-        </div>` : ''}
-
-      <div class="ed-tabs" role="tablist" aria-label="任务状态筛选">
-        ${filterPill('all', '全部')}
-        ${STATUS_ORDER.map((s) => filterPill(s, STATUS_LABEL[s])).join('')}
-      </div>
-
-      ${state.viewMode === 'board' ? renderBoard() : renderList()}
-    `;
-  }
-
-  function emptyStateHtml() {
-    const hasFilter = state.statusFilter !== 'all' || Boolean(state.query.trim());
-    return `
-      <div class="surface empty-state">
-        <div class="empty-title">${hasFilter ? '没有符合筛选条件的任务' : '这个工作区还没有任务'}</div>
-        <div class="empty-desc">${hasFilter ? '试试切换状态标签，或清空上方搜索关键词。' : '点击「新建任务」创建第一条任务，可设置提示词、负责人、功能与优先级。'}</div>
-        ${!hasFilter ? '<button type="button" class="btn btn-primary" data-action="new-task">新建任务</button>' : '<button type="button" class="btn btn-secondary" data-action="clear-filter">清空筛选</button>'}
-      </div>`;
-  }
-
-  function renderList() {
-    const rows = filteredTasks();
-    if (!rows.length) return emptyStateHtml();
-    const showWs = state.activeWsId === 'all';
-    return `
-      <div class="surface">
-        <div class="task-list-head"><span>任务与提示词</span><span>共 ${rows.length} 项</span></div>
-        ${rows.map((t) => `
-          <div class="task-row${t.status === 'done' ? ' is-done' : ''}" data-task-row="${esc(t.id)}">
-            <div class="task-main-line">
-              ${statusSelectHtml(t)}
-              <div class="task-summary">
-                <div class="task-title-line">
-                  <button type="button" class="task-title-btn" data-action="edit-task" data-task-id="${esc(t.id)}">${esc(t.title)}</button>
-                  ${prioHtml(t.priority)}
-                  ${t.functionName ? `<span class="fn-tag">${esc(t.functionName)}</span>` : ''}
-                </div>
-                ${t.prompt ? `<div class="task-prompt">${esc(t.prompt)}</div>` : ''}
-              </div>
-              <div class="task-meta">
-                ${showWs ? `<span class="ws-mini-tag hide-md" title="${esc(wsNameOf(t.workspaceId))}">${esc(wsNameOf(t.workspaceId))}</span>` : ''}
-                <div class="assignee">${avatarHtml(t.assignee)}<span>${esc(t.assignee || '未指派')}</span></div>
-                <span class="updated hide-md">${esc(relTime(t.updatedAt))}</span>
-                <div class="row-actions">
-                  <button type="button" class="icon-btn" data-action="edit-task" data-task-id="${esc(t.id)}" aria-label="编辑任务" title="编辑">${ICONS.edit}</button>
-                  <button type="button" class="icon-btn" data-action="delete-task" data-task-id="${esc(t.id)}" aria-label="删除任务" title="删除">${ICONS.trash}</button>
-                </div>
-              </div>
-            </div>
-          </div>`).join('')}
-      </div>`;
-  }
-
-  function renderBoard() {
-    const scoped = filteredTasks();
-    return `
-      <div class="board-grid">
-        ${STATUS_ORDER.map((st) => {
-          const colTasks = scoped.filter((t) => t.status === st);
-          return `
-            <section class="board-col" aria-label="${STATUS_LABEL[st]}">
-              <div class="board-col-head">
-                <span class="board-col-title"><i class="dot dot-${st}"></i>${STATUS_LABEL[st]}</span>
-                <span class="board-col-count">${colTasks.length}</span>
-              </div>
-              <div class="board-cards">
-                ${colTasks.map((t) => `
-                  <article class="k-card">
-                    ${state.activeWsId === 'all' ? `<div class="k-ws-tag">${esc(wsNameOf(t.workspaceId))}</div>` : ''}
-                    <button type="button" class="k-title" data-action="edit-task" data-task-id="${esc(t.id)}">${esc(t.title)}</button>
-                    ${t.prompt ? `<p class="k-prompt">${esc(t.prompt)}</p>` : ''}
-                    <div class="k-tags">${prioHtml(t.priority)}${t.functionName ? `<span class="fn-tag">${esc(t.functionName)}</span>` : ''}</div>
-                    <div class="k-foot">
-                      <div class="assignee">${avatarHtml(t.assignee)}<span>${esc(t.assignee || '未指派')}</span></div>
-                      ${statusSelectHtml(t)}
-                    </div>
-                  </article>`).join('')}
-              </div>
-            </section>`;
-        }).join('')}
-      </div>`;
-  }
-
-  // ---------- Data sync ----------
-  async function loadSync(opts = {}) {
-    if (!state.token || state.syncing) return false;
-    state.syncing = true;
-    try {
-      const res = await api('/api/sync', 'GET');
-      if (!res.ok) return false;
-      state.workspaces = Array.isArray(res.data.workspaces) ? res.data.workspaces : [];
-      state.tasks = Array.isArray(res.data.tasks) ? res.data.tasks : [];
-      state.lastSyncAt = Date.now();
-      if (res.data.user) state.user = res.data.user;
-      if (state.activeWsId !== 'all' && !state.workspaces.some((w) => w.id === state.activeWsId)) state.activeWsId = 'all';
-      if (document.getElementById('content')) {
-        renderSidebar();
-        renderTopbarCrumb();
-        renderContent();
-      }
-      return true;
-    } catch (err) {
-      if (!opts.silent) toast(err.message || '同步失败', true);
-      return false;
-    } finally {
-      state.syncing = false;
-    }
-  }
-
-  // ---------- Modals ----------
-  function openModal({ title, bodyHtml, small = false, onMount }) {
-    modalRoot.innerHTML = `
-      <div class="modal-backdrop" data-action="backdrop-close">
-        <div class="modal${small ? ' modal-sm' : ''}" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-          <div class="modal-head">
-            <h3 id="modal-title">${esc(title)}</h3>
-            <button type="button" class="icon-btn" data-action="close-modal" aria-label="关闭弹窗">${ICONS.close}</button>
-          </div>
-          <div class="modal-body">${bodyHtml}</div>
-        </div>
-      </div>`;
-    const modalEl = modalRoot.querySelector('.modal');
-    onMount?.(modalEl);
-    modalEl.querySelector('input:not([type="hidden"]), select, textarea, button')?.focus();
-  }
-
-  function closeModal() {
-    modalRoot.innerHTML = '';
-  }
-
-  function openTaskModal(taskId) {
-    if (!state.workspaces.length) {
-      toast('请稍候，正在获取你的工作区…', true);
-      void loadSync();
-      return;
-    }
-    const editing = taskId ? state.tasks.find((t) => t.id === taskId) : null;
-    const defaultWs = activeWorkspace() ? activeWorkspace().id : (state.workspaces.find((w) => w.isPersonal) || state.workspaces[0]).id;
-    const current = editing || {
-      id: '', title: '', prompt: '', assignee: state.user?.name || '', functionName: '',
-      status: 'todo', priority: '中', workspaceId: defaultWs,
+  // ---------- Desktop PKCE authorization ----------
+  function getDesktopAuthRequest() {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('authorize') !== '1') return null;
+    return {
+      redirectUri: params.get('redirect_uri') || '',
+      state: params.get('state') || '',
+      codeChallenge: params.get('code_challenge') || '',
+      codeChallengeMethod: params.get('code_challenge_method') || '',
     };
-    openModal({
-      title: editing ? '编辑任务' : '新建任务',
-      bodyHtml: `
-        <form id="task-form" class="modal-body">
-          <div class="field">
-            <label for="tf-title">任务名称</label>
-            <input id="tf-title" maxlength="300" required value="${esc(current.title)}" placeholder="清晰描述要完成的事项" />
-          </div>
-          <div class="field">
-            <label for="tf-prompt">提示词 / 任务说明</label>
-            <textarea id="tf-prompt" placeholder="任务目标、上下文、执行要求或给 AI 的提示词…">${esc(current.prompt)}</textarea>
-          </div>
-          <div class="field">
-            <label for="tf-ws">所属工作区</label>
-            <select id="tf-ws">${state.workspaces.map((w) => `<option value="${esc(w.id)}"${w.id === current.workspaceId ? ' selected' : ''}>${esc(w.name)}${w.isPersonal ? '（个人空间）' : '（团队）'}</option>`).join('')}</select>
-          </div>
-          <div class="field-grid-2">
-            <div class="field">
-              <label for="tf-assignee">负责人</label>
-              <input id="tf-assignee" maxlength="80" value="${esc(current.assignee)}" placeholder="负责人姓名" />
-            </div>
-            <div class="field">
-              <label for="tf-fn">所属功能</label>
-              <input id="tf-fn" maxlength="80" value="${esc(current.functionName)}" placeholder="如：客户端、后端、设计" />
-            </div>
-          </div>
-          <div class="field-grid-2">
-            <div class="field">
-              <label for="tf-status">状态</label>
-              <select id="tf-status">${STATUS_ORDER.map((s) => `<option value="${s}"${current.status === s ? ' selected' : ''}>${STATUS_LABEL[s]}</option>`).join('')}</select>
-            </div>
-            <div class="field">
-              <label for="tf-prio">优先级</label>
-              <select id="tf-prio">${PRIORITIES.map((p) => `<option value="${p}"${current.priority === p ? ' selected' : ''}>${p}</option>`).join('')}</select>
-            </div>
-          </div>
-          <div class="notice error" id="tf-error" role="alert" hidden></div>
-          <div class="modal-foot">
-            <button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>
-            <button type="submit" class="btn btn-primary" id="tf-save">${editing ? '保存修改' : '创建任务'}</button>
-          </div>
-        </form>`,
-      onMount(modalEl) {
-        const form = modalEl.querySelector('#task-form');
-        form?.addEventListener('submit', async (e) => {
-          e.preventDefault();
-          const title = document.getElementById('tf-title').value.trim();
-          const errBox = document.getElementById('tf-error');
-          if (!title) { errBox.textContent = '请填写任务名称'; errBox.hidden = false; return; }
-          const btn = document.getElementById('tf-save');
-          btn.disabled = true;
-          btn.textContent = '保存中…';
-          const payload = {
-            id: editing ? editing.id : `t-${crypto.randomUUID()}`,
-            title,
-            prompt: document.getElementById('tf-prompt').value.trim(),
-            assignee: document.getElementById('tf-assignee').value.trim() || state.user?.name || '',
-            functionName: document.getElementById('tf-fn').value.trim(),
-            status: document.getElementById('tf-status').value,
-            priority: document.getElementById('tf-prio').value,
-            workspaceId: document.getElementById('tf-ws').value,
-            updatedAt: Date.now(),
-          };
-          try {
-            const res = await api('/api/sync', 'POST', { tasks: [payload] });
-            if (!res.ok) throw new Error(res.data.error || '保存失败');
-            closeModal();
-            await loadSync({ silent: true });
-            toast(editing ? '任务已更新' : '任务已创建');
-          } catch (err) {
-            btn.disabled = false;
-            btn.textContent = editing ? '保存修改' : '创建任务';
-            errBox.textContent = err.message || '保存失败';
-            errBox.hidden = false;
-          }
-        });
-      },
-    });
   }
 
-  function openDeleteTaskModal(taskId) {
-    const task = state.tasks.find((t) => t.id === taskId);
-    if (!task) return;
-    openModal({
-      title: '删除任务',
-      small: true,
-      bodyHtml: `
-        <p>确定要删除任务「${esc(task.title)}」吗？删除后云端和其他成员将同步移除。</p>
-        <div class="modal-foot">
-          <button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>
-          <button type="button" class="btn btn-danger" id="confirm-del-task">确认删除</button>
-        </div>`,
-      onMount(modalEl) {
-        modalEl.querySelector('#confirm-del-task')?.addEventListener('click', async (e) => {
-          e.target.disabled = true;
-          try {
-            const res = await api('/api/sync', 'POST', { deletedIds: { [task.id]: Date.now() } });
-            if (!res.ok) throw new Error(res.data.error || '删除失败');
-            closeModal();
-            await loadSync({ silent: true });
-            toast('任务已删除');
-          } catch (err) {
-            e.target.disabled = false;
-            toast(err.message || '删除失败', true);
-          }
-        });
-      },
-    });
-  }
-
-  function openWorkspaceModal(mode, wsId) {
-    const existing = wsId ? state.workspaces.find((w) => w.id === wsId) : null;
-    const isRename = mode === 'rename';
-    openModal({
-      title: isRename ? '重命名团队工作区' : '新建团队工作区',
-      small: true,
-      bodyHtml: `
-        <form id="ws-form" class="modal-body">
-          <div class="field">
-            <label for="ws-name">工作区名称</label>
-            <input id="ws-name" maxlength="120" required value="${esc(isRename ? existing?.name || '' : '')}" placeholder="例如：客户端研发组、产品设计组" />
-            <span class="field-hint">创建后可按邮箱邀请同事加入，团队工作区内的任务对成员共享。</span>
-          </div>
-          <div class="modal-foot">
-            <button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>
-            <button type="submit" class="btn btn-primary" id="ws-save">${isRename ? '保存' : '创建'}</button>
-          </div>
-        </form>`,
-      onMount(modalEl) {
-        modalEl.querySelector('#ws-form')?.addEventListener('submit', async (e) => {
-          e.preventDefault();
-          const name = document.getElementById('ws-name').value.trim();
-          if (!name) return;
-          const btn = document.getElementById('ws-save');
-          btn.disabled = true;
-          try {
-            if (isRename && existing) {
-              const res = await api('/api/sync', 'POST', { workspaces: [{ ...existing, name, updatedAt: Date.now() }] });
-              if (!res.ok) throw new Error(res.data.error || '重命名失败');
-              closeModal();
-              await loadSync({ silent: true });
-              toast('工作区已重命名');
-            } else {
-              const res = await api('/api/workspaces', 'POST', { name });
-              if (!res.ok || !res.data.workspace) throw new Error(res.data.error || '创建失败');
-              state.activeWsId = res.data.workspace.id;
-              state.statusFilter = 'all';
-              closeModal();
-              await loadSync({ silent: true });
-              toast(`已创建团队工作区「${name}」`);
-            }
-          } catch (err) {
-            btn.disabled = false;
-            toast(err.message || '操作失败', true);
-          }
-        });
-      },
-    });
-  }
-
-  function openDeleteWorkspaceModal(wsId) {
-    const ws = state.workspaces.find((w) => w.id === wsId);
-    if (!ws || ws.isPersonal) return;
-    openModal({
-      title: '删除团队工作区',
-      small: true,
-      bodyHtml: `
-        <p>确定删除团队工作区「${esc(ws.name)}」？其中的共享任务也会从所有成员的工作区中移除（不会删除你的个人空间）。</p>
-        <div class="modal-foot">
-          <button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>
-          <button type="button" class="btn btn-danger" id="confirm-del-ws">删除工作区</button>
-        </div>`,
-      onMount(modalEl) {
-        modalEl.querySelector('#confirm-del-ws')?.addEventListener('click', async (e) => {
-          e.target.disabled = true;
-          try {
-            const res = await api('/api/sync', 'POST', { deletedWorkspaceIds: { [ws.id]: Date.now() } });
-            if (!res.ok) throw new Error(res.data.error || '删除失败');
-            state.activeWsId = 'all';
-            closeModal();
-            await loadSync({ silent: true });
-            toast('团队工作区已删除');
-          } catch (err) {
-            e.target.disabled = false;
-            toast(err.message || '删除失败', true);
-          }
-        });
-      },
-    });
-  }
-
-  function openInviteModal(wsId, extraHtml = '') {
-    const defaultWs = wsId || activeWorkspace()?.id || state.workspaces[0]?.id || '';
-    openModal({
-      title: '邀请成员加入工作区',
-      small: true,
-      bodyHtml: `
-        <form id="invite-form" class="modal-body">
-          <div class="field">
-            <label for="inv-ws">邀请加入的工作区</label>
-            <select id="inv-ws">${state.workspaces.map((w) => `<option value="${esc(w.id)}"${w.id === defaultWs ? ' selected' : ''}>${esc(w.name)}${w.isPersonal ? '（个人空间）' : ''}</option>`).join('')}</select>
-          </div>
-          <div class="field">
-            <label for="inv-email">对方邮箱</label>
-            <input id="inv-email" type="email" required placeholder="colleague@company.com" />
-            <span class="field-hint">已注册用户会立即加入；尚未注册的邮箱也会记录邀请，对方注册后自动加入。</span>
-          </div>
-          <div id="inv-feedback" hidden></div>
-          ${extraHtml}
-          <div class="modal-foot">
-            <button type="button" class="btn btn-secondary" data-action="close-modal">完成</button>
-            <button type="submit" class="btn btn-primary" id="inv-submit">发送邀请</button>
-          </div>
-        </form>`,
-      onMount(modalEl) {
-        modalEl.querySelector('#invite-form')?.addEventListener('submit', async (e) => {
-          e.preventDefault();
-          const btn = document.getElementById('inv-submit');
-          const wsSel = document.getElementById('inv-ws');
-          const emailInput = document.getElementById('inv-email');
-          const feedback = document.getElementById('inv-feedback');
-          btn.disabled = true;
-          try {
-            const res = await api('/api/workspaces/invite', 'POST', { workspaceId: wsSel.value, email: emailInput.value.trim() });
-            feedback.hidden = false;
-            feedback.className = res.ok ? 'notice' : 'notice error';
-            feedback.textContent = res.data.message || res.data.error || (res.ok ? '已邀请' : '邀请失败');
-            if (res.ok) {
-              emailInput.value = '';
-              toast(res.data.message || '邀请成功');
-              await loadSync({ silent: true });
-            }
-          } catch (err) {
-            feedback.hidden = false;
-            feedback.className = 'notice error';
-            feedback.textContent = err.message || '邀请失败';
-          } finally {
-            btn.disabled = false;
-          }
-        });
-      },
-    });
-  }
-
-  function openMembersModal(wsId) {
-    const ws = state.workspaces.find((w) => w.id === wsId);
-    if (!ws) return;
-    const members = Array.isArray(ws.members) ? ws.members : [];
-    openModal({
-      title: `成员 · ${ws.name}`,
-      bodyHtml: `
-        <p>${ws.isPersonal ? '这是你的个人空间，只有你本人可以看到其中的任务。' : `共 ${members.length} 位成员，成员可以查看并更新这个团队工作区里的任务。`}</p>
-        <div class="member-list">
-          ${members.map((m) => `
-            <div class="member-row">
-              ${avatarHtml(m.name)}
-              <div class="member-row-info">
-                <div class="member-row-name">${esc(m.name)}</div>
-                <div class="member-row-email">${esc(m.email)}</div>
-              </div>
-              <span class="${m.id === ws.ownerId ? 'tag-accent' : 'tag-soft'}">${m.id === ws.ownerId ? '创建者' : '成员'}</span>
-            </div>`).join('')}
-        </div>
-        ${ws.invitedCount ? `<p class="field-hint">另有 ${ws.invitedCount} 个邮箱已发出邀请，对方注册后自动加入。</p>` : ''}
-        ${!ws.isPersonal ? `<div class="modal-foot"><button type="button" class="btn btn-primary" id="members-invite-btn">${ICONS.mail} 邀请新成员</button></div>` : ''}`,
-      onMount(modalEl) {
-        modalEl.querySelector('#members-invite-btn')?.addEventListener('click', () => {
-          closeModal();
-          openInviteModal(ws.id);
-        });
-      },
-    });
-  }
-
-  function workspacePackage() {
-    return JSON.stringify({ schema: 1, savedAt: Date.now(), workspaces: state.workspaces, tasks: state.tasks });
-  }
-
-  async function openGithubWorkspaceModal() {
-    let repos = [];
+  function validateDesktopRequest(req) {
+    if (!req) return '';
     try {
-      const res = await api('/api/github/repos', 'GET');
-      if (!res.ok) throw new Error(res.data.error || '无法读取 GitHub 仓库');
-      repos = Array.isArray(res.data.repos) ? res.data.repos : [];
-    } catch (err) {
-      toast(err.message || '无法读取 GitHub 仓库', true);
+      const u = new URL(req.redirectUri);
+      if (u.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(u.hostname) || !u.port) {
+        return '授权回调地址无效，请回到桌面软件重新发起登录。';
+      }
+    } catch {
+      return '授权回调地址无效，请回到桌面软件重新发起登录。';
+    }
+    if (!req.state || req.state.length > 200) return '授权状态参数无效，请回到桌面软件重新发起登录。';
+    if (req.codeChallengeMethod !== 'S256' || !PKCE_CHALLENGE_RE.test(req.codeChallenge)) {
+      return '桌面端授权校验参数（PKCE）缺失或无效，请回到桌面软件重新发起登录。';
+    }
+    return '';
+  }
+
+  function buildAuthorizeUrl(req) {
+    const query = new URLSearchParams({
+      redirect_uri: req.redirectUri,
+      state: req.state,
+      code_challenge: req.codeChallenge,
+      code_challenge_method: req.codeChallengeMethod,
+    });
+    return `/api/auth/authorize?${query.toString()}`;
+  }
+
+  function clearDesktopTimer() {
+    if (desktopAuthTimer) { window.clearTimeout(desktopAuthTimer); desktopAuthTimer = null; }
+  }
+
+  async function performDesktopAuthorize() {
+    if (desktopPreflightInFlight || !state.token) return;
+    const req = getDesktopAuthRequest();
+    const validationError = validateDesktopRequest(req);
+    if (validationError) {
+      state.authorizeError = validationError;
+      renderAccount();
       return;
     }
-    openModal({
-      title: 'GitHub 工作区',
-      bodyHtml: `
-        <p class="modal-note">工作区数据会保存为仓库中的 JSON 文件。每次推送都会生成 GitHub 提交，其他设备可以从同一文件拉取。</p>
-        <form id="github-ws-form" class="modal-body">
-          <div class="field"><label for="gh-repo">GitHub 仓库</label><select id="gh-repo" required>${repos.map((repo) => `<option value="${esc(repo.fullName)}">${esc(repo.fullName)}${repo.private ? ' · 私有' : ''}</option>`).join('')}</select></div>
-          <div class="field"><label for="gh-path">工作区文件路径</label><input id="gh-path" value=".conecode/workspace.json" maxlength="400" required /></div>
-          <div class="field"><label for="gh-branch">分支（可选）</label><input id="gh-branch" placeholder="默认分支" maxlength="120" /></div>
-          <div id="gh-feedback" hidden></div>
-          <div class="modal-foot"><button type="button" class="btn btn-secondary" data-action="close-modal">取消</button><button type="button" class="btn btn-secondary" id="gh-pull">从 GitHub 拉取</button><button type="submit" class="btn btn-primary" id="gh-push">上传并提交</button></div>
-        </form>`,
-      onMount(modalEl) {
-        const form = modalEl.querySelector('#github-ws-form');
-        const feedback = modalEl.querySelector('#gh-feedback');
-        const payload = () => ({ repo: modalEl.querySelector('#gh-repo').value, path: modalEl.querySelector('#gh-path').value.trim(), branch: modalEl.querySelector('#gh-branch').value.trim() || undefined });
-        const showFeedback = (message, error = false) => { feedback.hidden = false; feedback.className = error ? 'notice error' : 'notice'; feedback.textContent = message; };
-        modalEl.querySelector('#gh-pull')?.addEventListener('click', async (event) => {
-          event.target.disabled = true;
-          try {
-            const target = payload();
-            const query = new URLSearchParams({ repo: target.repo, path: target.path, ...(target.branch ? { branch: target.branch } : {}) });
-            const res = await api(`/api/github/workspace?${query.toString()}`, 'GET');
-            if (!res.ok) throw new Error(res.data.error || '拉取失败');
-            const incoming = JSON.parse(res.data.content || '{}');
-            if (!Array.isArray(incoming.tasks) || !Array.isArray(incoming.workspaces)) throw new Error('GitHub 工作区文件格式无效');
-            state.tasks = incoming.tasks;
-            state.workspaces = incoming.workspaces;
-            closeModal();
-            renderShell();
-            toast('已从 GitHub 拉取工作区');
-          } catch (err) { showFeedback(err.message || '拉取失败', true); }
-          finally { event.target.disabled = false; }
-        });
-        form?.addEventListener('submit', async (event) => {
-          event.preventDefault();
-          const button = modalEl.querySelector('#gh-push');
-          button.disabled = true;
-          try {
-            const target = payload();
-            const res = await api('/api/github/workspace', 'POST', { ...target, content: workspacePackage(), message: 'Update ConeCode Teams workspace' });
-            if (!res.ok) throw new Error(res.data.error || '上传失败');
-            closeModal();
-            toast('工作区已上传并提交到 GitHub');
-          } catch (err) { showFeedback(err.message || '上传失败', true); }
-          finally { button.disabled = false; }
-        });
-      },
-    });
-  }
 
-  async function openAdminModal() {
+    desktopPreflightInFlight = true;
+    state.authorizing = true;
+    state.authorizeError = '';
+    renderAccount();
+    const url = buildAuthorizeUrl(req);
     try {
-      const res = await api('/api/admin/models', 'GET');
-      if (!res.ok) throw new Error(res.data.error || '无法读取模型配置');
-      const models = Array.isArray(res.data.models) ? res.data.models : [];
-      openModal({
-        title: '团队管理员 · 模型分发',
-        bodyHtml: `<p class="modal-note">管理员在这里维护团队可用模型，并把待办和分工提示词分发给成员。</p><div class="admin-model-list">${models.map((model) => `<div class="admin-model-row"><strong>${esc(model.name)}</strong><span>${esc(model.provider)} · ${esc(model.model)}</span><em>${model.enabled ? '已启用' : '已停用'}</em></div>`).join('') || '<div class="field-hint">还没有模型配置。</div>'}</div><form id="admin-model-form" class="modal-body"><div class="field-grid-2"><div class="field"><label for="model-name">显示名称</label><input id="model-name" required /></div><div class="field"><label for="model-provider">Provider</label><input id="model-provider" placeholder="openai" required /></div></div><div class="field"><label for="model-id">模型标识</label><input id="model-id" placeholder="gpt-4.1" required /></div><div class="field"><label for="model-endpoint">Endpoint（可选）</label><input id="model-endpoint" placeholder="https://api.example.com/v1" /></div><div class="modal-foot"><button type="button" class="btn btn-secondary" data-action="close-modal">关闭</button><button type="submit" class="btn btn-primary">保存模型</button></div></form><div class="admin-assignment"><h4>分配待办</h4><div class="field"><label for="assignment-task">待办</label><select id="assignment-task">${state.tasks.map((task) => `<option value="${esc(task.id)}">${esc(task.title)}</option>`).join('')}</select></div><div class="field"><label for="assignment-user">成员</label><select id="assignment-user">${Array.from(new Map(state.workspaces.flatMap((ws) => ws.members || []).map((member) => [member.id, member])).values()).map((member) => `<option value="${esc(member.id)}">${esc(member.name)} · ${esc(member.email)}</option>`).join('')}</select></div><div class="field"><label for="assignment-prompt">分工提示词</label><textarea id="assignment-prompt" placeholder="给成员的执行要求、验收条件和上下文"></textarea></div><button type="button" class="btn btn-secondary" id="assignment-save">保存分配</button></div>`,
-        onMount(modalEl) {
-          modalEl.querySelector('#admin-model-form')?.addEventListener('submit', async (event) => {
-            event.preventDefault();
-            const body = { name: modalEl.querySelector('#model-name').value.trim(), provider: modalEl.querySelector('#model-provider').value.trim(), model: modalEl.querySelector('#model-id').value.trim(), endpoint: modalEl.querySelector('#model-endpoint').value.trim() };
-            const res = await api('/api/admin/models', 'POST', body);
-            if (!res.ok) { toast(res.data.error || '模型保存失败', true); return; }
-            closeModal();
-            toast('模型配置已保存并分发给团队');
-          });
-          modalEl.querySelector('#assignment-save')?.addEventListener('click', async (event) => {
-            const button = event.target;
-            button.disabled = true;
-            try {
-              const res = await api('/api/admin/tasks/assign', 'POST', { taskId: modalEl.querySelector('#assignment-task').value, assigneeId: modalEl.querySelector('#assignment-user').value, assignmentPrompt: modalEl.querySelector('#assignment-prompt').value.trim() });
-              if (!res.ok) throw new Error(res.data.error || '分配失败');
-              await loadSync({ silent: true });
-              toast('待办和分工提示词已分发');
-            } catch (err) { toast(err.message || '分配失败', true); }
-            finally { button.disabled = false; }
-          });
-        },
-      });
-    } catch (err) { toast(err.message || '管理员配置不可用', true); }
+      // Preflight without following the 302 so invalid sessions/params show an inline error
+      // instead of stranding the user on a raw JSON page.
+      const preflight = await fetch(url, { method: 'GET', credentials: 'same-origin', redirect: 'manual', headers: { Accept: 'application/json, text/html' } });
+      if (preflight.type === 'opaqueredirect' || preflight.status === 302 || preflight.status === 303) {
+        window.location.assign(url);
+        window.setTimeout(() => {
+          if (!document.hidden) {
+            desktopPreflightInFlight = false;
+            state.authorizing = false;
+            renderAccount();
+          }
+        }, 4000);
+        return;
+      }
+      let message = `桌面端授权未完成（HTTP ${preflight.status}）`;
+      try {
+        const data = await preflight.json();
+        if (data && data.error) message = String(data.error);
+      } catch {}
+      throw new Error(message);
+    } catch (err) {
+      desktopPreflightInFlight = false;
+      state.authorizing = false;
+      state.authorizeError = err.message || '无法完成桌面端授权，请重试或回到桌面软件重新发起';
+      renderAccount();
+    }
   }
 
   // ---------- Events ----------
-  async function changeTaskStatus(taskId, status) {
-    const task = state.tasks.find((t) => t.id === taskId);
-    if (!task || !STATUS_ORDER.includes(status)) return;
-    const updated = { ...task, status, updatedAt: Date.now() };
-    try {
-      const res = await api('/api/sync', 'POST', { tasks: [updated] });
-      if (!res.ok) throw new Error(res.data.error || '状态更新失败');
-      await loadSync({ silent: true });
-      toast(`已标记为「${STATUS_LABEL[status]}」`);
-    } catch (err) {
-      toast(err.message || '状态更新失败', true);
-      renderContent();
-    }
-  }
+  document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.id === 'auth-email') state.authEmail = t.value;
+    else if (t.id === 'auth-name') state.authName = t.value;
+    else if (t.id === 'auth-account-id') state.authAccountId = t.value.trim().toLowerCase();
+    else if (t.id === 'auth-code') state.authCode = t.value.replace(/\s+/g, '');
+  });
 
   document.addEventListener('click', (e) => {
-    const target = e.target.closest('[data-action]');
-    if (!target) return;
-    const action = target.dataset.action;
-
-    if (action === 'backdrop-close') {
-      if (e.target === target) closeModal();
+    const oauthButton = e.target.closest('.oauth-btn.is-disabled');
+    if (oauthButton) {
+      e.preventDefault();
+      toast('该第三方登录方式尚未配置', true);
       return;
     }
-    if (action === 'close-modal') { closeModal(); return; }
-
-    switch (action) {
-      case 'auth-mode':
-        state.authMode = target.dataset.mode === 'register' ? 'register' : 'login';
-        state.authError = '';
-        state.authInfo = '';
-        renderAuth();
-        break;
-      case 'github-login':
-        window.location.assign('/api/auth/github/start?return_to=/');
-        break;
-      case 'logout':
-        void logout();
-        break;
-      case 'select-ws':
-        state.activeWsId = target.dataset.wsId || 'all';
-        state.statusFilter = 'all';
-        state.mobileNavOpen = false;
-        renderShell();
-        break;
-      case 'filter-status':
-        state.statusFilter = target.dataset.status || 'all';
-        renderContent();
-        break;
-      case 'clear-filter':
-        state.statusFilter = 'all';
-        state.query = '';
-        const si = document.getElementById('task-search');
-        if (si) si.value = '';
-        renderContent();
-        break;
-      case 'set-view':
-        state.viewMode = target.dataset.view === 'board' ? 'board' : 'list';
-        safeSet(LS_VIEW, state.viewMode);
-        document.querySelectorAll('[data-action="set-view"]').forEach((b) => b.classList.toggle('active', b.dataset.view === state.viewMode));
-        renderContent();
-        break;
+    const target = e.target.closest('[data-action]');
+    if (!target || target.disabled) return;
+    switch (target.dataset.action) {
       case 'toggle-theme':
         state.theme = state.theme === 'dark' ? 'light' : 'dark';
         safeSet(LS_THEME, state.theme);
         applyTheme();
+        updateChrome();
         break;
-      case 'open-mobile-nav':
-        state.mobileNavOpen = true;
-        document.getElementById('sidebar')?.classList.add('open');
+      case 'auth-mode': {
+        const nextMode = target.dataset.mode === 'register' ? 'register' : 'login';
+        if (nextMode === state.authMode) break;
+        state.authMode = nextMode;
+        resetAuthFlow(true);
+        renderAuth(state.authMode === 'register' ? 'auth-account-id' : 'auth-email');
         break;
-      case 'close-mobile-nav':
-        state.mobileNavOpen = false;
-        document.getElementById('sidebar')?.classList.remove('open');
+      }
+      case 'auth-reset':
+        resetAuthFlow(true);
+        renderAuth('auth-email');
         break;
-      case 'refresh-sync':
-        void loadSync().then((ok) => toast(ok ? '已从云端同步最新工作区与任务' : '同步未完成，请稍后重试', !ok));
+      case 'auth-email-edit':
+        resetAuthFlow(true);
+        renderAuth('auth-email');
         break;
-      case 'new-task':
-        openTaskModal(null);
+      case 'auth-resend':
+        void onRequestCode(true);
         break;
-      case 'edit-task':
-        openTaskModal(target.dataset.taskId);
+      case 'toggle-password': {
+        const input = document.getElementById('auth-password');
+        if (!input) break;
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        target.innerHTML = show ? ICONS.eyeOff : ICONS.eye;
+        target.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+        target.setAttribute('aria-pressed', String(show));
+        input.focus({ preventScroll: true });
         break;
-      case 'delete-task':
-        openDeleteTaskModal(target.dataset.taskId);
+      }
+      case 'logout':
+        void logout();
         break;
-      case 'new-ws':
-        openWorkspaceModal('create');
+      case 'account-settings':
+        state.settingsError = '';
+        state.settingsInfo = '';
+        renderSettings();
         break;
-      case 'rename-ws':
-        openWorkspaceModal('rename', target.dataset.wsId);
+      case 'account-back':
+        state.settingsError = '';
+        state.settingsInfo = '';
+        renderAccount();
         break;
-      case 'delete-ws':
-        openDeleteWorkspaceModal(target.dataset.wsId);
-        break;
-      case 'invite-open':
-        openInviteModal(target.dataset.wsId);
-        break;
-      case 'open-members':
-        openMembersModal(target.dataset.wsId);
-        break;
-      case 'github-workspace':
-        void openGithubWorkspaceModal();
-        break;
-      case 'admin-models':
-        void openAdminModal();
+      case 'authorize-desktop':
+        clearDesktopTimer();
+        void performDesktopAuthorize();
         break;
       default:
         break;
     }
   });
 
-  document.addEventListener('change', (e) => {
-    const sel = e.target.closest('select[data-status-task]');
-    if (!sel) return;
-    void changeTaskStatus(sel.dataset.statusTask, sel.value);
-  });
+  // ---------- Init ----------
+  async function checkHealth() {
+    try {
+      const h = await fetch('/api/health', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      state.serviceOnline = h.ok;
+    } catch {
+      state.serviceOnline = false;
+    }
+    updateChrome();
+  }
 
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      if (modalRoot.children.length) closeModal();
-      else if (state.mobileNavOpen) {
-        state.mobileNavOpen = false;
-        document.getElementById('sidebar')?.classList.remove('open');
+  async function loadOAuthProviders() {
+    try {
+      const response = await fetch('/api/auth/providers', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.providers) {
+        state.oauthProviders = { google: Boolean(data.providers.google), github: Boolean(data.providers.github) };
+        if (!state.token && !state.user && !getDesktopAuthRequest()) renderAuth('auth-email');
       }
-    }
-  });
+    } catch {}
+  }
 
-  // Auto-refresh every 12s when tab is visible and no modal open, plus on visibility restore.
-  window.setInterval(() => {
-    if (state.token && document.visibilityState === 'visible' && !modalRoot.children.length) {
-      void loadSync({ silent: true });
-    }
-  }, 12_000);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.token) void loadSync({ silent: true });
-  });
+  function consumeOAuthQuery() {
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get('oauth');
+    if (!result) return '';
+    const message = params.get('message') || '';
+    params.delete('oauth');
+    params.delete('message');
+    const nextQuery = params.toString();
+    const cleanUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, document.title, cleanUrl);
+    if (result === 'error') state.authError = message || '第三方登录失败，请重试';
+    return result;
+  }
 
   async function init() {
     applyTheme();
     loadSavedSession();
-    // Public health check keeps login hero status honest.
-    try {
-      const h = await fetch('/api/health', { headers: { Accept: 'application/json' } });
-      state.serviceOnline = h.ok;
-    } catch { state.serviceOnline = false; }
+    mountFrame();
 
-    const githubResult = new URLSearchParams(window.location.search).get('github');
-    if (githubResult === 'error') state.authError = 'GitHub 登录失败或被取消，请重试';
+    const oauthResult = consumeOAuthQuery();
+    void loadOAuthProviders();
 
-    // GitHub OAuth returns an HttpOnly session cookie. Resolve that cookie
-    // before asking the user to type an email and password.
-    if (!state.token) {
+    if (oauthResult === 'success' && !state.token) {
+      renderSessionLoading();
       try {
         const me = await api('/api/auth/me', 'GET');
-        if (me.ok && me.data?.user) {
-          state.user = me.data.user;
-          state.authInfo = githubResult === 'connected' ? 'GitHub 登录成功' : '';
-          renderShell();
-          await loadSync({ silent: true });
+        if (me.ok) {
+          state.user = me.data.user || null;
+          renderAccount();
+          toast(`欢迎回来，${state.user?.name || ''}`);
           return;
         }
       } catch {}
-    }
-
-    if (!state.token) {
-      renderAuth();
+      state.authError = '第三方登录已完成，但会话恢复失败，请重试';
+      renderAuth('auth-email');
       return;
     }
 
-    // Every open: verify saved token via /api/auth/me then pull this user's workspaces.
+    if (!state.token) {
+      // OAuth uses an HttpOnly cookie, so restore that session even though there
+      // is no bearer token in localStorage.
+      if (oauthResult !== 'error') {
+        renderSessionLoading();
+        try {
+          const me = await api('/api/auth/me', 'GET');
+          if (me.ok) {
+            state.user = me.data.user || null;
+            renderAccount();
+            void checkHealth();
+            return;
+          }
+        } catch {}
+      }
+      renderAuth('auth-email');
+      void checkHealth();
+      return;
+    }
+
+    renderSessionLoading();
+    void checkHealth();
     try {
       const me = await api('/api/auth/me', 'GET');
-      if (!me.ok) {
-        saveSession('', null);
-        renderAuth();
+      if (me.ok) {
+        state.user = me.data.user || state.user;
+        saveSession(state.token, state.user);
+        renderAccount();
         return;
       }
-      state.user = me.data.user || state.user;
-      renderShell();
-      const ok = await loadSync({ silent: true });
-      if (!ok) toast('云端拉取暂未成功，可点击「立即同步」重试', true);
-    } catch (err) {
-      if (state.token) {
-        renderShell();
-        toast(err.message || '网络暂时不可用', true);
-      }
+      if (!state.token) return; // 401 handler already switched to auth view.
+    } catch {
+      state.serviceOnline = false;
+      updateChrome();
+      toast('暂时无法验证登录状态，请检查网络后重试', true);
     }
+
+    saveSession('', null);
+    state.authError = '登录状态验证失败，请重新登录';
+    renderAuth('auth-email');
   }
 
   void init();

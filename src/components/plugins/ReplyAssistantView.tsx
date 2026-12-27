@@ -11,7 +11,6 @@ import {
 import { useLanguageStore } from '../../stores/language.store';
 import { loadGithubToken, useMarketStore } from '../../stores/market.store';
 import { useGithubReplyStore } from '../../stores/githubReply.store';
-import GithubFollowPanel from './GithubFollowPanel';
 import type { ReplyLanguage } from '../../types/githubReply.types';
 
 /**
@@ -110,8 +109,6 @@ export default function ReplyAssistantView({ onConfigureRepo }: { onConfigureRep
           <FiRefreshCw size={12} className={loadingList ? 'animate-spin' : ''} />
         </button>
       </div>
-
-      <GithubFollowPanel />
 
       <div className="flex items-center gap-2 mb-2 px-1">
         <label className="text-[11px] text-[var(--text-muted)]">{t('replyAssistantLanguage')}</label>

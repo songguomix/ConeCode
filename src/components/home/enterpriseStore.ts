@@ -1,15 +1,35 @@
+import { normalizeTaskWorkflowSettings, type TaskWorkflowSettings } from './taskAutoRun';
+
+export type { TaskWorkflowSettings } from './taskAutoRun';
 export type TaskStatus = 'todo' | 'doing' | 'review' | 'done';
 export type TaskPriority = '高' | '中' | '低';
+
+export interface EnterpriseNote {
+  id: string;
+  body: string;
+  authorId?: string;
+  authorName?: string;
+  createdAt: number;
+}
 
 export interface EnterpriseTask {
   id: string;
   title: string;
   prompt: string;
   assignee: string;
+  assigneeId?: string;
+  assignmentPrompt?: string;
+  claimedAt?: number;
+  note?: string;
+  notes?: EnterpriseNote[];
   functionName: string;
   status: TaskStatus;
   priority: TaskPriority;
   workspaceId?: string;
+  reviewedBy?: string;
+  reviewedById?: string;
+  reviewedAt?: number;
+  reviewNote?: string;
   updatedAt: number;
 }
 
@@ -23,8 +43,59 @@ export interface CloudWorkspace {
   updatedAt: number;
   ownerId?: string;
   memberIds?: string[];
+  adminIds?: string[];
   isPersonal?: boolean;
-  role?: 'owner' | 'member';
+  role?: 'owner' | 'admin' | 'member';
+  announcement?: string;
+  createdAt?: number;
+  invitedCount?: number;
+  members?: Array<{ id: string; name: string; email?: string; accountId?: string }>;
+}
+
+export interface GroupResourceRef {
+  kind: 'model' | 'skill';
+  id: string;
+  name: string;
+}
+
+export interface GroupMessage {
+  id: string;
+  workspaceId: string;
+  senderId: string;
+  senderName: string;
+  body: string;
+  kind?: 'text' | 'system' | 'task';
+  taskId?: string;
+  resourceRef?: GroupResourceRef;
+  createdAt: number;
+  pending?: boolean;
+}
+
+export interface GroupSharedModel {
+  id: string;
+  workspaceId: string;
+  name: string;
+  provider: string;
+  model: string;
+  endpoint?: string;
+  enabled: boolean;
+  assignedUserIds: string[];
+  createdBy?: string;
+  createdByName?: string;
+  updatedAt: number;
+}
+
+export interface GroupSharedSkill {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string;
+  content: string;
+  enabled: boolean;
+  assignedUserIds: string[];
+  createdBy?: string;
+  createdByName?: string;
+  updatedAt: number;
 }
 
 export interface EnterpriseMember {
@@ -56,7 +127,11 @@ export interface EnterpriseState {
   members: EnterpriseMember[];
   profile: EnterpriseProfile;
   sharedModels: Record<string, boolean>;
+  groupMessages: Record<string, GroupMessage[]>;
+  groupModels: Record<string, GroupSharedModel[]>;
+  groupSkills: Record<string, GroupSharedSkill[]>;
   autoPull: boolean;
+  taskWorkflow: TaskWorkflowSettings;
   lastSyncAt: number | null;
   activity: EnterpriseActivity[];
 }
@@ -64,6 +139,20 @@ export interface EnterpriseState {
 export interface RemoteSnapshot {
   tasks: EnterpriseTask[];
   workspaces: CloudWorkspace[];
+  messages?: GroupMessage[];
+  skills?: GroupSharedSkill[];
+  models?: Array<{
+    id: string;
+    workspaceId?: string;
+    name: string;
+    provider: string;
+    model: string;
+    endpoint?: string;
+    enabled?: boolean;
+    assignedUserIds?: string[];
+    updatedAt?: number;
+  }>;
+  user?: { id: string; email: string; name: string; role?: string };
   deletedIds?: Record<string, number>;
   deletedWorkspaceIds?: Record<string, number>;
   connectors?: Array<{
@@ -104,10 +193,13 @@ export const NEXT_STATUS: Record<TaskStatus, TaskStatus> = {
 export interface NewTaskInput {
   title: string;
   prompt: string;
+  note?: string;
   assignee: string;
+  assigneeId?: string;
   functionName: string;
   priority: TaskPriority;
   workspaceId?: string;
+  status?: TaskStatus;
 }
 
 function createSeedState(now: number): EnterpriseState {
@@ -171,7 +263,11 @@ function createSeedState(now: number): EnterpriseState {
     ],
     profile: { name: '我', email: '', role: '工作区管理员' },
     sharedModels: {},
+    groupMessages: {},
+    groupModels: {},
+    groupSkills: {},
     autoPull: false,
+    taskWorkflow: normalizeTaskWorkflowSettings(),
     lastSyncAt: null,
     activity: [{ id: `act-init-${now}`, text: '已初始化本地团队工作空间', time: now }],
   };
@@ -199,9 +295,13 @@ export function loadEnterpriseState(storage: StorageLike | null = defaultStorage
           members: Array.isArray(parsed.members) && parsed.members.length ? parsed.members : fallback.members,
           activity: Array.isArray(parsed.activity) ? parsed.activity : [],
           sharedModels: parsed.sharedModels && typeof parsed.sharedModels === 'object' ? parsed.sharedModels : {},
+          groupMessages: parsed.groupMessages && typeof parsed.groupMessages === 'object' ? parsed.groupMessages : {},
+          groupModels: parsed.groupModels && typeof parsed.groupModels === 'object' ? parsed.groupModels : {},
+          groupSkills: parsed.groupSkills && typeof parsed.groupSkills === 'object' ? parsed.groupSkills : {},
           cloudWorkspaces: Array.isArray(parsed.cloudWorkspaces) ? parsed.cloudWorkspaces : [],
           deletedTasks: parsed.deletedTasks && typeof parsed.deletedTasks === 'object' ? parsed.deletedTasks : {},
           deletedWorkspaceIds: parsed.deletedWorkspaceIds && typeof parsed.deletedWorkspaceIds === 'object' ? parsed.deletedWorkspaceIds : {},
+          taskWorkflow: normalizeTaskWorkflowSettings(parsed.taskWorkflow),
         };
       }
     }
@@ -238,18 +338,20 @@ export function addTask(state: EnterpriseState, input: NewTaskInput, now = Date.
     id: makeId('task', now),
     title: input.title.trim(),
     prompt: input.prompt.trim(),
+    note: input.note?.trim() || '',
     assignee: input.assignee || state.profile.name,
     functionName: input.functionName.trim() || '未分类',
     priority: input.priority,
-    status: 'todo',
+    status: input.status && STATUS_LABEL[input.status] ? input.status : 'todo',
     updatedAt: now,
   };
   if (input.workspaceId && input.workspaceId !== 'all') task.workspaceId = input.workspaceId;
+  if (input.assigneeId) task.assigneeId = input.assigneeId;
   if (!task.title || !task.prompt) return state;
   return { ...state, tasks: [task, ...state.tasks], activity: pushActivity(state, `创建了任务「${task.title}」`, now) };
 }
 
-export function updateTask(state: EnterpriseState, id: string, patch: Partial<NewTaskInput>, now = Date.now()): EnterpriseState {
+export function updateTask(state: EnterpriseState, id: string, patch: Partial<NewTaskInput> & Partial<Pick<EnterpriseTask, 'assigneeId' | 'reviewNote'>>, now = Date.now()): EnterpriseState {
   const target = state.tasks.find((task) => task.id === id);
   if (!target) return state;
   const updated = touchTask({ ...target, ...patch }, now);
@@ -272,6 +374,79 @@ export function setTaskStatus(state: EnterpriseState, id: string, status: TaskSt
   };
 }
 
+export type TaskWorkspaceRef = Pick<CloudWorkspace, 'ownerId' | 'adminIds' | 'isPersonal' | 'role'> | null | undefined;
+
+/**
+ * Group tasks are reviewed by the group organizer/admins (or platform admins).
+ * Local/personal tasks outside a group workspace are self-reviewed so solo work is not blocked.
+ */
+export function isTaskReviewer(
+  task: Pick<EnterpriseTask, 'workspaceId'>,
+  workspace: TaskWorkspaceRef,
+  user: { id?: string; role?: string },
+): boolean {
+  if (workspace && workspace.isPersonal) return true;
+  if (!workspace) return true;
+  if (user.role === 'admin') return true;
+  if (workspace.role === 'owner' || workspace.role === 'admin') return true;
+  const uid = user.id || '';
+  if (!uid) return false;
+  if (workspace.ownerId && workspace.ownerId === uid) return true;
+  return Array.isArray(workspace.adminIds) && workspace.adminIds.includes(uid);
+}
+
+/** Tasks awaiting review or already approved (done) are content-locked to reviewers only. */
+export function canEditTaskContent(
+  task: EnterpriseTask,
+  workspace: TaskWorkspaceRef,
+  user: { id?: string; role?: string },
+): boolean {
+  if (task.status === 'review' || task.status === 'done') return isTaskReviewer(task, workspace, user);
+  return true;
+}
+
+export function submitTaskForReview(state: EnterpriseState, id: string, actor: { name?: string }, now = Date.now()): EnterpriseState {
+  const target = state.tasks.find((task) => task.id === id);
+  if (!target || (target.status !== 'todo' && target.status !== 'doing')) return state;
+  const updated = touchTask({ ...target, status: 'review' as TaskStatus, reviewNote: '', reviewedBy: undefined, reviewedById: undefined, reviewedAt: undefined }, now);
+  const actorName = actor.name?.trim() || state.profile.name;
+  return {
+    ...state,
+    tasks: state.tasks.map((task) => (task.id === id ? updated : task)),
+    activity: pushActivity(state, `${actorName} 提交了「${target.title}」等待审核`, updated.updatedAt),
+  };
+}
+
+export function decideTaskReview(
+  state: EnterpriseState,
+  id: string,
+  decision: { approved: boolean; note?: string },
+  reviewer: { id?: string; name?: string; role?: string },
+  workspace: TaskWorkspaceRef,
+  now = Date.now(),
+): EnterpriseState {
+  const target = state.tasks.find((task) => task.id === id);
+  if (!target || !isTaskReviewer(target, workspace, reviewer)) return state;
+  if (decision.approved && target.status === 'done') return state;
+  if (!decision.approved && target.status !== 'review' && target.status !== 'done') return state;
+
+  const trimmedNote = decision.note?.trim() || '';
+  const updated = touchTask({
+    ...target,
+    status: (decision.approved ? 'done' : 'doing') as TaskStatus,
+    reviewedBy: reviewer.name?.trim() || '管理员',
+    reviewedById: reviewer.id || '',
+    reviewedAt: now,
+    reviewNote: decision.approved ? trimmedNote : (trimmedNote || '请根据审核意见修改后重新提交'),
+  }, now);
+  const actionText = decision.approved ? '审核通过' : '审核退回';
+  return {
+    ...state,
+    tasks: state.tasks.map((task) => (task.id === id ? updated : task)),
+    activity: pushActivity(state, `${updated.reviewedBy} ${actionText}了「${target.title}」`, updated.updatedAt),
+  };
+}
+
 export function removeTask(state: EnterpriseState, id: string, now = Date.now()): EnterpriseState {
   const target = state.tasks.find((task) => task.id === id);
   if (!target) return state;
@@ -284,7 +459,7 @@ export function removeTask(state: EnterpriseState, id: string, now = Date.now())
 }
 
 function taskSignature(task: EnterpriseTask): string {
-  return [task.title, task.prompt, task.assignee, task.functionName, task.priority, task.status, task.workspaceId || '', task.updatedAt].join('\u0000');
+  return [task.title, task.prompt, task.note || '', JSON.stringify(task.notes || []), task.assignmentPrompt || '', task.assignee, task.functionName, task.priority, task.status, task.workspaceId || '', task.reviewedBy || '', task.reviewedById || '', task.reviewedAt || 0, task.reviewNote || '', task.updatedAt].join('\u0000');
 }
 
 function tombstoneFor(tombstones: Record<string, number>, id: string): number {
@@ -369,6 +544,169 @@ export function pullFromCloud(state: EnterpriseState, now = Date.now()): { state
   return { state: next, count: toPull };
 }
 
+export function mergeGroupMessages(current: GroupMessage[] = [], incoming: GroupMessage[] = []): GroupMessage[] {
+  const byId = new Map<string, GroupMessage>();
+  for (const message of [...current, ...incoming]) {
+    if (!message || !message.id || !message.workspaceId || typeof message.body !== 'string') continue;
+    const existing = byId.get(message.id);
+    if (!existing || (existing.pending && !message.pending) || message.createdAt >= existing.createdAt) {
+      byId.set(message.id, { ...message, body: message.body.slice(0, 4000) });
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt).slice(-500);
+}
+
+export function mergeIncomingGroupMessages(state: EnterpriseState, messages: GroupMessage[]): EnterpriseState {
+  if (!Array.isArray(messages) || !messages.length) return state;
+  const byWorkspace = new Map<string, GroupMessage[]>();
+  for (const message of messages) {
+    if (!message?.workspaceId || !message.id) continue;
+    byWorkspace.set(message.workspaceId, [...(byWorkspace.get(message.workspaceId) || []), message]);
+  }
+  const nextMessages = { ...state.groupMessages };
+  for (const [workspaceId, batch] of byWorkspace) {
+    nextMessages[workspaceId] = mergeGroupMessages(state.groupMessages[workspaceId] || [], batch);
+  }
+  return { ...state, groupMessages: nextMessages };
+}
+
+export function appendLocalGroupMessage(state: EnterpriseState, message: GroupMessage): EnterpriseState {
+  const current = state.groupMessages[message.workspaceId] || [];
+  return {
+    ...state,
+    groupMessages: {
+      ...state.groupMessages,
+      [message.workspaceId]: mergeGroupMessages(current, [message]),
+    },
+  };
+}
+
+export function createLocalGroup(
+  state: EnterpriseState,
+  input: { name: string; announcement?: string; ownerId?: string; ownerName?: string; ownerEmail?: string },
+  now = Date.now(),
+): { state: EnterpriseState; group: CloudWorkspace } {
+  const name = input.name.trim().slice(0, 120);
+  const ownerId = input.ownerId || 'local-self';
+  const ownerName = (input.ownerName || state.profile.name || '我').trim();
+  const id = `ws-group-${now.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const group: CloudWorkspace = {
+    id,
+    name: name || '未命名组织群',
+    rootPath: '',
+    owner: ownerName,
+    deviceLabel: '组织群聊',
+    announcement: (input.announcement || '').trim().slice(0, 500) || '在这个群里同步进展、共享模型与 Skill。',
+    ownerId,
+    memberIds: [ownerId],
+    adminIds: [],
+    isPersonal: false,
+    role: 'owner',
+    createdAt: now,
+    lastSyncedAt: now,
+    updatedAt: now,
+    members: [{ id: ownerId, name: ownerName, ...(input.ownerEmail ? { email: input.ownerEmail } : {}) }],
+  };
+  const next: EnterpriseState = {
+    ...state,
+    cloudWorkspaces: [group, ...state.cloudWorkspaces],
+    activity: pushActivity(state, `创建了组织群「${group.name}」`, now),
+  };
+  return {
+    group,
+    state: appendLocalGroupMessage(next, {
+      id: `msg-welcome-${now.toString(36)}`,
+      workspaceId: group.id,
+      senderId: '',
+      senderName: '群助手',
+      body: `${ownerName} 创建了组织群「${group.name}」。你可以邀请成员进群，并在共享面板里配置模型和 Skill。`,
+      kind: 'system',
+      createdAt: now,
+    }),
+  };
+}
+
+export function updateLocalGroup(
+  state: EnterpriseState,
+  workspaceId: string,
+  patch: Partial<Pick<CloudWorkspace, 'name' | 'announcement' | 'members' | 'memberIds' | 'adminIds'>>,
+  now = Date.now(),
+): EnterpriseState {
+  return {
+    ...state,
+    cloudWorkspaces: state.cloudWorkspaces.map((ws) => ws.id === workspaceId ? { ...ws, ...patch, updatedAt: now } : ws),
+  };
+}
+
+export function setLocalGroupMemberRole(
+  state: EnterpriseState,
+  workspaceId: string,
+  memberId: string,
+  role: 'admin' | 'member',
+  now = Date.now(),
+): EnterpriseState {
+  const ws = state.cloudWorkspaces.find((item) => item.id === workspaceId);
+  if (!ws || memberId === ws.ownerId) return state;
+  const memberIds = ws.memberIds?.includes(memberId) ? ws.memberIds : [...(ws.memberIds || []), memberId];
+  const adminIds = role === 'admin'
+    ? Array.from(new Set([...(ws.adminIds || []), memberId]))
+    : (ws.adminIds || []).filter((id) => id !== memberId);
+  return updateLocalGroup(state, workspaceId, { memberIds, adminIds }, now);
+}
+
+export function removeLocalGroupMember(
+  state: EnterpriseState,
+  workspaceId: string,
+  memberId: string,
+  now = Date.now(),
+): EnterpriseState {
+  const ws = state.cloudWorkspaces.find((item) => item.id === workspaceId);
+  if (!ws || !memberId || memberId === ws.ownerId) return state;
+  const removedName = (ws.members || []).find((member) => member.id === memberId)?.name || memberId;
+  const members = (ws.members || []).filter((member) => member.id !== memberId);
+  const memberIds = (ws.memberIds || []).filter((id) => id !== memberId);
+  const adminIds = (ws.adminIds || []).filter((id) => id !== memberId);
+  const next = updateLocalGroup(state, workspaceId, { members, memberIds, adminIds }, now);
+  return appendLocalGroupMessage(next, {
+    id: `msg-remove-${now.toString(36)}-${memberId}`,
+    workspaceId,
+    senderId: '',
+    senderName: '群助手',
+    body: `成员 ${removedName} 已被移出群聊`,
+    kind: 'system',
+    createdAt: now,
+  });
+}
+
+export function upsertGroupModel(state: EnterpriseState, model: GroupSharedModel): EnterpriseState {
+  const list = state.groupModels[model.workspaceId] || [];
+  return {
+    ...state,
+    groupModels: {
+      ...state.groupModels,
+      [model.workspaceId]: [model, ...list.filter((item) => item.id !== model.id)],
+    },
+  };
+}
+
+export function upsertGroupSkill(state: EnterpriseState, skill: GroupSharedSkill): EnterpriseState {
+  const list = state.groupSkills[skill.workspaceId] || [];
+  return {
+    ...state,
+    groupSkills: {
+      ...state.groupSkills,
+      [skill.workspaceId]: [skill, ...list.filter((item) => item.id !== skill.id)],
+    },
+  };
+}
+
+export function removeGroupResource(state: EnterpriseState, kind: 'model' | 'skill', workspaceId: string, id: string): EnterpriseState {
+  if (kind === 'model') {
+    return { ...state, groupModels: { ...state.groupModels, [workspaceId]: (state.groupModels[workspaceId] || []).filter((item) => item.id !== id) } };
+  }
+  return { ...state, groupSkills: { ...state.groupSkills, [workspaceId]: (state.groupSkills[workspaceId] || []).filter((item) => item.id !== id) } };
+}
+
 export function workspaceIdForPath(rootPath: string): string {
   const normalized = rootPath.trim().replace(/\\/g, '/').replace(/\/+$/, '');
   let hash = 5381;
@@ -422,11 +760,13 @@ export function applyRemoteSync(state: EnterpriseState, snapshot: RemoteSnapshot
     else if (ws.lastSyncedAt > existing.lastSyncedAt) wsMap.set(ws.id, { ...existing, lastSyncedAt: ws.lastSyncedAt });
   }
 
-  const next: EnterpriseState = {
+  let next: EnterpriseState = {
     ...state,
     tasks: [...mergedTasks.values()].sort((a, b) => b.updatedAt - a.updatedAt),
     cloudTasks: snapshot.tasks.filter((task) => !isDeletedBy(deletedTasks, task)),
     cloudWorkspaces: [...wsMap.values()].sort((a, b) => b.lastSyncedAt - a.lastSyncedAt),
+    groupModels: { ...state.groupModels },
+    groupSkills: { ...state.groupSkills },
     deletedTasks,
     deletedWorkspaceIds,
     lastSyncAt: now,
@@ -434,6 +774,15 @@ export function applyRemoteSync(state: EnterpriseState, snapshot: RemoteSnapshot
       ? state.activity
       : pushActivity(state, `已从云端同步 ${snapshot.workspaces.length} 个工作区、${snapshot.tasks.length} 项任务`, now),
   };
+  for (const model of snapshot.models || []) {
+    if (model.workspaceId) next = upsertGroupModel(next, model as GroupSharedModel);
+  }
+  for (const skill of snapshot.skills || []) {
+    if (skill.workspaceId) next = upsertGroupSkill(next, skill);
+  }
+  if (Array.isArray(snapshot.messages) && snapshot.messages.length) {
+    next = mergeIncomingGroupMessages(next, snapshot.messages);
+  }
   return next;
 }
 
@@ -455,12 +804,15 @@ export function importTasksBundle(state: EnterpriseState, incoming: unknown, now
       id: task.id,
       title: task.title,
       prompt: task.prompt,
+      note: typeof task.note === 'string' ? task.note : '',
+      ...(Array.isArray(task.notes) ? { notes: task.notes.filter((note) => note && typeof note.body === 'string').slice(-200) } : {}),
       assignee: typeof task.assignee === 'string' && task.assignee ? task.assignee : state.profile.name,
       functionName: typeof task.functionName === 'string' && task.functionName ? task.functionName : '未分类',
       status,
       priority: task.priority === '高' || task.priority === '低' ? task.priority : '中',
       updatedAt: typeof task.updatedAt === 'number' ? task.updatedAt : now,
       ...(task.workspaceId ? { workspaceId: task.workspaceId } : {}),
+      ...(typeof task.assignmentPrompt === 'string' ? { assignmentPrompt: task.assignmentPrompt } : {}),
     };
     if (!local || normalized.updatedAt > local.updatedAt) {
       byId.set(task.id, normalized);
@@ -487,6 +839,25 @@ export function toggleSharedModel(state: EnterpriseState, key: string): Enterpri
 
 export function setAutoPull(state: EnterpriseState, enabled: boolean): EnterpriseState {
   return { ...state, autoPull: enabled };
+}
+
+export function setTaskWorkflow(state: EnterpriseState, patch: Partial<TaskWorkflowSettings>): EnterpriseState {
+  return { ...state, taskWorkflow: normalizeTaskWorkflowSettings({ ...state.taskWorkflow, ...patch }) };
+}
+
+export function appendTaskNote(state: EnterpriseState, taskId: string, body: string, authorName = state.profile.name, now = Date.now()): EnterpriseState {
+  const clean = body.trim();
+  const target = state.tasks.find((task) => task.id === taskId);
+  if (!clean || !target) return state;
+  const entry = {
+    id: `note-${now.toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+    body: clean,
+    authorName,
+    createdAt: now,
+  };
+  const notes = [...(target.notes || []), entry].slice(-200);
+  const updated = touchTask({ ...target, notes }, now);
+  return { ...state, tasks: state.tasks.map((task) => (task.id === taskId ? updated : task)) };
 }
 
 export function saveProfile(state: EnterpriseState, profile: EnterpriseProfile, now = Date.now()): EnterpriseState {

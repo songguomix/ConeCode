@@ -88,7 +88,7 @@ export default function CheckpointRollbackDialog({ messageId, onDismiss }: { mes
               <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
                 <span className="relative inline-flex">
                   <input type="checkbox" checked={revertFiles} disabled={busy} onChange={(event) => setRevertFiles(event.target.checked)}
-                  className="peer h-4 w-4 cursor-pointer appearance-none rounded border border-[var(--text-muted)] checked:border-[var(--confirm-blue)] checked:bg-[var(--confirm-blue)] forced-colors:appearance-auto" />
+                  className="peer h-4 w-4 cursor-pointer appearance-none rounded border border-[var(--text-muted)] checked:border-[var(--composer-button)] checked:bg-[var(--composer-button)] forced-colors:appearance-auto" />
                   <FiCheck aria-hidden="true" size={12} strokeWidth={3} className="pointer-events-none absolute left-0.5 top-0.5 hidden text-[var(--on-confirm)] peer-checked:block forced-colors:invisible" />
                 </span>
                 {t('checkpointRevertFiles')}
@@ -117,9 +117,9 @@ export default function CheckpointRollbackDialog({ messageId, onDismiss }: { mes
         </div>
         <footer className="flex shrink-0 justify-end gap-2 px-5 pb-4 pt-5">
           <button type="button" onClick={onDismiss} disabled={busy}
-            className="rounded-full px-4 py-2 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-3)] disabled:opacity-50">{t('cancel')}</button>
+            className="rounded-full bg-[var(--composer-button)] px-4 py-2 text-sm font-medium text-[var(--composer-bg)] hover:bg-[color-mix(in_srgb,var(--composer-button)_88%,black)] disabled:opacity-50">{t('cancel')}</button>
           <button type="submit" disabled={busy || !scope.first || executing}
-            className="inline-flex items-center gap-2 rounded-full bg-[var(--confirm-blue)] px-4 py-2 text-sm font-semibold text-[var(--on-confirm)] hover:bg-[var(--confirm-blue-hover)] disabled:opacity-50">
+            className="inline-flex items-center gap-2 rounded-full bg-[var(--composer-button)] px-4 py-2 text-sm font-semibold text-[var(--composer-bg)] hover:bg-[color-mix(in_srgb,var(--composer-button)_88%,black)] disabled:opacity-50">
             {t('confirmCheckpointRollback')}{busy ? <FiLoader aria-hidden="true" size={14} className="animate-spin" /> : <FiCornerDownLeft aria-hidden="true" size={14} />}
           </button>
         </footer>

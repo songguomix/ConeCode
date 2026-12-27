@@ -1,17 +1,19 @@
 import { Personalization } from '../blocks/Personalization';
 import { FiLayout } from 'react-icons/fi';
 import { useState, useEffect, useRef, useId, type Dispatch, type SetStateAction } from 'react';
-import { FiX, FiPlus, FiEdit3, FiTrash2, FiCheck, FiServer, FiZap, FiRefreshCw, FiSliders, FiPackage, FiCpu, FiBell, FiBox, FiGlobe, FiFileText, FiDownload, FiMonitor, FiSun, FiMoon } from 'react-icons/fi';
+import { FiX, FiPlus, FiEdit3, FiTrash2, FiCheck, FiServer, FiZap, FiRefreshCw, FiSliders, FiPackage, FiCpu, FiBell, FiBox, FiGlobe, FiFileText, FiDownload, FiMonitor, FiSun, FiMoon, FiKey, FiUsers } from 'react-icons/fi';
 import { useUIStore, useProviderStore, useLanguageStore, useSettingsStore, useThemeStore, useUpdateStore, LOCALES } from '../../stores';
 import type { ProviderConfig, ProviderType } from '../../types';
 import MemoryPanel from '../memory/MemoryPanel';
 import SkillsPanel from '../skills/SkillsPanel';
 import UpdateSettingsPanel from '../update/UpdateSettingsPanel';
 import SettingsPlugins from './SettingsPlugins';
+import CredentialsSettingsPanel from './CredentialsSettingsPanel';
 import ShortcutCard from '../screenshot/ShortcutCard';
 import FreeProviderCard from './FreeProviderCard';
 import PromptsSettingsPanel from './PromptsSettingsPanel';
 import { parseMcpConfig } from './mcpConfig';
+import AccountSettingsPanel from '../home/AccountSettingsPanel';
 
 const MCP_PLACEHOLDER = `{
   "mcpServers": {
@@ -123,6 +125,7 @@ const emptyProviderDraft = (): ProviderDraft => ({ name: '', type: 'openai', bas
 
 export default function SettingsModal() {
   const toggleSettings = useUIStore((s) => s.toggleSettings);
+  const settingsSection = useUIStore((s) => s.settingsSection);
   const providers = useProviderStore((s) => s.providers);
   const addProvider = useProviderStore((s) => s.addProvider);
   const updateProvider = useProviderStore((s) => s.updateProvider);
@@ -193,8 +196,10 @@ export default function SettingsModal() {
   // the old single column meant scrolling past MCP to reach a provider key.
   const SECTIONS = [
     { id: 'general', label: 'setGeneral', icon: <FiSliders size={14} /> },
+    { id: 'account', label: 'accountAndTeam', icon: <FiUsers size={14} /> },
     { id: 'layout', label: 'layoutTitle', icon: <FiLayout size={14} /> },
     { id: 'providers', label: 'setProviders', icon: <FiServer size={14} /> },
+    { id: 'credentials', label: 'setCredentials', icon: <FiKey size={14} /> },
     { id: 'prompts', label: 'setPrompts', icon: <FiFileText size={14} /> },
     { id: 'skills', label: 'skills', icon: <FiPackage size={14} /> },
     { id: 'plugins', label: 'plugins', icon: <FiBox size={14} /> },
@@ -202,9 +207,12 @@ export default function SettingsModal() {
     { id: 'mcp', label: 'mcpServers', icon: <FiZap size={14} /> },
     { id: 'updates', label: 'setUpdates', icon: <FiDownload size={14} /> },
   ] as const;
+  type SettingsSectionId = (typeof SECTIONS)[number]['id'];
+  const isSectionId = (value?: string): value is SettingsSectionId => !!value && SECTIONS.some((sec) => sec.id === value);
   const pluginId = useUIStore((s) => s.settingsPluginId);
-  const [section, setSection] = useState<(typeof SECTIONS)[number]['id']>(pluginId ? 'plugins' : 'general');
+  const [section, setSection] = useState<SettingsSectionId>(isSectionId(settingsSection) ? settingsSection : pluginId ? 'plugins' : 'general');
   useEffect(() => { if (pluginId) setSection('plugins'); }, [pluginId]);
+  useEffect(() => { if (isSectionId(settingsSection)) setSection(settingsSection); }, [settingsSection]);
   const currentSec = SECTIONS.find((s) => s.id === section) || SECTIONS[0];
 
   useEffect(() => {
@@ -220,7 +228,7 @@ export default function SettingsModal() {
       onClick={(e) => { if (e.target === e.currentTarget) toggleSettings(); }}
       className="fixed inset-0 bg-black/45 backdrop-blur-sm flex items-center justify-center z-50 p-4 anim-scrim"
     >
-      <div role="dialog" aria-modal="true" aria-label={t('settings')} className="w-[860px] max-w-[calc(100vw-32px)] h-[620px] max-h-[calc(100dvh-32px)] bg-[var(--bg-0)] border border-[var(--border)] rounded-2xl shadow-2xl flex overflow-hidden anim-modal ring-1 ring-black/5 dark:ring-white/10">
+      <div role="dialog" aria-modal="true" aria-label={t('settings')} className="w-[960px] max-w-[calc(100vw-24px)] h-[680px] max-h-[calc(100dvh-24px)] bg-[var(--bg-0)] border border-[var(--border)] rounded-2xl shadow-2xl flex overflow-hidden anim-modal ring-1 ring-black/5 dark:ring-white/10">
 
         {/* ---- Left rail ---- */}
         <div className="w-14 sm:w-[168px] md:w-[200px] shrink-0 bg-[var(--bg-1)] border-r border-[var(--border)] flex flex-col">
@@ -230,11 +238,16 @@ export default function SettingsModal() {
             </div>
             <h2 className="hidden sm:block text-[15.5px] font-bold text-[var(--text-primary)] font-serif tracking-tight">{t('settings')}</h2>
           </div>
-          <nav aria-label={t('settings')} className="flex-1 px-1.5 sm:px-2.5 py-3 space-y-1 overflow-y-auto">
+          <nav aria-label={t('settings')} className="flex-1 flex flex-col gap-1 px-1.5 sm:px-2.5 py-3 overflow-y-auto">
             {SECTIONS.map((sec) => (
               <button
                 key={sec.id}
-                onClick={() => setSection(sec.id)}
+                onClick={() => {
+                  setSection(sec.id);
+                  // Clear the external navigation target so a later openSettings
+                  // for the same section re-triggers navigation.
+                  if (useUIStore.getState().settingsSection) useUIStore.setState({ settingsSection: undefined });
+                }}
                 title={t(sec.label)}
                 aria-label={t(sec.label)}
                 aria-current={section === sec.id ? 'page' : undefined}
@@ -279,6 +292,8 @@ export default function SettingsModal() {
           ) : (
             <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-3.5">
               {section === 'layout' && <Personalization />}
+              {section === 'account' && <AccountSettingsPanel />}
+              {section === 'credentials' && <CredentialsSettingsPanel />}
               {section === 'general' && (
               <>
                 <div className="divide-y divide-[var(--border)] rounded-2xl border border-[var(--border)] bg-[var(--bg-2)]">

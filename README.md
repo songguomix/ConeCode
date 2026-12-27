@@ -238,7 +238,7 @@ Manage built-in plugins in **Settings → Plugins**, or let the agent guide you 
 
 | Plugin | What it does |
 |---|---|
-| **GitHub Sync** | Saves repository presets, authenticates via the free [GitHub CLI](https://cli.github.com/) or a PAT, creates branches, and pushes selected local branches; shares credentials with **GitHub Release publishing** and the **Issue/PR Reply Assistant** (drafts locally, posts only after confirmation; continuous webhook replies are available via the optional self-hosted [`github-reply-bot/`](github-reply-bot/README.md)) |
+| **GitHub Sync** | Saves repository presets, authenticates via the free [GitHub CLI](https://cli.github.com/) or a PAT, creates branches, pushes branches, and publishes Releases; includes a built-in **Auto Bot** tab for automatic PR checks (CI checks / merge conflicts), automatic issue task pulling (manual run or background agents), and auto-reply with no separate webhook service; also keeps the manual, confirmation-first **Reply Assistant** |
 | **Performance Check** | Audits the app for performance defects—report-only, never edits files |
 | **Security Review** | Rule-based vulnerability review for the whole repo or changed files only |
 | **TODO Scan** | Sweeps the repository for `TODO`/`FIXME` entries sorted by staleness |

@@ -196,6 +196,37 @@ describe('newConversation reuses blank chats', () => {
     expect(created).toHaveLength(0);
     expect(useChatStore.getState().activeConversationId).toBe('work');
   });
+
+  it('does not restore a stale snapshot when a reused chat changes extra roots', async () => {
+    const workBlank: Conversation = {
+      ...blankChat('work', 2),
+      rootPath: '/proj',
+      isChatMode: false,
+    };
+    // This is the editor state that was cached the last time the conversation
+    // was left. Its primary folder is unchanged, but its secondary folder is
+    // no longer the conversation binding.
+    useWorkspaceStore.setState({
+      rootPath: '/proj',
+      extraRoots: [{ path: '/old-extra', files: [] }],
+    });
+    const staleSnapshot = useWorkspaceStore.getState().saveSnapshot();
+    useWorkspaceStore.setState({ rootPath: null, extraRoots: [] });
+    useChatStore.setState({
+      conversations: [workBlank],
+      activeConversationId: null,
+      messages: [],
+      workspaceSnapshots: new Map([[workBlank.id, staleSnapshot]]),
+    });
+    useUIStore.setState({ viewMode: 'work' });
+    counts = { work: 0 };
+
+    const id = await useChatStore.getState().newConversation('p1', 'm1', '/proj', ['/new-extra']);
+
+    expect(id).toBe('work');
+    expect(useWorkspaceStore.getState().rootPath).toBe('/proj');
+    expect(useWorkspaceStore.getState().extraRoots.map((root) => root.path)).toEqual(['/new-extra']);
+  });
 });
 
 describe('newRsiConversation reuses blank RSI sessions', () => {

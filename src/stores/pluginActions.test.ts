@@ -113,6 +113,47 @@ describe('plugin tools', () => {
     useGithubFollowStore.getState().stop();
   });
 
+  it('controls the unified PR-check, task-pull and auto-reply Bot via plugin operations without popups', async () => {
+    const confirm = vi.fn(() => true);
+    const checkPrs = vi.fn(async () => ({ ok: true, items: [{ number: 3, title: 'PR', checkState: 'success', mergeable: true }] }));
+    const pullTasks = vi.fn(async () => ({
+      ok: true,
+      items: [{ number: 9, title: 'Fix login', body: 'Broken redirect', isPullRequest: false, author: 'a', labels: ['task'], assignees: [], comments: 0, updatedAt: '', url: 'https://github.com/owner/project/issues/9' }],
+    }));
+    vi.stubGlobal('window', {
+      confirm,
+      electronAPI: { githubReply: { checkPrs, pullTasks } },
+    });
+    localStorage.removeItem('conecode.pluginToken');
+    const { useGithubBotStore } = await import('./githubBot.store');
+    useGithubBotStore.getState().stop();
+    useGithubBotStore.setState({
+      config: { ...useGithubBotStore.getInitialState().config },
+      tasks: [], prChecks: [], logs: [],
+    });
+
+    try {
+      const started = await callPlugin('github-sync', 'bot_start', {
+        repo: 'owner/project', autoCheckPrs: true, autoPullTasks: true, autoReply: false, taskLabels: 'task, bot',
+      }, ctx);
+      expect(JSON.parse(started.result).running).toBe(true);
+      expect(checkPrs).toHaveBeenCalledTimes(1);
+      expect(pullTasks).toHaveBeenCalledWith(expect.objectContaining({ repo: 'owner/project', labels: ['task', 'bot'] }));
+
+      const status = JSON.parse((await callPlugin('github-sync', 'bot_status', {}, ctx)).result);
+      expect(status.config.autoReply).toBe(false);
+      expect(status.prChecks).toHaveLength(1);
+      expect(status.tasks).toHaveLength(1);
+      expect(status.tasks[0]).not.toHaveProperty('body');
+      expect(confirm).not.toHaveBeenCalled();
+
+      await callPlugin('github-sync', 'bot_stop', {}, ctx);
+      expect(useGithubBotStore.getState().running).toBe(false);
+    } finally {
+      useGithubBotStore.getState().stop();
+    }
+  });
+
   it.each(['security-review', 'todo-scan', 'commit-msg', 'repo-map'])('runs %s only with its enabled skill in the right project', async id => {
     const launch = vi.fn(async () => 'child');
     const skill = { id, name: id, description: '', body: 'instructions', tags: [], source: 'builtin' as const, scope: 'global' as const };

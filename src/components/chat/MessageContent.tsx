@@ -4,7 +4,7 @@ import { memo, useMemo, useState, type ReactNode } from 'react';
 import {
   FiBookOpen, FiFileText, FiFolder, FiEdit3, FiFilePlus, FiFolderPlus, FiTrash2,
   FiMove, FiCopy, FiTerminal, FiExternalLink, FiInfo, FiCheck,
-  FiSearch, FiList, FiCheckSquare, FiGitBranch, FiGlobe, FiUsers, FiZap, FiDownload, FiPackage, FiImage, FiUploadCloud, FiCamera,
+  FiSearch, FiList, FiCheckSquare, FiGitBranch, FiGlobe, FiUsers, FiZap, FiDownload, FiPackage, FiImage, FiUploadCloud, FiCamera, FiKey,
 } from 'react-icons/fi';
 import { useLanguageStore } from '../../stores';
 import { highlightCode } from '../editor/highlight';
@@ -115,6 +115,8 @@ function actionMeta(a: AnyAction): { icon: ReactNode; verbKey: string; detail: s
     case 'download': return { icon: <FiDownload size={13} />, verbKey: 'downloadFile', detail: a.url || '', mono: true };
     case 'mcp_call': return { icon: <FiZap size={13} />, verbKey: 'mcpTool', detail: [a.server, a.tool].filter(Boolean).join(':'), mono: true };
     case 'plugin_list': return { icon: <FiPackage size={13} />, verbKey: 'plugins', detail: a.id || '' };
+    case 'credential_list': return { icon: <FiKey size={13} />, verbKey: 'credToolList', detail: a.query || '' };
+    case 'credential_get': return { icon: <FiKey size={13} />, verbKey: 'credToolGet', detail: a.query || a.name || a.id || '' };
     case 'plugin_call': return { icon: <FiZap size={13} />, verbKey: 'plugins', detail: [a.id, a.operation].filter(Boolean).join(' · '), mono: true };
     case 'use_skill': return { icon: <FiPackage size={13} />, verbKey: 'useSkill', detail: a.id || '', mono: true };
     case 'spawn_agent': return { icon: <FiUsers size={13} />, verbKey: 'subAgent', detail: (a.task || '').slice(0, 60) };

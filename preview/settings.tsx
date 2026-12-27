@@ -9,7 +9,46 @@ import { useSkillsStore } from '../src/stores/skills.store';
 import { useMemoryStore } from '../src/stores/memory.store';
 import { useWorkspaceStore } from '../src/stores/workspace.store';
 
+const mockCredentials = [
+  { id: 'cred-demo-1', name: '生产服务器 1', category: 'server', host: '203.0.113.24', port: '22', username: 'root', password: 'DemoSsh#2026', url: '', notes: 'Ubuntu 24.04，登录后先切换 sudo', allowAi: true, createdAt: 1, updatedAt: 3 },
+  { id: 'cred-demo-2', name: '订单库 MySQL', category: 'database', host: '10.0.4.16', port: '3306', username: 'report_ro', password: 'DbPass!456', url: '', notes: '只读账号，仅限查询报表', allowAi: true, createdAt: 2, updatedAt: 2 },
+  { id: 'cred-demo-3', name: '个人 GitHub', category: 'website', host: '', port: '', username: 'dev@example.com', password: 'GhToken_789', url: 'https://github.com/login', notes: '未授权 AI 调取', allowAi: false, createdAt: 3, updatedAt: 1 },
+];
+const toSummary = ({ password, ...rest }: any) => ({ ...rest, hasPassword: Boolean(password) });
+
 (window as any).electronAPI = {
+  credentials: {
+    list: async () => ({ items: mockCredentials.map(toSummary), encrypted: true }),
+    get: async (id: string) => mockCredentials.find((c) => c.id === id) || null,
+    save: async (input: any) => {
+      const now = Date.now();
+      const idx = mockCredentials.findIndex((c) => c.id === input.id);
+      const existing = idx >= 0 ? mockCredentials[idx] : undefined;
+      const next = {
+        id: existing?.id || `cred-${now}`,
+        name: input.name || '',
+        category: input.category || existing?.category || 'server',
+        host: input.host !== undefined ? input.host : (existing?.host || ''),
+        port: input.port !== undefined ? input.port : (existing?.port || ''),
+        username: input.username !== undefined ? input.username : (existing?.username || ''),
+        password: input.password === undefined ? (existing?.password || '') : input.password,
+        url: input.url !== undefined ? input.url : (existing?.url || ''),
+        notes: input.notes !== undefined ? input.notes : (existing?.notes || ''),
+        allowAi: input.allowAi ?? true,
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      };
+      if (idx >= 0) mockCredentials[idx] = next; else mockCredentials.unshift(next);
+      return { ok: true, item: toSummary(next) };
+    },
+    remove: async (id: string) => {
+      const idx = mockCredentials.findIndex((c) => c.id === id);
+      if (idx >= 0) mockCredentials.splice(idx, 1);
+      return { ok: idx >= 0 };
+    },
+    listForAi: async () => mockCredentials.filter((c) => c.allowAi).map(toSummary),
+    getForAi: async (id: string) => ({ ok: true, credential: mockCredentials.find((c) => c.id === id) }),
+  },
   skill: { list: async () => ({ global: [], project: [] }), install: async () => ({ ok: true }), remove: async () => ({ ok: true }) },
   memory: { list: async () => [], save: async () => true },
   mcp: { getConfig: async () => ({}), list: async () => [], setConfig: async () => [] },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildAiReplyMessages, decideFollowUp, extractChatText } from './autoReply';
+import { buildAiReplyCacheOptions, buildAiReplyMessages, decideFollowUp, extractChatText } from './autoReply';
 import type { ReplyComment, ReplyThreadContext } from '../../types/githubReply.types';
 
 const comment = (id: number, author: string, body = 'hello'): ReplyComment => ({
@@ -63,6 +63,17 @@ describe('extractChatText', () => {
 });
 
 describe('buildAiReplyMessages', () => {
+  it('builds a stable cache route and system breakpoint instead of a per-request random key', () => {
+    const first = buildAiReplyCacheOptions(context(), { language: 'zh' });
+    const retry = buildAiReplyCacheOptions(context(), { language: 'zh' });
+    const otherThread = buildAiReplyCacheOptions(context({ number: 99 }), { language: 'zh' });
+    expect(first.conversationId).toBe(retry.conversationId);
+    expect(first.conversationId).not.toBe(otherThread.conversationId);
+    expect(first.conversationId.length).toBeLessThan(64);
+    expect(first.messages[0]).toMatchObject({ role: 'system', cacheControl: { type: 'ephemeral' } });
+    expect(first.messages[1]).not.toHaveProperty('cacheControl');
+  });
+
   it('includes repo, thread body, comments and language instruction without secrets', () => {
     const messages = buildAiReplyMessages(context(), { language: 'zh', customInstruction: 'be brief' });
     expect(messages[0].role).toBe('system');

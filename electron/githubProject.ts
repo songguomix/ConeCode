@@ -1,9 +1,12 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type {
   GithubBranches,
+  GithubCommitLocalOptions,
+  GithubCommitLocalResult,
   GithubCreateBranchOptions,
   GithubLocalBranches,
   GithubPushOptions,
+  GithubPullOptions,
   GithubRemoteOptions,
 } from '../src/types/github.types';
 
@@ -246,6 +249,28 @@ export async function listGithubRemoteBranches(runGit: GithubGitRunner, options:
   return remoteBranches(runGit, cwd, destination);
 }
 
+/** Stage and commit local worktree changes without requiring a remote or pushing.
+ * Shares editWorktree's per-worktree lock with push/pull so concurrent operations
+ * cannot stage half of an in-flight task.
+ */
+export function commitLocalGithubProject(
+  runGit: GithubGitRunner,
+  options: GithubCommitLocalOptions,
+): Promise<GithubCommitLocalResult> {
+  let committed = false;
+  return editWorktree(runGit, options?.cwd, async (cwd) => {
+    const status = await runGit(['status', '--porcelain'], cwd);
+    if (status.code !== 0) return { ok: false, message: gitError(status, 'Could not read Git status.') };
+    if (!status.stdout.trim()) return { ok: true, message: 'No local changes to commit.' };
+    const add = await runGit(['add', '-A'], cwd);
+    if (add.code !== 0) return { ok: false, message: gitError(add, 'git add failed.') };
+    const commit = await runGit(['commit', '-m', clean(options?.message) || 'Update via ConeCode'], cwd);
+    if (commit.code !== 0) return { ok: false, message: gitError(commit, 'git commit failed.') };
+    committed = true;
+    return { ok: true, message: 'Committed local changes.' };
+  }).then((result) => ({ ...result, committed }));
+}
+
 export function pushGithubProject(runGit: GithubGitRunner, options: GithubPushOptions): Promise<OperationResult> {
   return editWorktree(runGit, options?.cwd, async (cwd) => {
     const current = await currentBranch(runGit, cwd);
@@ -316,5 +341,44 @@ export function pushGithubProject(runGit: GithubGitRunner, options: GithubPushOp
 
     const summary = `branch "${source}" to ${destination.label} → "${target}".`;
     return { ok: true, message: committed ? `Committed and pushed ${summary}` : `Pushed ${summary}` };
+  });
+}
+
+/** Pull a user's selected GitHub branch into the checked-out project.
+ *
+ * The operation is deliberately fast-forward only and refuses a dirty
+ * worktree. This keeps the user's local edits intact and prevents the Teams
+ * surface from silently creating merge commits on a user's behalf.
+ */
+export function pullGithubProject(runGit: GithubGitRunner, options: GithubPullOptions): Promise<OperationResult> {
+  return editWorktree(runGit, options?.cwd, async (cwd) => {
+    const current = await currentBranch(runGit, cwd);
+    const branch = clean(options.branch) || current;
+    if (!branch || !await validBranch(runGit, cwd, branch)) {
+      return { ok: false, message: 'Select a valid local branch before pulling.' };
+    }
+    const status = await runGit(['status', '--porcelain'], cwd);
+    if (status.code !== 0) return { ok: false, message: gitError(status, 'Could not read Git status.') };
+    if (status.stdout.trim()) return { ok: false, message: 'Commit or stash local changes before pulling from GitHub.' };
+
+    const destination = await resolveDestination(runGit, cwd, options);
+    if (typeof destination === 'string') return { ok: false, message: destination };
+    if (!destination.isOrigin && !await unchangedUrl(runGit, cwd, destination)) {
+      return { ok: false, message: 'Git configuration rewrites the selected GitHub URL.' };
+    }
+    if (destination.isOrigin && options.originKey !== undefined && options.originKey !== originKey(destination.url)) {
+      return { ok: false, message: 'The origin fetch URL changed. Review and confirm the new destination.' };
+    }
+
+    const fetched = await runRemoteGit(runGit, cwd, destination, ['fetch', '--prune', destination.remote, branch]);
+    if (fetched.code !== 0) {
+      return { ok: false, message: redact(gitError(fetched, 'git fetch failed.'), destination.token) };
+    }
+    const remoteRef = `${destination.remote}/${branch}`;
+    const merge = await runGit(['merge', '--ff-only', '--', remoteRef], cwd);
+    if (merge.code !== 0) {
+      return { ok: false, message: redact(gitError(merge, 'Could not fast-forward from GitHub.'), destination.token) };
+    }
+    return { ok: true, message: `Pulled branch "${branch}" from ${destination.label}.` };
   });
 }

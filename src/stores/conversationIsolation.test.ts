@@ -172,6 +172,32 @@ describe('Work conversation folder isolation', () => {
     expect(useWorkspaceStore.getState().allRoots()).toEqual([second.rootPath, secondExtra]);
   });
 
+  it('does not let a late conversation load overwrite an explicit folder navigation', async () => {
+    const first = workConversation('first', primary, [firstExtra]);
+    const second = workConversation('second', '/workspace/slow', [secondExtra]);
+    openFirstWorkspace();
+    useChatStore.setState({ conversations: [first, second], activeConversationId: first.id });
+
+    let releaseSlowRead!: () => void;
+    const slowRead = new Promise<void>((resolve) => { releaseSlowRead = resolve; });
+    vi.mocked(window.electronAPI.fs.readDir).mockImplementation(async (path) => {
+      if (path === second.rootPath) await slowRead;
+      return [];
+    });
+
+    const openingSecond = useChatStore.getState().setActiveConversation(second.id);
+    await vi.waitFor(() => expect(window.electronAPI.fs.readDir).toHaveBeenCalledWith(second.rootPath));
+
+    await useWorkspaceStore.getState().openFolderPath('/workspace/manual');
+    expect(useWorkspaceStore.getState().rootPath).toBe('/workspace/manual');
+
+    releaseSlowRead();
+    await openingSecond;
+
+    expect(useChatStore.getState().activeConversationId).toBe(first.id);
+    expect(useWorkspaceStore.getState().rootPath).toBe('/workspace/manual');
+  });
+
   it.each([primary, '/workspace/new-project'])('starts a new Work chat in %s with its own workspace', async (path) => {
     const first = workConversation('first', primary, [firstExtra]);
     openFirstWorkspace();

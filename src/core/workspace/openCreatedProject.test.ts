@@ -154,4 +154,47 @@ describe('openCreatedProject (new workspace auto-starts a conversation)', () => 
 
     await expect(openCreatedProject('/proj-a')).rejects.toThrow();
   });
+
+  it('opens several selected folders together as ONE multi-root workspace conversation', async () => {
+    await openCreatedProject(['/proj-a', '/proj-b', '/proj-c']);
+
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({ rootPath: '/proj-a', extraRoots: ['/proj-b', '/proj-c'], isChatMode: false });
+    expect(useChatStore.getState().activeConversationId).toBe(created[0].id);
+    expect(useChatStore.getState().conversations).toHaveLength(1);
+    expect(useWorkspaceStore.getState().rootPath).toBe('/proj-a');
+    expect(useWorkspaceStore.getState().extraRoots.map((r) => r.path)).toEqual(['/proj-b', '/proj-c']);
+    expect(useUIStore.getState().viewMode).toBe('work');
+  });
+
+  it('binds multiple folders onto a reused blank conversation without opening another one', async () => {
+    useChatStore.setState({
+      conversations: [blankWork('blank', '/proj-a', 2)],
+      activeConversationId: null,
+      messages: [],
+    });
+    counts = { blank: 0 };
+
+    await openCreatedProject(['/proj-a', '/proj-b']);
+
+    expect(created).toHaveLength(0);
+    expect(useChatStore.getState().activeConversationId).toBe('blank');
+    expect(useChatStore.getState().conversations).toHaveLength(1);
+    expect(useChatStore.getState().conversations[0].extraRoots).toEqual(['/proj-b']);
+    expect(useWorkspaceStore.getState().rootPath).toBe('/proj-a');
+    expect(useWorkspaceStore.getState().extraRoots.map((r) => r.path)).toEqual(['/proj-b']);
+  });
+
+  it('deduplicates repeated folders and skips nested folders that would double-list files', async () => {
+    await openCreatedProject(['/proj-a/', '/proj-a', '/proj-a/nested']);
+
+    expect(useWorkspaceStore.getState().rootPath).toBe('/proj-a');
+    expect(useWorkspaceStore.getState().extraRoots).toEqual([]);
+  });
+
+  it('rejects when an extra folder cannot be mounted so the dialog stays open', async () => {
+    dirAvailable['/proj-b'] = false;
+
+    await expect(openCreatedProject(['/proj-a', '/proj-b'])).rejects.toThrow();
+  });
 });

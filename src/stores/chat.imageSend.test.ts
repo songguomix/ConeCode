@@ -169,4 +169,46 @@ describe('sending attached images', () => {
     const withPlaceholder = out.find((m) => typeof m.content === 'string' && m.content === '[image attachment]');
     expect(withPlaceholder).toBeTruthy();
   });
+
+  it('sends dropped turn-scoped files of any suffix once, clears them, and works in Chat mode too', async () => {
+    useChatStore.setState((s) => ({
+      conversations: [{ ...s.conversations[0], rootPath: null, isChatMode: true }],
+    }));
+    useWorkspaceStore.setState({
+      rootPath: null,
+      contextFiles: [
+        { path: '/tmp/spec.weirdext', content: 'spec body', turnScoped: true },
+        { path: '/tmp/notes.zip', content: 'plain text inside zip suffix', turnScoped: true },
+        { path: '/tmp/archive.pkg', content: 'Binary attachment (10 B)', isBinary: true, size: 10, turnScoped: true },
+        { path: '/tmp/folder-drop', content: '2 entries', isDirectory: true, turnScoped: true },
+      ],
+    });
+
+    await useChatStore.getState().sendMessage('review these', 'p1', 'gpt-test');
+    await vi.waitFor(() => expect(streamCalls).toHaveLength(1));
+
+    expect(useWorkspaceStore.getState().contextFiles).toEqual([]);
+    const firstRequest = JSON.stringify(streamCalls[0].messages);
+    expect(firstRequest).toContain('spec body');
+    expect(firstRequest).toContain('plain text inside zip suffix');
+    expect(firstRequest).toContain('/tmp/archive.pkg');
+    expect(firstRequest).toContain('/tmp/folder-drop');
+    // User bubble stays clean; attachment rides reference data.
+    expect(userMessages()[0].content).toBe('review these');
+
+    await useChatStore.getState().sendMessage('next question', 'p1', 'gpt-test');
+    await vi.waitFor(() => expect(streamCalls).toHaveLength(2));
+    expect(JSON.stringify(streamCalls[1].messages)).not.toContain('spec body');
+  });
+
+  it('keeps dropped attachments in the composer if transcript persistence fails', async () => {
+    const dropped = { path: '/tmp/keep.me', content: 'keep me', turnScoped: true };
+    useWorkspaceStore.setState({ contextFiles: [dropped] });
+    const create = window.electronAPI.message.create;
+    window.electronAPI.message.create = vi.fn().mockRejectedValueOnce(new Error('Disk full')).mockImplementation(create);
+
+    await expect(useChatStore.getState().sendMessage('send', 'p1', 'gpt-test')).rejects.toThrow('Disk full');
+    expect(useWorkspaceStore.getState().contextFiles).toEqual([dropped]);
+    expect(streamCalls).toHaveLength(0);
+  });
 });

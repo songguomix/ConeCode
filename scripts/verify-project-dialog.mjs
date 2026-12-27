@@ -1,27 +1,85 @@
-// Run after npm run build. Use the production UI with only native folder operations stubbed.
+// Run after npm run build. Use the production UI with native folder/IPC operations stubbed.
 import { chromium } from '../cua/node_modules/playwright/index.mjs';
 import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
 const dir = process.env.PROJECT_EVIDENCE || 'coverage/project-dialog';
 mkdirSync(dir, { recursive: true });
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, chromiumSandbox: true });
+const executablePath = process.env.CHROMIUM
+  || path.join(homedir(), 'Library/Caches/ms-playwright/chromium-1254/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
+const browser = await chromium.launch({ executablePath, chromiumSandbox: false });
 try {
   for (const theme of ['light', 'dark']) {
     const page = await browser.newPage({ viewport: { width: 1080, height: 720 }, reducedMotion: 'reduce' });
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(6000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
       if (url.origin !== 'https://renderer.test' || !/^\/(index.html|assets\/[\w.-]+)$/.test(url.pathname)) return route.abort();
-      return route.fulfill({ path: path.resolve('dist', url.pathname.slice(1)) });
+      return route.fulfill({ path: path.resolve(process.env.PROJECT_DIST || 'dist', url.pathname.slice(1)) });
     });
     await page.addInitScript(value => {
       localStorage.setItem('locale', 'zh');
       localStorage.setItem('theme', value);
       localStorage.setItem('conecode.viewMode', 'work');
+
+      // In-memory Electron IPC fixture so creating a project really mounts a
+      // conversation and workspace in the production renderer.
+      const read = (key, fallback) => {
+        try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+      };
+      const write = (key, val) => localStorage.setItem(key, JSON.stringify(val));
+      let seq = 0;
+      const api = {
+        dialog: { openFolder: async () => null, openFolders: async () => [] },
+        fs: {
+          stat: async () => ({ isDirectory: true, isFile: false }),
+          readDir: async () => [],
+          readFile: async () => null,
+          readFileBase64: async () => null,
+          glob: async () => ({ files: [] }),
+        },
+        conversation: {
+          list: async () => read('__dialogConvs', []),
+          create: async data => {
+            const conv = { title: 'New Chat', ...data, id: `conv-${++seq}`, createdAt: seq, updatedAt: seq };
+            const list = read('__dialogConvs', []);
+            list.unshift(conv);
+            write('__dialogConvs', list);
+            write('__dialogCreateLog', [...read('__dialogCreateLog', []), { rootPath: data.rootPath, extraRoots: data.extraRoots ?? [] }]);
+            return conv;
+          },
+          update: async (id, patch) => {
+            write('__dialogConvs', read('__dialogConvs', []).map(c => c.id === id ? { ...c, ...patch } : c));
+          },
+          setArchived: async () => null,
+          delete: async () => true,
+        },
+        message: { list: async () => [], counts: async () => ({}), create: async m => m },
+        mcp: { reload: async () => [] },
+        app: { getSystemInfo: async () => ({ platform: 'darwin', homedir: '/Users/demo' }), getVersion: async () => 'test' },
+        settings: { get: async () => null },
+        provider: { list: async () => [] },
+        model: { list: async () => [] },
+        favorite: { list: async () => [] },
+        recent: { list: async () => [], add: async () => [] },
+        memory: { list: async () => [] },
+        skill: { list: async () => ({ global: [], project: [] }) },
+      };
+      window.electronAPI = new Proxy(api, {
+        get(target, ns) {
+          if (typeof target[ns] === 'object' && target[ns] !== null) return target[ns];
+          return new Proxy(target[ns] || {}, {
+            get(methods, method) {
+              if (method in methods) return methods[method];
+              return String(method).startsWith('on') ? () => () => {} : async () => undefined;
+            },
+          });
+        },
+      });
     }, theme);
     const sidebar = page.locator('.workbench-sidebar');
     const dialog = page.getByRole('dialog', { name: '创建项目' });
@@ -54,7 +112,7 @@ try {
     const missing = '/Users/demo/归档/旧项目';
     await page.goto('https://renderer.test/index.html');
     await open();
-    await page.evaluate(bad => { window.electronAPI.fs.stat = async p => p === bad ? null : { isDirectory: true }; }, missing);
+    await page.evaluate(bad => { window.electronAPI.fs.stat = async p => p === bad ? null : { isDirectory: true, isFile: false }; }, missing);
     assert(await button('创建').isDisabled());
     await shot('empty');
     assert.equal(await dialog.evaluate(el => getComputedStyle(el, '::backdrop').backdropFilter), 'none');
@@ -72,12 +130,14 @@ try {
     await shot('overlay-dialog');
     await page.setViewportSize({ width: 1080, height: 720 });
     await sidebar.waitFor();
-    await dialog.getByRole('textbox').fill('接口服务');
+    // One shared workspace name input, not one project name per folder.
+    await dialog.getByRole('textbox').fill('联合工作区');
     await pick([api, web]);
-    await dialog.getByRole('textbox').nth(1).fill('网站');
+    assert.equal(await dialog.getByRole('textbox').count(), 1);
+    assert.equal(await dialog.getByRole('textbox').inputValue(), '联合工作区');
     await pick([]);
     await pick([web, demo, missing]);
-    assert.equal(await dialog.getByRole('textbox').count(), 4);
+    assert.equal(await dialog.locator('ul li').count(), 5);
     await button('创建').click();
     await dialog.getByRole('alert').waitFor();
     assert.equal(await saved(), null);
@@ -87,11 +147,29 @@ try {
     await shot('selected');
     await button('创建').click();
     await dialog.waitFor({ state: 'hidden' });
-    assert.deepEqual(await saved(), { [api]: '接口服务', [web]: '网站', [demo]: 'web' });
+
+    // One multi-root workspace: primary = first folder, others = extraRoots.
+    assert.deepEqual(await saved(), { [api]: '联合工作区' });
+    const createLog = await page.evaluate(() => JSON.parse(localStorage.getItem('__dialogCreateLog') || '[]'));
+    assert.equal(createLog.length, 1, 'must not create one conversation per folder');
+    assert.deepEqual(createLog[0], { rootPath: api, extraRoots: [web, demo] });
+    const convs = await page.evaluate(() => JSON.parse(localStorage.getItem('__dialogConvs') || '[]'));
+    assert.equal(convs.length, 1);
+    assert.equal(convs[0].rootPath, api);
+    assert.deepEqual(convs[0].extraRoots, [web, demo]);
+    const currentGroups = sidebar.locator('button[aria-current="true"]');
+    assert.equal(await currentGroups.count(), 1, 'workspace must stay on one primary project without jumping');
+    assert.equal(await currentGroups.getAttribute('title'), api);
+    await page.screenshot({ path: `${dir}/${theme}-after-create.png`, animations: 'disabled' });
+    assert.equal(await sidebar.locator(`button[title="${api}"]`).count(), 1);
+    assert.equal(await sidebar.locator(`button[title="${web}"]`).count(), 0, 'extra root must not be a separate project group');
+    assert.equal(await sidebar.locator(`button[title="${demo}"]`).count(), 0, 'extra root must not be a separate project group');
+    assert((await sidebar.locator(`button[title="${api}"]`).textContent()).includes('联合工作区'));
+
     await page.reload();
     await open();
     await dialog.getByRole('combobox').selectOption(api);
-    assert.equal(await dialog.getByRole('textbox').inputValue(), '接口服务');
+    assert.equal(await dialog.getByRole('textbox').inputValue(), '联合工作区');
     await button(`从列表移除 ${api}`).click();
     assert(await button('创建').isDisabled());
     await page.setViewportSize({ width: 380, height: 480 });
@@ -104,18 +182,18 @@ try {
     assert(await dialog.getByRole('list').evaluate(el => el.scrollHeight > el.clientHeight));
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
-    assert.equal(Object.keys(await saved()).length, 3);
+    assert.equal(Object.keys(await saved()).length, 1);
     await page.setViewportSize({ width: 1080, height: 720 });
     await open();
     await pick([api]);
     await pick([]);
     await button('添加文件夹').and(page.locator(':focus')).waitFor();
-    assert.equal(await dialog.getByRole('textbox').inputValue(), '接口服务');
+    assert.equal(await dialog.getByRole('textbox').inputValue(), '联合工作区');
     await button(`从列表移除 ${api}`).click();
     await button('添加文件夹').and(page.locator(':focus')).waitFor();
     await button('取消').click();
     assert.deepEqual(errors, []);
-    console.log(theme, 'batch, rename, cancel, deduplication, retry, persistence, narrow window OK');
+    console.log(theme, 'multi-root workspace (no folder jumping), validation, persistence, narrow window OK');
     await page.close();
   }
 } finally {

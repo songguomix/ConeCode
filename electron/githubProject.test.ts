@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  commitLocalGithubProject,
   createGithubBranch,
   listGithubBranches,
   listGithubRemoteBranches,
+  pullGithubProject,
   pushGithubProject,
   type GithubGitRunner,
 } from './githubProject';
@@ -107,6 +109,34 @@ describe('GitHub plugin branch operations', () => {
     expect(git(['show', 'refs/heads/release/next:notes.txt'], pushRemote)).toBe('published edit');
     expect(git(['for-each-ref', 'refs/heads'], remote)).toBe('');
     await expect(listGithubRemoteBranches(runGit, { cwd: workspace })).resolves.toEqual({ ok: true, branches: ['release/next'] });
+  });
+
+  it('pulls a fast-forward update from the user GitHub remote', async () => {
+    const initial = commit();
+    git(['push', '--quiet', 'origin', 'main']);
+    const other = join(fixture, 'other');
+    execFileSync('git', ['clone', '--quiet', '--branch', 'main', remote, other], { env, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Other User'], { cwd: other, env, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'other@example.test'], { cwd: other, env, stdio: 'ignore' });
+    writeFileSync(join(other, 'notes.txt'), 'from github');
+    execFileSync('git', ['add', 'notes.txt'], { cwd: other, env, stdio: 'ignore' });
+    execFileSync('git', ['commit', '--quiet', '-m', 'remote update'], { cwd: other, env, stdio: 'ignore' });
+    execFileSync('git', ['push', '--quiet', 'origin', 'main'], { cwd: other, env, stdio: 'ignore' });
+
+    await expect(pullGithubProject(runGit, { cwd: workspace, branch: 'main' })).resolves.toMatchObject({ ok: true });
+    expect(git(['rev-parse', 'HEAD'])).not.toBe(initial);
+    expect(git(['show', 'HEAD:notes.txt'])).toBe('from github');
+  });
+
+  it('refuses to pull over uncommitted local files', async () => {
+    commit();
+    git(['push', '--quiet', 'origin', 'main']);
+    writeFileSync(join(workspace, 'notes.txt'), 'local edit');
+    await expect(pullGithubProject(runGit, { cwd: workspace })).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringContaining('Commit or stash local changes'),
+    });
+    expect(git(['status', '--porcelain'])).toBe('M notes.txt');
   });
 
   it('pushes the committed tip of another branch without touching the working tree', async () => {
@@ -229,5 +259,34 @@ describe('GitHub plugin branch operations', () => {
     expect(git(['for-each-ref', 'refs/heads'], other)).toBe('');
     expect(git(['for-each-ref', 'refs/heads'], remote)).toBe('');
     expect(git(['status', '--porcelain'])).toBe('M notes.txt');
+  });
+});
+
+describe('commitLocalGithubProject', () => {
+  it('commits nested new folders locally without pushing to origin', async () => {
+    const base = commit('initial');
+    git(['push', '--quiet', 'origin', 'main']);
+    mkdirSync(join(workspace, 'features', 'demo-task'), { recursive: true });
+    writeFileSync(join(workspace, 'features', 'demo-task', 'TASK.md'), '# demo');
+    writeFileSync(join(workspace, 'notes.txt'), 'updated by task');
+
+    const result = await commitLocalGithubProject(runGit, { cwd: workspace, message: 'feat: 新建任务目录' });
+    expect(result).toMatchObject({ ok: true, committed: true });
+    expect(git(['status', '--porcelain'])).toBe('');
+    expect(git(['log', '-1', '--pretty=%s'])).toBe('feat: 新建任务目录');
+    expect(git(['rev-parse', 'HEAD'])).not.toBe(base);
+    expect(git(['rev-parse', 'origin/main'])).toBe(base);
+  });
+
+  it('is a no-op on a clean worktree and rejects non-git folders', async () => {
+    const base = commit('initial');
+    await expect(commitLocalGithubProject(runGit, { cwd: workspace, message: 'noop' }))
+      .resolves.toMatchObject({ ok: true, committed: false });
+    expect(git(['rev-parse', 'HEAD'])).toBe(base);
+
+    const plain = join(fixture, 'plain-folder');
+    mkdirSync(plain);
+    await expect(commitLocalGithubProject(runGit, { cwd: plain, message: 'nope' }))
+      .resolves.toMatchObject({ ok: false, committed: false });
   });
 });

@@ -1,4 +1,6 @@
 import type { ReplyLanguage, ReplyThreadContext } from '../../types/githubReply.types';
+import type { ChatMessage } from '../../types';
+import { cachedSystemMessage, stablePromptCacheKey } from '../providers/promptCache';
 
 export interface HandledThread {
   /** Last comment id we handled (or -1 for PR body when there are no comments). */
@@ -65,7 +67,7 @@ function clip(text: string, max: number): string {
 export function buildAiReplyMessages(
   context: ReplyThreadContext,
   options: { language?: ReplyLanguage; customInstruction?: string } = {},
-): { role: string; content: string }[] {
+): ChatMessage[] {
   const language = options.language ?? 'auto';
   const langRule = language === 'zh'
     ? 'Write the reply in Simplified Chinese.'
@@ -100,4 +102,19 @@ export function buildAiReplyMessages(
       ].filter(Boolean).join('\n\n'),
     },
   ];
+}
+
+/** Cache-stable request envelope for AI thread replies. */
+export function buildAiReplyCacheOptions(
+  context: ReplyThreadContext,
+  options: { language?: ReplyLanguage; customInstruction?: string } = {},
+): { conversationId: string; messages: ChatMessage[] } {
+  return {
+    // A fixed thread-scoped key keeps retries on the warm OpenAI/OpenRouter route.
+    conversationId: stablePromptCacheKey('github-reply', context.repo, String(context.number), options.language ?? 'auto'),
+    messages: buildAiReplyMessages(context, options).map((message) =>
+      message.role === 'system' && typeof message.content === 'string'
+        ? cachedSystemMessage(message.content)
+        : message),
+  };
 }

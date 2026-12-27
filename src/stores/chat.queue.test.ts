@@ -461,4 +461,23 @@ describe('mid-run message queue', () => {
     expect(created.find((m) => m.role === 'user' && m.content === '排队调整')).toBeTruthy();
     expect(useChatStore.getState().queuedMessages.conv1).toHaveLength(0);
   });
+it('captures dropped turn-scoped files into the queue, removes them from the box, and delivers them on flush', async () => {
+    const dropped = { path: '/tmp/spec.custom', content: 'dropped spec content', turnScoped: true };
+    const pinned = { path: '/proj/pinned.md', content: 'pinned stays', turnScoped: undefined };
+    useWorkspaceStore.setState({ contextFiles: [dropped, pinned] });
+    useChatStore.setState({ streamingRuns: { conv1: fakeRun() } });
+
+    expect(useChatStore.getState().enqueueMessage('conv1', 'queued with drop', 'p1', 'gpt-test', 'composer')).toBe('queued');
+    expect(useWorkspaceStore.getState().contextFiles).toEqual([pinned]);
+    expect(useChatStore.getState().queuedMessages.conv1[0].contextFiles).toEqual([dropped]);
+
+    queued = [textResponse('done queued drop')];
+    useChatStore.setState({ streamingRuns: {} });
+    await useChatStore.getState().flushQueue('conv1');
+    await vi.waitFor(() => expect(streamCalls).toHaveLength(1));
+    expect(JSON.stringify(streamCalls[0].messages)).toContain('dropped spec content');
+    expect(useChatStore.getState().queuedMessages.conv1).toHaveLength(0);
+    // The pinned file also still rides via workspace context in Work mode, and stays.
+    expect(useWorkspaceStore.getState().contextFiles).toEqual([pinned]);
+  });
 });

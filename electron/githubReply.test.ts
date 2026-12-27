@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { getReplyThread, listReplyThreads, postReply, statusMessage } from './githubReply';
+import { checkPullRequests, getReplyThread, listReplyThreads, postReply, pullBotTasks, statusMessage, summarizeCheckRuns } from './githubReply';
 
 type ReplyInit = { method?: string; headers?: Record<string, string>; body?: string };
 
@@ -153,5 +153,91 @@ describe('GitHub reply posting', () => {
       vi.fn()
     );
     expect(empty.ok).toBe(false);
+  });
+});
+
+describe('GitHub Bot PR checks and task pull', () => {
+  it('summarizes check runs by failure, pending and passing conclusions', () => {
+    expect(summarizeCheckRuns({ check_runs: [
+      { name: 'build', status: 'completed', conclusion: 'success' },
+      { name: 'docs', status: 'completed', conclusion: 'skipped' },
+    ] })).toEqual({ checkState: 'success', checksTotal: 2, failedChecks: [], pendingChecks: 0 });
+
+    expect(summarizeCheckRuns({ check_runs: [
+      { name: 'unit', status: 'completed', conclusion: 'failure' },
+      { name: 'e2e', status: 'in_progress', conclusion: null },
+    ] })).toMatchObject({ checkState: 'failure', failedChecks: ['unit'], pendingChecks: 1 });
+
+    expect(summarizeCheckRuns({ check_runs: [{ name: 'e2e', status: 'queued', conclusion: null }] }).checkState).toBe('pending');
+    expect(summarizeCheckRuns({ check_runs: [] }).checkState).toBe('none');
+  });
+
+  it('checks open PRs for CI status and merge conflicts while skipping PRs closed mid-scan', async () => {
+    const prList = [
+      { number: 11, title: 'Green PR', user: { login: 'alice' }, labels: [], updated_at: '2026-01-01', html_url: 'https://github.com/acme/widgets/pull/11', head: { sha: 'sha11' } },
+      { number: 12, title: 'Broken PR', user: { login: 'bob' }, labels: [{ name: 'bug' }], updated_at: '2026-01-02', html_url: 'https://github.com/acme/widgets/pull/12', head: { sha: 'sha12' } },
+      { number: 13, title: 'Closed PR', user: { login: 'carol' }, labels: [], updated_at: '2026-01-03', html_url: 'https://github.com/acme/widgets/pull/13' },
+    ];
+    const request = vi.fn(async (url: string) => {
+      if (url.includes('/pulls?')) return response(200, prList);
+      if (url.endsWith('/pulls/13')) return response(404, { message: 'Not Found' });
+      if (url.endsWith('/pulls/11')) return response(200, { ...prList[0], draft: false, mergeable: true, mergeable_state: 'clean' });
+      if (url.endsWith('/pulls/12')) return response(200, { ...prList[1], draft: false, mergeable: false, mergeable_state: 'dirty' });
+      if (url.includes('/commits/sha11/check-runs')) {
+        return response(200, { check_runs: [{ name: 'build', status: 'completed', conclusion: 'success' }] });
+      }
+      if (url.includes('/commits/sha12/check-runs')) {
+        return response(200, { check_runs: [{ name: 'unit-test', status: 'completed', conclusion: 'failure' }] });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const result = await checkPullRequests({ repo: 'acme/widgets', token: 't', limit: 10 }, request);
+    expect(result.ok).toBe(true);
+    expect(result.items).toHaveLength(2);
+    expect(result.items[0]).toMatchObject({ number: 11, checkState: 'success', mergeable: true });
+    expect(result.items[1]).toMatchObject({ number: 12, checkState: 'failure', mergeable: false, failedChecks: ['unit-test'] });
+    expect(result.items[1].summary).toContain('merge conflict');
+  });
+
+  it('degrades gracefully when check-runs permission is denied and surfaces PR list auth errors', async () => {
+    const prList = [{ number: 5, title: 'PAT scope', user: { login: 'a' }, labels: [], head: { sha: 'abc' } }];
+    const request = vi.fn(async (url: string) => {
+      if (url.includes('/pulls?')) return response(200, prList);
+      if (url.endsWith('/pulls/5')) return response(200, { ...prList[0], mergeable: null, mergeable_state: 'unknown' });
+      return response(403, { message: 'Resource not accessible by personal access token' });
+    });
+    const result = await checkPullRequests({ repo: 'acme/widgets', token: 't' }, request);
+    expect(result.ok).toBe(true);
+    expect(result.items[0].checksMessage).toContain('403');
+    expect(result.items[0].checkState).toBe('none');
+
+    const denied = await checkPullRequests({ repo: 'acme/widgets', token: 'bad' }, vi.fn(async () => response(401, {})));
+    expect(denied.ok).toBe(false);
+    expect(denied.message).toContain('401');
+  });
+
+  it('pulls open issues matching any label, filters PRs by default, and applies assignee and limit', async () => {
+    const raw = [
+      { number: 20, title: 'PR with task label', pull_request: { url: 'x' }, user: { login: 'a' }, labels: [{ name: 'task' }], body: 'pr body' },
+      { number: 21, title: 'Fix crash', user: { login: 'b' }, labels: [{ name: 'TASK' }], body: 'repro steps', assignees: [{ login: 'alice' }], html_url: 'https://github.com/acme/widgets/issues/21' },
+      { number: 22, title: 'Docs', user: { login: 'c' }, labels: [{ name: 'docs' }], body: 'docs' },
+      { number: 23, title: 'Improve UX', user: { login: 'd' }, labels: [{ name: 'enhancement' }], body: 'ux', assignees: [{ login: 'bob' }] },
+    ];
+    const request = vi.fn(async (_url: string) => response(200, raw));
+
+    const anyLabel = await pullBotTasks({ repo: 'acme/widgets', token: 't', labels: ['task', 'enhancement'] }, request);
+    expect(anyLabel.ok).toBe(true);
+    expect(anyLabel.items.map((item) => item.number)).toEqual([21, 23]);
+
+    const includePrs = await pullBotTasks({ repo: 'acme/widgets', labels: ['task'], includePrs: true, limit: 1 }, request);
+    expect(includePrs.items.map((item) => item.number)).toEqual([20]);
+
+    const assigned = await pullBotTasks({ repo: 'acme/widgets', assignee: 'alice' }, request);
+    expect(assigned.items.map((item) => item.number)).toEqual([21]);
+    expect(String(request.mock.calls[request.mock.calls.length - 1][0])).toContain('assignee=alice');
+
+    const badRepo = await pullBotTasks({ repo: 'nope', token: 't' }, request);
+    expect(badRepo.ok).toBe(false);
   });
 });

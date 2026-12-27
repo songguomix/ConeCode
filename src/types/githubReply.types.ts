@@ -63,3 +63,69 @@ export interface ReplyPostResult {
   url?: string;
   message: string;
 }
+
+export type PrCheckState = 'success' | 'failure' | 'pending' | 'none';
+
+/** CI checks and mergeability snapshot for one open pull request. */
+export interface PrCheckSummary {
+  number: number;
+  title: string;
+  author: string;
+  draft: boolean;
+  labels: string[];
+  updatedAt: string;
+  url: string;
+  headSha: string;
+  mergeable: boolean | null;
+  mergeableState: string;
+  checkState: PrCheckState;
+  checksTotal: number;
+  failedChecks: string[];
+  pendingChecks: number;
+  /** Set when GitHub refused the check-runs request (e.g. missing Checks permission). */
+  checksMessage?: string;
+  summary: string;
+}
+
+export interface PrCheckRequest {
+  repo: string;
+  token?: string;
+  limit?: number;
+}
+
+export interface PrCheckListResult {
+  ok: boolean;
+  items: PrCheckSummary[];
+  message?: string;
+}
+
+/** Open GitHub issue (or PR when requested) pulled into the local Bot task queue. */
+export interface BotTaskCandidate {
+  number: number;
+  title: string;
+  body: string;
+  isPullRequest: boolean;
+  author: string;
+  labels: string[];
+  assignees: string[];
+  comments: number;
+  updatedAt: string;
+  url: string;
+}
+
+export interface PullTasksRequest {
+  repo: string;
+  token?: string;
+  /** Match ANY of these labels (case-insensitive); empty pulls all open items. */
+  labels?: string[];
+  /** GitHub assignee login passed to the issues API. */
+  assignee?: string;
+  includePrs?: boolean;
+  limit?: number;
+}
+
+export interface PullTasksResult {
+  ok: boolean;
+  items: BotTaskCandidate[];
+  message?: string;
+}

@@ -15,7 +15,7 @@ vi.mock('../../stores', async (importOriginal) => {
 
 import Sidebar from './Sidebar';
 import { defaultRsiState } from '../../core/agents/rsiConversation';
-import { useChatStore, useUIStore } from '../../stores';
+import { useChatStore, useUIStore, useWorkspaceStore } from '../../stores';
 import type { BackgroundTaskRecord, Conversation } from '../../types';
 
 const chat: Conversation = {
@@ -73,6 +73,27 @@ describe('sidebar folder history', () => {
     const html = renderToStaticMarkup(<Sidebar />);
     expect(html).toMatch(/Live run.*Regular Work conversation/s);
     expect(html).not.toContain('Earlier run');
+  });
+
+  it('keeps extra workspace folders under the primary project instead of separate groups', () => {
+    const prevWorkspace = useWorkspaceStore.getState();
+    const prevUi = useUIStore.getState();
+    try {
+      useWorkspaceStore.setState({ rootPath: '/project', extraRoots: [{ path: '/project-web', files: [] }] });
+      useUIStore.setState({ workProjectPaths: ['/project'], projectNames: { '/project': '联合工作区' }, viewMode: 'work' });
+      useChatStore.setState({
+        agentMode: 'standard',
+        conversations: [{ ...work, title: 'Multi root chat', extraRoots: ['/project-web'] }],
+      });
+      const html = renderToStaticMarkup(<Sidebar />);
+      expect(html).toContain('title="/project"');
+      expect(html).toContain('联合工作区');
+      expect(html).not.toContain('title="/project-web"');
+    } finally {
+      useWorkspaceStore.setState({ rootPath: prevWorkspace.rootPath, extraRoots: prevWorkspace.extraRoots });
+      useUIStore.setState({ workProjectPaths: prevUi.workProjectPaths, projectNames: prevUi.projectNames });
+      useChatStore.setState({ conversations: [] });
+    }
   });
 });
 

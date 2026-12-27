@@ -10,6 +10,7 @@ import { createProjectDir } from './autopilot.store';
 import { useChatStore } from './chat.store';
 import { useWorkspaceStore } from './workspace.store';
 import { usePromptStore } from './prompt.store';
+import { cachedSystemMessage, stablePromptCacheKey } from '../core/providers/promptCache';
 
 let generation = 0;
 
@@ -115,8 +116,9 @@ export const useProjectBriefStore = create<ProjectBriefStore>((set, get) => ({
       );
       const call = (tokens: number) => window.electronAPI.chat.stream({
         providerId, modelId, silent: true, maxTokens: tokens,
+        conversationId: stablePromptCacheKey('project-brief', providerId, modelId, systemPrompt, locale),
         messages: [
-          { role: 'system', content: `${systemPrompt}\nWrite the title and prompt in ${locale === 'zh' ? 'Simplified Chinese' : locale === 'zhHant' ? 'Traditional Chinese' : locale === 'ja' ? 'Japanese' : 'English'}, unless the user explicitly requests another language.` },
+          cachedSystemMessage(`${systemPrompt}\nWrite the title and prompt in ${locale === 'zh' ? 'Simplified Chinese' : locale === 'zhHant' ? 'Traditional Chinese' : locale === 'ja' ? 'Japanese' : 'English'}, unless the user explicitly requests another language.`),
           { role: 'user', content: briefUserContent(idea, snapshotText) },
         ],
       });

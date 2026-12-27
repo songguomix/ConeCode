@@ -214,10 +214,13 @@ function Sidebar() {
     [unarchivedConversations],
   );
 
-  const workGroups = useMemo(
-    () => groupOpenProjectConversations(workConversations, [...openFolderPaths, ...workProjectPaths]),
-    [workConversations, openFolderPaths, workProjectPaths],
-  );
+  const workGroups = useMemo(() => {
+    // Extra roots belong to the primary folder's multi-root workspace, not
+    // standalone sidebar projects of their own.
+    const extras = new Set(extraRoots.map((r) => r.path));
+    const openGroups = [...(rootPath ? [rootPath] : []), ...workProjectPaths.filter((p) => !extras.has(p))];
+    return groupOpenProjectConversations(workConversations, openGroups);
+  }, [workConversations, rootPath, extraRoots, workProjectPaths]);
 
   const rsiGroups = useMemo(
     () => groupConversationsByFolder(rsiConversations, rootPath, openFolderPaths),
@@ -227,7 +230,6 @@ function Sidebar() {
   // Labels disambiguate against every listed project, closed ones included.
   const groups = sidebar.isRsi ? rsiGroups : workGroups;
   const projectPaths = useMemo(() => groups.map(([path]) => path), [groups]);
-  const createChat = sidebar.isRsi ? newRsiConversation : newConversation;
   const newChatLabel = t(sidebar.isRsi ? 'rsiConvNew' : 'newChat');
   const addLabel = t(sidebar.isRsi ? 'addFolder' : 'projectCreate');
 
@@ -279,12 +281,12 @@ function Sidebar() {
   const [creatingProject, setCreatingProject] = useState(false);
   const projectNames = useUIStore(s => s.projectNames);
 
-  const handleCreateProject = async (path: string) => {
+  const handleCreateProject = async (paths: string[]) => {
     setFolderError(null);
     setProjectBusy(true);
     try {
-      await openCreatedProject(path);
-      expandProject(path);
+      await openCreatedProject(paths);
+      expandProject(paths[0]);
     } catch (cause) {
       setFolderError(t('projectOperationFailed'));
       throw cause;
@@ -616,7 +618,10 @@ function Sidebar() {
                         <span className="truncate" title={folderKey}>{label}</span>
                       </button>
                       {folderKey && (
-                        <button onClick={() => void handleProjectChat(() => createChat(selectedModel?.providerId || '', selectedModel?.id || '', folderKey))} disabled={projectBusy}
+                        <button onClick={() => void handleProjectChat(() => sidebar.isRsi
+                          ? newRsiConversation(selectedModel?.providerId || '', selectedModel?.id || '', folderKey)
+                          : newConversation(selectedModel?.providerId || '', selectedModel?.id || '', folderKey,
+                            folderKey === rootPath ? extraRoots.map((r) => r.path) : undefined))} disabled={projectBusy}
                           aria-label={`${newChatLabel} · ${label}`} title={newChatLabel}
                           className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-3)] disabled:opacity-50 cursor-pointer">
                           <FiPlus size={13} />

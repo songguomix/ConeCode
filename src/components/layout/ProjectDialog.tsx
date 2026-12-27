@@ -8,16 +8,20 @@ export function useProjectPaths() {
   const chats = useChatStore(s => s.conversations);
   const root = useWorkspaceStore(s => s.rootPath);
   const extras = useWorkspaceStore(s => s.extraRoots);
+  // Extra roots are part of the currently mounted multi-root workspace. They
+  // are shown under the primary project and must not be offered as standalone
+  // projects here, otherwise picking one remounts it as a new primary folder.
+  const extraPaths = useMemo(() => new Set(extras.map(r => r.path)), [extras]);
   return useMemo(() => [...new Set([
-    ...paths, root, ...extras.map(r => r.path),
+    ...paths, root,
     ...chats.filter(c => !c.archivedAt && !c.backgroundTask && isWorkConversation(c)).map(c => c.rootPath),
-  ].filter((p): p is string => !!p))], [paths, root, extras, chats]);
+  ].filter((p): p is string => !!p && !extraPaths.has(p)))], [paths, root, chats, extraPaths]);
 }
 
 interface Props {
   multiple?: boolean;
   onClose: () => void;
-  onCreated: (path: string) => void | Promise<void>;
+  onCreated: (paths: string[]) => void | Promise<void>;
 }
 
 export function ProjectDialog({ onClose, onCreated, multiple = false }: Props) {
@@ -26,6 +30,7 @@ export function ProjectDialog({ onClose, onCreated, multiple = false }: Props) {
   const browseButton = useRef<HTMLButtonElement>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [workspaceName, setWorkspaceName] = useState('');
   const [invalid, setInvalid] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -59,6 +64,7 @@ export function ProjectDialog({ onClose, onCreated, multiple = false }: Props) {
 
   function choose(next: string[]) {
     if (!next.length) return;
+    if (multiple && !workspaceName.trim() && names[next[0]]) setWorkspaceName(names[next[0]]);
     if (!count && drafts['']?.trim()) {
       setDrafts(({ '': initial, ...rest }) => ({ ...rest, [next[0]]: initial }));
     }
@@ -94,10 +100,17 @@ export function ProjectDialog({ onClose, onCreated, multiple = false }: Props) {
       const missing = selected.filter((_, index) => !valid[index]);
       setInvalid(missing);
       if (missing.length) return;
-      for (const path of selected) await onCreated(path);
-      useUIStore.getState().saveProjects(Object.fromEntries(selected.map(path => [
-        path, drafts[path]?.trim() || defaultName(path),
-      ])));
+      // One workspace with all selected roots — never one project per folder.
+      await onCreated(selected);
+      if (multiple) {
+        useUIStore.getState().saveProjects({
+          [selected[0]]: workspaceName.trim() || selected.map(path => defaultName(path)).join(' + '),
+        });
+      } else {
+        useUIStore.getState().saveProjects(Object.fromEntries(selected.map(path => [
+          path, drafts[path]?.trim() || defaultName(path),
+        ])));
+      }
       onClose();
     } catch { setError(t('projectOperationFailed')); }
     finally { setBusy(false); }
@@ -116,17 +129,35 @@ export function ProjectDialog({ onClose, onCreated, multiple = false }: Props) {
         <div className="project-body">
           <div className="project-folders">
             <ul aria-label={t('projectSource')}>
-              {(count ? selected : ['']).map(path => {
+              {multiple && (
+                <li>
+                  <FiFolder size={18} />
+                  <label className="min-w-0 flex-1">
+                    <input disabled={busy} maxLength={100} aria-label={t('projectDisplayName')}
+                      value={workspaceName} placeholder={selected.map(defaultName).join(' + ') || t('projectDisplayName')}
+                      onChange={e => setWorkspaceName(e.target.value)} />
+                    {count > 0 && <span className="block truncate">{t('projectCount').replace('{count}', String(count))}</span>}
+                  </label>
+                </li>
+              )}
+              {(count ? selected : (multiple ? [] : [''])).map(path => {
                 const missing = invalid.includes(path);
                 return (
                   <li key={path} data-invalid={missing || undefined}>
                     {missing ? <FiAlertCircle size={18} /> : <FiFolder size={18} />}
-                    <label className="min-w-0 flex-1">
-                      <input disabled={busy} maxLength={100} aria-label={`${t('projectDisplayName')} ${path}`.trim()}
-                        value={drafts[path] ?? defaultName(path)} placeholder={defaultName(path) || t('projectDisplayName')}
-                        onChange={e => setDrafts({ ...drafts, [path]: e.target.value })} />
-                      {path && <span className="block truncate" title={path}>{path}</span>}
-                    </label>
+                    {multiple ? (
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate px-[5px] text-sm font-medium">{defaultName(path)}</p>
+                        <span className="block truncate" title={path}>{path}</span>
+                      </div>
+                    ) : (
+                      <label className="min-w-0 flex-1">
+                        <input disabled={busy} maxLength={100} aria-label={`${t('projectDisplayName')} ${path}`.trim()}
+                          value={drafts[path] ?? defaultName(path)} placeholder={defaultName(path) || t('projectDisplayName')}
+                          onChange={e => setDrafts({ ...drafts, [path]: e.target.value })} />
+                        {path && <span className="block truncate" title={path}>{path}</span>}
+                      </label>
+                    )}
                     {path && <button type="button" className="project-icon" disabled={busy} title={t('projectRemove')}
                       aria-label={`${t('projectRemove')} ${path}`} onClick={() => remove(path)}><FiX size={15} /></button>}
                   </li>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   FiRefreshCw, FiFolder, FiGitBranch, FiArrowRight, FiZap,
   FiAlertCircle, FiTool, FiFileText, FiCheckSquare, FiPackage,
+  FiUsers,
 } from 'react-icons/fi';
 import {
   useAgendaStore, useChatStore, useLanguageStore, useModelStore, useWorkspaceStore,
@@ -10,6 +11,7 @@ import { type SuggestedTask, type TaskKind } from '../../core/agenda/agenda';
 import AppIcon from '../common/AppIcon';
 import ProjectIdeas from './ProjectIdeas';
 import ProjectBriefComposer from './ProjectBriefComposer';
+import EnterpriseDashboard from './EnterpriseDashboard';
 
 const KIND_STYLE: Record<TaskKind, { icon: JSX.Element; color: string; bg: string }> = {
   bug: { icon: <FiAlertCircle size={14} />, color: 'text-red-500', bg: 'bg-red-500/10' },
@@ -90,7 +92,7 @@ export default function AgentHome() {
   // local facts, which must not blank out proposals the user is reading.
   const showSkeletons = suggesting || (scanning && tasks.length === 0);
 
-  const [homeTab, setHomeTab] = useState<'tasks' | 'ideas' | 'brief'>(rootPath ? 'tasks' : 'ideas');
+  const [homeTab, setHomeTab] = useState<'tasks' | 'ideas' | 'brief' | 'team'>(rootPath ? 'tasks' : 'ideas');
 
   useEffect(() => {
     if (rootPath) setHomeTab('tasks');
@@ -105,8 +107,9 @@ export default function AgentHome() {
     t('homeGreetingNight');
 
   return (
-    <div className="max-w-[840px] mx-auto w-full pt-2 pb-6 min-w-0">
-      {/* ---- Hero Greeting Banner with ConeCode Original Icon ---- */}
+    <div className={`${homeTab === 'team' ? 'max-w-[1560px] pt-0 pb-1' : 'max-w-[840px] pt-2 pb-6'} mx-auto w-full min-w-0`}>
+      {/* ---- Hero Greeting Banner (hidden in team workspace so the board fills the viewport) ---- */}
+      {homeTab !== 'team' && (
       <div className="pt-2 pb-4 flex items-center gap-3.5">
         <div className="w-11 h-11 rounded-2xl flex items-center justify-center border border-[color-mix(in_srgb,var(--accent)_20%,transparent)] shadow-xs shrink-0 overflow-hidden">
           <AppIcon size={44} className="w-full h-full object-cover" />
@@ -117,9 +120,10 @@ export default function AgentHome() {
           </h1>
         </div>
       </div>
+      )}
 
       {/* ---- Streamlined Workspace Status Pill ---- */}
-      {rootPath && (
+      {homeTab !== 'team' && rootPath && (
         <div className="flex items-center gap-2 mb-4 px-3 py-1.5 rounded-xl bg-[var(--glass-card)] border border-[var(--glass-border)] text-xs text-[var(--text-muted)] flex-wrap shadow-2xs">
           <span className="inline-flex items-center gap-1.5 font-bold text-[var(--text-primary)] font-serif text-[13px]">
             <FiFolder size={12} className="text-[var(--accent)]" />
@@ -156,11 +160,13 @@ export default function AgentHome() {
       )}
 
       {/* ---- Clean Navigation Tabs (Eliminates Text Stacking) ---- */}
-      <div className="flex items-center justify-between gap-3 mb-4 border-b border-[var(--glass-border)] pb-3">
-        <div className="inline-flex p-1 bg-[var(--glass-card)] border border-[var(--glass-border)] rounded-xl gap-1 shadow-2xs">
+      <div className="home-nav-row flex items-center justify-between gap-3 mb-4 border-b border-[var(--glass-border)] pb-3">
+        <div role="tablist" aria-label="工作首页导航" className="home-nav-tabs inline-flex w-full min-w-0 flex-1 p-1 bg-[var(--glass-card)] border border-[var(--glass-border)] rounded-xl gap-1 shadow-2xs">
           <button
             type="button"
             onClick={() => setHomeTab('tasks')}
+            role="tab"
+            aria-selected={homeTab === 'tasks'}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
               homeTab === 'tasks'
                 ? 'bg-[var(--glass-surface)] text-[var(--accent)] font-bold shadow-xs border border-[var(--glass-border)]'
@@ -178,6 +184,8 @@ export default function AgentHome() {
           <button
             type="button"
             onClick={() => setHomeTab('ideas')}
+            role="tab"
+            aria-selected={homeTab === 'ideas'}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
               homeTab === 'ideas'
                 ? 'bg-[var(--glass-surface)] text-[var(--accent)] font-bold shadow-xs border border-[var(--glass-border)]'
@@ -190,6 +198,8 @@ export default function AgentHome() {
           <button
             type="button"
             onClick={() => setHomeTab('brief')}
+            role="tab"
+            aria-selected={homeTab === 'brief'}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
               homeTab === 'brief'
                 ? 'bg-[var(--glass-surface)] text-[var(--accent)] font-bold shadow-xs border border-[var(--glass-border)]'
@@ -198,6 +208,21 @@ export default function AgentHome() {
           >
             <FiFileText size={13} className={homeTab === 'brief' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'} />
             <span>{t('tabRequirementBrief')}</span>
+          </button>
+          <span className="home-nav-divider mx-1 h-5 w-px shrink-0 bg-[var(--glass-border)]" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => setHomeTab('team')}
+            role="tab"
+            aria-selected={homeTab === 'team'}
+            className={`home-nav-team ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              homeTab === 'team'
+                ? 'bg-[var(--glass-surface)] text-[var(--accent)] font-bold shadow-xs border border-[var(--glass-border)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[color-mix(in_srgb,var(--bg-3)_40%,transparent)] border border-transparent'
+            }`}
+          >
+            <FiUsers size={13} className={homeTab === 'team' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'} />
+            <span>{t('tabTeamCollaboration')}</span>
           </button>
         </div>
 
@@ -264,6 +289,12 @@ export default function AgentHome() {
       {homeTab === 'brief' && (
         <section className="min-w-0 anim-message">
           <ProjectBriefComposer />
+        </section>
+      )}
+
+      {homeTab === 'team' && (
+        <section className="min-w-0 anim-message h-[calc(100dvh-160px)] min-h-[440px]" aria-label={t('tabTeamCollaboration')}>
+          <EnterpriseDashboard />
         </section>
       )}
 

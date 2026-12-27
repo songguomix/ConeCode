@@ -2,16 +2,13 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { SubAgentRun } from '../src/types/subAgent.types';
 import type { ComputerPreviewAppearance } from '../src/core/computer/preview';
 import type { UpdateDownloadProgress } from '../src/core/updates/updateClient';
-import type { GithubCreateBranchOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
+import type { GithubCommitLocalOptions, GithubCreateBranchOptions, GithubPullOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
 
 contextBridge.exposeInMainWorld('electronAPI', {
   // File.path was removed in modern Electron; dropped Files resolve via webUtils.
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   enterprise: {
     remoteRequest: (payload: { url: string; method?: 'GET' | 'POST'; token?: string; body?: unknown }) => ipcRenderer.invoke('enterprise:remote-request', payload),
-    githubStatus: (repo?: string) => ipcRenderer.invoke('enterprise:github-status', repo),
-    githubPull: (options: { repo: string; path: string; branch?: string }) => ipcRenderer.invoke('enterprise:github-pull', options),
-    githubPush: (options: { repo: string; path: string; branch?: string; content: string; message?: string; sha?: string }) => ipcRenderer.invoke('enterprise:github-push', options),
     onBeforeClose: (callback: () => void) => {
       const listener = () => callback();
       ipcRenderer.on('enterprise:auto-save-before-close', listener);
@@ -69,6 +66,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     get: () => ipcRenderer.invoke('settings:get'),
     update: (data: any) => ipcRenderer.invoke('settings:update', data),
   },
+  credentials: {
+    list: () => ipcRenderer.invoke('credentials:list'),
+    get: (id: string) => ipcRenderer.invoke('credentials:get', id),
+    save: (input: any) => ipcRenderer.invoke('credentials:save', input),
+    remove: (id: string) => ipcRenderer.invoke('credentials:remove', id),
+    listForAi: (query?: string) => ipcRenderer.invoke('credentials:list-for-ai', query),
+    getForAi: (id: string) => ipcRenderer.invoke('credentials:get-for-ai', id),
+  },
   favorite: {
     list: () => ipcRenderer.invoke('favorite:list'),
     toggle: (modelId: string) => ipcRenderer.invoke('favorite:toggle', modelId),
@@ -96,7 +101,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveFile: (defaultPath?: string) => ipcRenderer.invoke('dialog:saveFile', defaultPath),
   },
   fs: {
-    readFile: (filePath: string) => ipcRenderer.invoke('fs:readFile', filePath),
+    readFile: (filePath: string, maxBytes?: number) => ipcRenderer.invoke('fs:readFile', filePath, maxBytes),
     readFileBase64: (filePath: string) => ipcRenderer.invoke('fs:readFileBase64', filePath),
     writeFile: (filePath: string, content: string, options?: { expected?: string; exclusive?: boolean }) =>
       ipcRenderer.invoke('fs:writeFile', filePath, content, options),
@@ -126,6 +131,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getAppMetrics: () => ipcRenderer.invoke('app:getAppMetrics'),
     getVersion: () => ipcRenderer.invoke('app:getVersion'),
   },
+  account: {
+    beginAuth: () => ipcRenderer.invoke('account:begin-auth'),
+    getToken: () => ipcRenderer.invoke('account:get-token'),
+    setToken: (token: string) => ipcRenderer.invoke('account:set-token', token),
+    clearToken: () => ipcRenderer.invoke('account:clear-token'),
+    getE2EPassphrase: () => ipcRenderer.invoke('account:get-e2e-passphrase'),
+    setE2EPassphrase: (passphrase: string) => ipcRenderer.invoke('account:set-e2e-passphrase', passphrase),
+    clearE2EPassphrase: () => ipcRenderer.invoke('account:clear-e2e-passphrase'),
+  },
   git: {
     publishRelease: (options: any) => ipcRenderer.invoke('git:publishRelease', options),
     onReleaseProgress: (callback: (progress: unknown) => void) => {
@@ -140,7 +154,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     localBranches: (cwd: string) => ipcRenderer.invoke('git:localBranches', cwd),
     remoteBranches: (opts: GithubRemoteOptions) => ipcRenderer.invoke('git:remoteBranches', opts),
     createBranch: (opts: GithubCreateBranchOptions) => ipcRenderer.invoke('git:createBranch', opts),
+    commitLocal: (opts: GithubCommitLocalOptions) => ipcRenderer.invoke('git:commitLocal', opts),
     pushProject: (opts: GithubPushOptions) => ipcRenderer.invoke('git:pushProject', opts),
+    pullProject: (opts: GithubPullOptions) => ipcRenderer.invoke('git:pullProject', opts),
     review: (cwd: string, options: any) => ipcRenderer.invoke('git:review', cwd, options),
   },
   githubAccount: {
@@ -155,6 +171,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('github-reply:context', options),
     post: (options: { repo: string; token?: string; number: number; body: string }) =>
       ipcRenderer.invoke('github-reply:post', options),
+    checkPrs: (options: { repo: string; token?: string; limit?: number }) =>
+      ipcRenderer.invoke('github-reply:check-prs', options),
+    pullTasks: (options: { repo: string; token?: string; labels?: string[]; assignee?: string; includePrs?: boolean; limit?: number }) =>
+      ipcRenderer.invoke('github-reply:pull-tasks', options),
   },
   worktree: {
     list: (cwd: string) => ipcRenderer.invoke('worktree:list', cwd),

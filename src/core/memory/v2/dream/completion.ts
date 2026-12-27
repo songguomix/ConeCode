@@ -41,7 +41,10 @@ export async function completeDream(
   if (result.truncated || !extractJsonObject(result.text)) {
     result = finalAnswer(await send({
       ...request,
-      system: request.system + RETRY_INSTRUCTION,
+      // Keep the system prefix byte-identical so the retry reuses its cached
+      // prompt; put the corrective instruction at the tail where it is also read.
+      system: request.system,
+      user: request.user + RETRY_INSTRUCTION,
       maxTokens: Math.min(limit, firstBudget * 2),
     }));
   }

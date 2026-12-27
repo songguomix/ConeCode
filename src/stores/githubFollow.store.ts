@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { buildReplyDraft, sanitizeReply } from '../core/githubReply/replyText';
-import { buildAiReplyMessages, decideFollowUp, extractChatText, type HandledThread } from '../core/githubReply/autoReply';
+import { buildAiReplyCacheOptions, decideFollowUp, extractChatText, type HandledThread } from '../core/githubReply/autoReply';
 import type { ReplyLanguage, ReplyThreadContext } from '../types/githubReply.types';
 import { hasGithubCredentials, loadGithubToken, normalizeRepo, useMarketStore } from './market.store';
 import { useModelStore } from './model.store';
@@ -134,8 +134,7 @@ async function composeReplyBody(context: ReplyThreadContext, language: ReplyLang
       silent: true,
       emitChunks: false,
       maxTokens: 700,
-      conversationId: `github-follow:${Math.random().toString(36).slice(2)}`,
-      messages: buildAiReplyMessages(context, { language, ...(instructions ? { customInstruction: instructions } : {}) }),
+      ...buildAiReplyCacheOptions(context, { language, ...(instructions ? { customInstruction: instructions } : {}) }),
     });
     const text = extractChatText(response).trim();
     return text.length >= 2 ? text : fallback;

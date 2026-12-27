@@ -3,8 +3,12 @@ import {
   ENTERPRISE_STORAGE_KEY,
   addMember,
   addTask,
+  applyRemoteSync,
+  canEditTaskContent,
   computeSyncDiff,
+  decideTaskReview,
   importTasksBundle,
+  isTaskReviewer,
   loadEnterpriseState,
   pullFromCloud,
   pushToCloud,
@@ -13,6 +17,7 @@ import {
   saveEnterpriseState,
   saveProfile,
   setTaskStatus,
+  submitTaskForReview,
   updateTask,
   type StorageLike,
 } from './enterpriseStore';
@@ -109,5 +114,128 @@ describe('enterpriseStore', () => {
     // Cannot remove current profile user.
     const selfId = withMember.members.find((m) => m.name === '林老板')!.id;
     expect(removeMember(withMember, selfId).members.length).toBe(withMember.members.length);
+  });
+});
+
+describe('organization group helpers', async () => {
+  const GT = 1_760_000_000_000;
+  const { createLocalGroup, appendLocalGroupMessage, applyRemoteSync, mergeGroupMessages, upsertGroupModel, upsertGroupSkill, removeGroupResource } = await import('./enterpriseStore');
+
+  it('creates an owned organization group with a welcome message and persists it locally', () => {
+    const base = loadEnterpriseState(null, GT);
+    const { state, group } = createLocalGroup(base, { name: '客户端研发群', announcement: '聚焦桌面端', ownerId: 'u-1', ownerName: '阿澄' }, GT + 1000);
+    expect(group.id.startsWith('ws-group-')).toBe(true);
+    expect(group.isPersonal).toBe(false);
+    expect(group.role).toBe('owner');
+    expect(group.memberIds).toEqual(['u-1']);
+    expect(state.groupMessages[group.id]?.[0]?.kind).toBe('system');
+
+    const map = new Map<string, string>();
+    const storage = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v); }, removeItem: (k: string) => { map.delete(k); } };
+    saveEnterpriseState(state, storage);
+    expect(loadEnterpriseState(storage, GT + 2000).groupMessages[group.id]).toHaveLength(1);
+  });
+
+  it('deduplicates and orders group messages while keeping offline messages', () => {
+    const base = loadEnterpriseState(null, GT);
+    const { state: withGroup, group } = createLocalGroup(base, { name: '测试群' }, GT);
+    const one = { id: 'm1', workspaceId: group.id, senderId: 'u1', senderName: 'A', body: '一', createdAt: 10 };
+    const two = { id: 'm2', workspaceId: group.id, senderId: 'u2', senderName: 'B', body: '二', createdAt: 20 };
+    const next = appendLocalGroupMessage(appendLocalGroupMessage(withGroup, two), one);
+    expect(mergeGroupMessages(next.groupMessages[group.id], [two]).slice(0, 2).map((m) => m.id)).toEqual(['m1', 'm2']);
+    expect(next.groupMessages[group.id].slice(0, 2).map((m) => m.id)).toEqual(['m1', 'm2']);
+  });
+
+  it('supports creating a task in a specific column and upserting group resources', () => {
+    const base = loadEnterpriseState(null, GT);
+    const withTask = addTask(base, { title: '审核', prompt: '审核 PR', assignee: '我', functionName: '质量', priority: '高', status: 'review', workspaceId: 'ws-g' }, GT + 1);
+    expect(withTask.tasks[0].status).toBe('review');
+
+    const model = { id: 'gm1', workspaceId: 'ws-g', name: '群模型', provider: 'openai', model: 'gpt', enabled: true, assignedUserIds: [], updatedAt: GT + 2 };
+    const withModel = upsertGroupModel(withTask, model);
+    expect(withModel.groupModels['ws-g']).toHaveLength(1);
+    expect(upsertGroupModel(withModel, { ...model, name: '改名模型' }).groupModels['ws-g'][0].name).toBe('改名模型');
+    expect(removeGroupResource(withModel, 'model', 'ws-g', 'gm1').groupModels['ws-g']).toHaveLength(0);
+
+    const merged = applyRemoteSync(withModel, {
+      tasks: [],
+      workspaces: [],
+      models: [model],
+      skills: [{ id: 'gs1', workspaceId: 'ws-g', name: '群技能', description: '', content: '# hi', enabled: true, assignedUserIds: [], updatedAt: GT + 3 }],
+      messages: [{ id: 'msg-1', workspaceId: 'ws-g', senderId: 'u', senderName: 'U', body: '云端消息', createdAt: GT + 4 }],
+    }, GT + 5);
+    expect(merged.groupModels['ws-g']).toHaveLength(1);
+    expect(merged.groupSkills['ws-g'][0].id).toBe('gs1');
+    expect(merged.groupMessages['ws-g'][0].id).toBe('msg-1');
+  });
+});
+
+describe('团队任务审核状态机与二次编辑权限', () => {
+  const groupWs = { ownerId: 'u-owner', adminIds: ['u-admin'], isPersonal: false, role: 'member' as const };
+  const memberUser = { id: 'u-member', name: '成员小林' };
+  const ownerUser = { id: 'u-owner', name: '群主阿岚' };
+
+  const baseWithGroupTask = (status: 'todo' | 'doing' | 'review' | 'done' = 'doing') => {
+    const base = { ...loadEnterpriseState(memoryStorage(), 1_000), cloudWorkspaces: [{ ...groupWs, id: 'ws-g', name: '研发群', rootPath: '', owner: '群主阿岚', deviceLabel: '组织群聊', lastSyncedAt: 1_000, updatedAt: 1_000 }] };
+    const withTask = addTask(base, { title: '支付对账接口', prompt: '实现并自测', assignee: '成员小林', functionName: '后端', priority: '高', workspaceId: 'ws-g', status }, 2_000);
+    const task = withTask.tasks[0];
+    return { base: withTask, task };
+  };
+
+  it('区分组织者/分管理员与普通成员的审核权', () => {
+    expect(isTaskReviewer({ workspaceId: 'ws-g' }, { ...groupWs }, { id: 'u-owner' })).toBe(true);
+    expect(isTaskReviewer({ workspaceId: 'ws-g' }, { ...groupWs }, { id: 'u-admin' })).toBe(true);
+    expect(isTaskReviewer({ workspaceId: 'ws-g' }, { ...groupWs }, { id: 'u-member' })).toBe(false);
+    expect(isTaskReviewer({ workspaceId: 'ws-g' }, { ...groupWs }, { id: 'any', role: 'admin' })).toBe(true);
+    expect(isTaskReviewer({ workspaceId: 'ws-g' }, { ...groupWs, role: 'owner' }, { id: 'u-owner' })).toBe(true);
+    // 个人空间/本机无群任务允许自审，避免单人流程卡死
+    expect(isTaskReviewer({ workspaceId: 'ws-p' }, { isPersonal: true, ownerId: 'u-member' }, memberUser)).toBe(true);
+    expect(isTaskReviewer({}, undefined, memberUser)).toBe(true);
+  });
+
+  it('成员提交审核后锁定内容；组织者审核通过后记录审核人与意见', () => {
+    const { base, task } = baseWithGroupTask('doing');
+    const submitted = submitTaskForReview(base, task.id, memberUser, 3_000);
+    const reviewing = submitted.tasks.find((t) => t.id === task.id)!;
+    expect(reviewing.status).toBe('review');
+    expect(canEditTaskContent(reviewing, groupWs, memberUser)).toBe(false);
+    expect(canEditTaskContent(reviewing, groupWs, ownerUser)).toBe(true);
+
+    // 普通成员不能直接调用审核决定
+    expect(decideTaskReview(submitted, task.id, { approved: true }, memberUser, groupWs, 4_000)).toBe(submitted);
+
+    const approved = decideTaskReview(submitted, task.id, { approved: true, note: ' 验收通过 ' }, { ...ownerUser, id: 'u-owner' }, groupWs, 5_000);
+    const done = approved.tasks.find((t) => t.id === task.id)!;
+    expect(done.status).toBe('done');
+    expect(done.reviewedBy).toBe('群主阿岚');
+    expect(done.reviewedById).toBe('u-owner');
+    expect(done.reviewedAt).toBe(5_000);
+    expect(done.reviewNote).toBe('验收通过');
+    expect(canEditTaskContent(done, groupWs, memberUser)).toBe(false);
+    expect(canEditTaskContent(done, groupWs, ownerUser)).toBe(true);
+  });
+
+  it('退回修改回到进行中并携带退回意见，重新提交时清空旧审核记录', () => {
+    const { base, task } = baseWithGroupTask('review');
+    const rejected = decideTaskReview(base, task.id, { approved: false, note: '缺少边界单测' }, ownerUser, groupWs, 6_000);
+    const returned = rejected.tasks.find((t) => t.id === task.id)!;
+    expect(returned.status).toBe('doing');
+    expect(returned.reviewNote).toBe('缺少边界单测');
+    expect(returned.reviewedBy).toBe('群主阿岚');
+
+    const resubmitted = submitTaskForReview(rejected, task.id, memberUser, 7_000).tasks.find((t) => t.id === task.id)!;
+    expect(resubmitted.status).toBe('review');
+    expect(resubmitted.reviewNote).toBe('');
+    expect(resubmitted.reviewedBy).toBeUndefined();
+  });
+
+  it('applyRemoteSync 合并远端审核字段且同时间戳按签名区分', () => {
+    const { base, task } = baseWithGroupTask('review');
+    const remoteTask = { ...task, status: 'done' as const, reviewedBy: '群主阿岚', reviewedById: 'u-owner', reviewedAt: task.updatedAt + 1, reviewNote: '远端通过', updatedAt: task.updatedAt + 1 };
+    const merged = applyRemoteSync(base, { tasks: [remoteTask], workspaces: [], messages: [] }, task.updatedAt + 10);
+    const mergedTask = merged.tasks.find((t) => t.id === task.id)!;
+    expect(mergedTask.status).toBe('done');
+    expect(mergedTask.reviewedBy).toBe('群主阿岚');
+    expect(mergedTask.reviewNote).toBe('远端通过');
   });
 });

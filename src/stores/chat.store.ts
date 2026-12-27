@@ -1,11 +1,12 @@
 import { FREE_PROVIDER_ID, FREE_WEEKLY_TOKEN_LIMIT } from '../core/providers/free.adapter';
 import { reasoningReplayFor } from '../core/providers/reasoningReplay';
+import { cachedSystemMessage } from '../core/providers/promptCache';
 import { normalizeTokenUsage, type TokenUsage } from '../core/providers/tokenUsage';
 import { create } from 'zustand';
 import { v4 as uuidv4 } from 'uuid';
 import type { BackgroundReason, BackgroundTaskRecord, Conversation, Message, ReasoningEffort, ChatMessage, ContentPart, ToolCall, ThinkingBlock } from '../types';
 import type { GithubPushBranches } from '../types/github.types';
-import { useWorkspaceStore, type WorkspaceSnapshot } from './workspace.store';
+import { getWorkspaceVersion, useWorkspaceStore, type WorkspaceSnapshot, type ContextFile } from './workspace.store';
 import { recordSubAgentRun } from './subAgents.store';
 import type { SubAgentRun } from '../types/subAgent.types';
 import { useUIStore } from './ui.store';
@@ -154,6 +155,8 @@ export interface SendMessageOptions {
   keepComposerImages?: boolean;
   /** Attachments already captured for this turn by the local or remote composer. */
   images?: string[];
+  /** Turn-scoped non-image files captured from the composer for this send. */
+  contextFiles?: ContextFile[];
   /** Internal task context captured when retrieval completes. */
   taskMemory?: TaskMemoryContext;
   /** Synthetic continuation uses the current task memory. */
@@ -201,13 +204,24 @@ function visibleConversationWorkspace(conversationId: string, conversation?: Con
   return workspace;
 }
 
-function takeComposerImages(workspace: ReturnType<typeof visibleConversationWorkspace>): string[] {
-  if (!workspace) return [];
+function peekComposerDraft(workspace: ReturnType<typeof visibleConversationWorkspace>): { images: string[]; files: ContextFile[] } {
+  if (!workspace) return { images: [], files: [] };
   const images = workspace.contextFiles.flatMap((file) => file.isImage && file.dataUrl ? [file.dataUrl] : []);
-  if (images.length) {
-    useWorkspaceStore.setState({ contextFiles: workspace.contextFiles.filter((file) => !(file.isImage && file.dataUrl)) });
-  }
-  return images;
+  const files = workspace.contextFiles.filter((file) => !(file.isImage && file.dataUrl) && file.turnScoped);
+  return { images, files };
+}
+
+function removeConsumedComposerDraft(consumed: { images: string[]; files: ContextFile[] }): void {
+  const imageUrls = new Set(consumed.images);
+  const filePaths = new Set(consumed.files.map((file) => file.path));
+  if (!imageUrls.size && !filePaths.size) return;
+  // Remove only the captured items so files dropped mid-send stay in the box.
+  useWorkspaceStore.setState((s) => ({
+    contextFiles: s.contextFiles.filter((file) => {
+      if (file.isImage && file.dataUrl && imageUrls.has(file.dataUrl)) return false;
+      return !filePaths.has(file.path);
+    }),
+  }));
 }
 
 async function resolveTaskWorkspace(conversationId: string, conversation?: Conversation): Promise<TaskWorkspace> {
@@ -215,7 +229,7 @@ async function resolveTaskWorkspace(conversationId: string, conversation?: Conve
   if (live) return taskWorkspaceFrom(live.saveSnapshot(), live.mcpTools);
 
   const saved = useChatStore.getState().workspaceSnapshots.get(conversationId);
-  if (saved && (conversation?.rootPath === undefined || saved.rootPath === conversation.rootPath)) {
+  if (saved && (!conversation || snapshotMatchesConversation(saved, conversation))) {
     return taskWorkspaceFrom(saved);
   }
   if (!conversation?.rootPath) return emptyTaskWorkspace;
@@ -572,7 +586,8 @@ interface FileAction {
     | 'page_navigate' | 'page_snapshot' | 'page_click' | 'page_fill' | 'page_eval' | 'page_console' | 'remember' | 'memory_search'
     | 'generate_image'
     | 'auto_screenshot'
-    | 'ui_catalog' | 'ui_propose' | 'plugin_list' | 'plugin_call' | 'github_release' | 'github_pr_reply';
+    | 'ui_catalog' | 'ui_propose' | 'plugin_list' | 'plugin_call' | 'github_release' | 'github_pr_reply'
+    | 'credential_list' | 'credential_get';
   changes?: string;
   operation?: string;
   /** The `computer` tool's own request, nested so its `action` field survives. */
@@ -647,7 +662,7 @@ interface FileAction {
 // either deferred for user confirmation or terminal.
 const INFO_ACTIONS = new Set([
   'ui_catalog', 'ui_propose',
-  'plugin_list', 'plugin_call',
+  'plugin_list', 'plugin_call', 'credential_list', 'credential_get',
   'read_file', 'view_image', 'list_dir', 'create_file', 'create_dir', 'open_app', 'open_path', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'background_status', 'search', 'glob', 'update_todos', 'git_status', 'git_diff', 'web_fetch', 'web_search', 'download', 'mcp_call', 'spawn_agent', 'use_skill', 'github_push', 'github_release', 'github_pr_reply',
   'page_navigate', 'page_snapshot', 'page_click', 'page_fill', 'page_eval', 'page_console', 'remember', 'memory_search', 'generate_image', 'auto_screenshot',
 ]);
@@ -664,7 +679,7 @@ const INDEPENDENT_READ_ACTIONS = new Set([
 // recognize BARE JSON action objects without mistakenly wrapping unrelated JSON.
 const KNOWN_ACTIONS = new Set([
   'ui_catalog', 'ui_propose',
-  'plugin_list', 'plugin_call',
+  'plugin_list', 'plugin_call', 'credential_list', 'credential_get',
   'read_file', 'view_image', 'list_dir', 'ask_user', 'edit_file', 'create_file', 'create_dir',
   'delete', 'rename', 'copy', 'exec', 'open_app', 'open_path', 'system_info', 'perf_snapshot', 'perf_monitor', 'perf_inspect', 'cost_snapshot', 'run_background', 'background_status', 'search', 'glob', 'update_todos', 'git_status', 'git_diff', 'web_fetch', 'web_search', 'download', 'mcp_call', 'spawn_agent', 'use_skill', 'computer', 'github_push',
   'page_navigate', 'page_snapshot', 'page_click', 'page_fill', 'page_eval', 'page_console', 'remember', 'memory_search', 'generate_image', 'auto_screenshot', 'github_release', 'github_pr_reply',
@@ -1082,6 +1097,7 @@ export interface QueuedMessage {
   steerError: string | null;
   deliveryError?: string;
   images?: string[];
+  contextFiles?: ContextFile[];
   previewContext?: string;
 }
 
@@ -1134,8 +1150,13 @@ async function deliverToConversation(convId: string, content: string, providerId
   // queue flushes is the user's next message, never this replay's attachment.
   const conversation = get().conversations.find((item) => item.id === convId);
   const wsState = visibleConversationWorkspace(convId, conversation);
-  const attachedImages = options.images ?? (options.keepComposerImages ? [] : takeComposerImages(wsState));
-  if (content.trim() || attachedImages.length) {
+  const fromComposer = !options.keepComposerImages && options.images === undefined && options.contextFiles === undefined;
+  const draft = fromComposer
+    ? peekComposerDraft(wsState)
+    : { images: options.images ?? [], files: options.contextFiles ?? [] };
+  options = { ...options, contextFiles: draft.files };
+  const attachedImages = draft.images;
+  if (content.trim() || attachedImages.length || draft.files.length) {
     const userMsg: Message = {
       id: queueId ?? uuidv4(),
       conversationId: convId,
@@ -1146,6 +1167,7 @@ async function deliverToConversation(convId: string, content: string, providerId
       createdAt: Date.now(),
     };
     await window.electronAPI.message.create(userMsg);
+    if (fromComposer) removeConsumedComposerDraft(draft);
     set((s) => ({
       ...(s.activeConversationId === convId ? { messages: [...s.messages, userMsg] } : {}),
       ...(queueId ? { queuedMessages: {
@@ -2440,16 +2462,26 @@ Open file: ${isChatMode ? 'None' : (ws.selectedFile || 'None')}` };
   if (!isChatMode) {
     for (const file of ws.contextFiles) {
       // Explicitly attached images already ride the transcript's user message.
-      if (file.path === rsiDesign?.path || (file.isImage && file.dataUrl)) continue;
-      if (file.isDirectory || file.isBinary) {
-        const label = file.isDirectory ? 'Attached folder' : 'Attached binary file';
-        referenceParts.push({ type: 'text', text: `[${label}: ${file.path}]\n${file.content}` });
-        continue;
-      }
-      referenceParts.push({ type: 'text', text: formatContextFile('Attached', file.path, file.content, maxContextFileSize) });
+      if (file.turnScoped || file.path === rsiDesign?.path || (file.isImage && file.dataUrl)) continue;
+      referenceParts.push(...attachedFileParts([file], maxContextFileSize));
     }
   }
   return { environment, referenceParts, editorText };
+}
+
+/** Explicit per-turn file attachments, shared by Work and Chat mode and by queued turns. */
+function attachedFileParts(files: ContextFile[], maxContextFileSize: number): ContentPart[] {
+  const parts: ContentPart[] = [];
+  for (const file of files) {
+    if (file.isImage && file.dataUrl) continue;
+    if (file.isDirectory || file.isBinary) {
+      const label = file.isDirectory ? 'Attached folder' : 'Attached binary file';
+      parts.push({ type: 'text', text: `[${label}: ${file.path}]\n${file.content}` });
+    } else {
+      parts.push({ type: 'text', text: formatContextFile('Attached', file.path, file.content, maxContextFileSize) });
+    }
+  }
+  return parts;
 }
 
 function formatContextFile(label: string, path: string, content: string, limit: number): string {
@@ -2704,7 +2736,7 @@ async function requestContextSummary(
     providerId,
     modelId,
     messages: [
-      { role: 'system', content: system },
+      cachedSystemMessage(system),
       { role: 'user', content: `${instruction}\n\n${source}` },
     ],
     maxTokens,
@@ -2879,6 +2911,9 @@ async function runAgentLoopBody(
   // model as reference data rather than filling the user's visible message.
   if (options.previewContext?.trim()) {
     referenceParts.push({ type: 'text', text: options.previewContext });
+  }
+  if (options.contextFiles?.length) {
+    referenceParts.push(...attachedFileParts(options.contextFiles, useSettingsStore.getState().maxContextFileSize));
   }
   // Keep the clock outside the workspace reference so it can be refreshed
   // without changing the prefix reused after a command is approved.
@@ -3061,10 +3096,6 @@ async function runAgentLoopBody(
         delete rsiSession.pendingScreenshot;
       }
       const screenshotForReview = rsiSession.pendingScreenshot;
-      if (screenshotForReview && selectedModel?.supportsVision === false) {
-        rsiCause = 'RSI screenshot review requires a vision-capable model. Switch models and continue to inspect the captured result.';
-        break;
-      }
       const modelName = selectedModel?.name || modelId;
       const sessionKey = `${providerId}:${modelId}`;
       const toolset = shouldUseNativeTools(selectedModel, sessionKey)
@@ -4191,10 +4222,6 @@ async function runAgentLoopBody(
               result = 'Error: the Official Auto-Screenshot plugin is disabled. Enable it in Settings → Plugins first.';
               break;
             }
-            if (selectedModel?.supportsVision === false) {
-              result = 'Error: auto_screenshot requires a vision-capable model to inspect the captured image.';
-              break;
-            }
             const target = (['auto', 'window', 'preview', 'screen'].includes(String(action.target)) ? action.target : undefined) as 'auto' | 'window' | 'preview' | 'screen' | undefined;
             const delayMs = typeof action.delay_ms === 'number' && Number.isFinite(action.delay_ms) ? action.delay_ms : undefined;
             const label = typeof action.label === 'string' && action.label.trim() ? action.label.trim() : undefined;
@@ -4375,6 +4402,18 @@ async function runAgentLoopBody(
             result = legacy.length
               ? legacy.map((entry) => `- [${entry.kind}] ${entry.text}${entry.why ? `\n  reason: ${entry.why}` : ''}`).join('\n\n')
               : 'No matching long-term memory.';
+            break;
+          }
+
+          case 'credential_list': {
+            const { runCredentialListTool } = await import('../core/credentials/credentialTool');
+            result = await runCredentialListTool(window.electronAPI?.credentials, { query: action.query });
+            break;
+          }
+          case 'credential_get': {
+            if (reviewMode) { result = 'Error: credential retrieval is unavailable during review.'; break; }
+            const { runCredentialGetTool } = await import('../core/credentials/credentialTool');
+            result = await runCredentialGetTool(window.electronAPI?.credentials, { id: action.id, query: action.query || action.name });
             break;
           }
 
@@ -4818,7 +4857,7 @@ interface ChatStore {
    * Open a new chat, but reuse an existing blank conversation for the same
    * mode and folder instead of stacking another empty "New Chat" row.
    */
-  newConversation: (providerId: string, modelId: string, folderPath?: string | null) => Promise<string>;
+  newConversation: (providerId: string, modelId: string, folderPath?: string | null, extraRoots?: string[]) => Promise<string>;
   /** Same reuse rule for RSI conversations (blank RSI state only). */
   newRsiConversation: (providerId: string, modelId: string, rootPath?: string | null) => Promise<string>;
   setActiveConversation: (id: string) => Promise<void>;
@@ -4903,12 +4942,29 @@ function snapshotLeavingConversation(state: ChatStore) {
   return new Map(state.workspaceSnapshots).set(state.activeConversationId, useWorkspaceStore.getState().saveSnapshot());
 }
 
+/**
+ * A cached editor snapshot is only safe to reuse when it describes the full
+ * folder binding of the conversation.  Comparing rootPath alone is not enough
+ * for multi-root workspaces.  A conversation may have gained or removed an
+ * extra root while its old editor snapshot still has the same primary root.
+ */
+function snapshotMatchesConversation(
+  snapshot: WorkspaceSnapshot | undefined,
+  conversation: Pick<Conversation, 'rootPath' | 'extraRoots'>,
+): boolean {
+  if (!snapshot || (snapshot.rootPath ?? null) !== (conversation.rootPath ?? null)) return false;
+  const snapshotExtras = (snapshot.extraRoots ?? []).map((root) => root.path);
+  const conversationExtras = conversation.extraRoots ?? [];
+  return snapshotExtras.length === conversationExtras.length
+    && snapshotExtras.every((path, index) => path === conversationExtras[index]);
+}
+
 async function createWorkspaceConversation(
-  data: Pick<Conversation, 'providerId' | 'modelId' | 'rootPath' | 'isChatMode' | 'agentMode' | 'rsi'>,
+  data: Pick<Conversation, 'providerId' | 'modelId' | 'rootPath' | 'extraRoots' | 'isChatMode' | 'agentMode' | 'rsi'>,
   request: number,
 ): Promise<string> {
   const ws = useWorkspaceStore.getState();
-  const snapshot = data.rootPath ? await ws.loadSnapshot(data.rootPath) : null;
+  const snapshot = data.rootPath ? await ws.loadSnapshot(data.rootPath, data.extraRoots) : null;
   const conversation = await window.electronAPI.conversation.create(data);
   const state = useChatStore.getState();
   const conversations = [conversation, ...state.conversations];
@@ -5044,13 +5100,14 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     return createWorkspaceConversation({ providerId, modelId, rootPath, isChatMode: isChat }, ++conversationLoadRequest);
   },
 
-  newConversation: async (providerId, modelId, folderPath) => {
+  newConversation: async (providerId, modelId, folderPath, extraRoots) => {
     const viewMode = useUIStore.getState().viewMode;
     const isChat = viewMode === 'chat' && (folderPath === undefined || folderPath === null);
     const rootPath = folderPath !== undefined
       ? folderPath
       : (isChat ? null : useWorkspaceStore.getState().rootPath);
-    const key = `${isChat ? 'chat' : 'work'}:${rootPath ?? ''}`;
+    const extras = extraRoots ? [...new Set(extraRoots.map((p) => p.trim()).filter(Boolean))] : undefined;
+    const key = `${isChat ? 'chat' : 'work'}:${rootPath ?? ''}:${extras?.join('\0') ?? ''}`;
 
     return coalesceNewConversation(key, async () => {
       const request = ++conversationLoadRequest;
@@ -5066,7 +5123,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         current.messages.length,
         counts,
       );
-      if (!reusable) return createWorkspaceConversation({ providerId, modelId, rootPath, isChatMode: isChat }, request);
+      if (!reusable) return createWorkspaceConversation({
+        providerId, modelId, rootPath, isChatMode: isChat, ...(extras?.length ? { extraRoots: extras } : {}),
+      }, request);
       if (request !== conversationLoadRequest) return reusable.id;
 
       // A blank row is a real conversation record, so keep its identity and
@@ -5076,6 +5135,11 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       if (modelId && reusable.modelId !== modelId) patch.modelId = modelId;
       if (isChat && reusable.isChatMode !== true) patch.isChatMode = true;
       if (!isChat && reusable.isChatMode !== false) patch.isChatMode = false;
+      const prevExtras = reusable.extraRoots ?? [];
+      const nextExtras = extras ?? prevExtras;
+      if (extras && (extras.length !== prevExtras.length || extras.some((p, i) => p !== prevExtras[i]))) {
+        patch.extraRoots = extras;
+      }
       if (Object.keys(patch).length) {
         await window.electronAPI.conversation.update(reusable.id, patch);
         set((s) => ({
@@ -5089,8 +5153,12 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         useUIStore.getState().setViewMode(isChat ? 'chat' : 'work');
         // Reusing the already-active blank chat can still leave its folder
         // unmounted (e.g. coming from a folderless Chat view) — mount it.
-        if (!isChat && rootPath && useWorkspaceStore.getState().rootPath !== rootPath) {
-          const snapshot = await useWorkspaceStore.getState().loadSnapshot(rootPath, reusable.extraRoots);
+        const ws = useWorkspaceStore.getState();
+        const mountedExtras = ws.extraRoots.map((r) => r.path);
+        if (!isChat && rootPath && (ws.rootPath !== rootPath
+          || mountedExtras.length !== nextExtras.length
+          || nextExtras.some((p, i) => p !== mountedExtras[i]))) {
+          const snapshot = await ws.loadSnapshot(rootPath, nextExtras);
           if (request !== conversationLoadRequest) return reusable.id;
           if (snapshot) useWorkspaceStore.getState().restoreSnapshot(snapshot);
         }
@@ -5144,14 +5212,22 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     const request = ++conversationLoadRequest;
     if (id === state.activeConversationId) return;
     const ws = useWorkspaceStore.getState();
+    const workspaceRequest = getWorkspaceVersion();
     const root = isChatConversation(opening) ? null : opening.rootPath;
     const saved = state.workspaceSnapshots.get(id);
     const [messages, snapshot, { useModelStore }] = await Promise.all([
       window.electronAPI.message.list(id),
-      root && saved?.rootPath === root ? saved : root ? ws.loadSnapshot(root, opening.extraRoots) : null,
+      root && snapshotMatchesConversation(saved, opening)
+        ? saved
+        : root
+          ? ws.loadSnapshot(root, opening.extraRoots)
+          : null,
       import('./model.store'),
     ]);
-    if (request !== conversationLoadRequest) return;
+    // An explicit folder/worktree navigation replaces the mounted workspace
+    // while this conversation is loading. Let that navigation win instead of
+    // applying a late transcript load over the folder the user just opened.
+    if (request !== conversationLoadRequest || workspaceRequest !== getWorkspaceVersion()) return;
     const current = get();
     const conversation = current.conversations.find((item) => item.id === id);
     if (!conversation || isUnarchivedConversation(opening) && !isUnarchivedConversation(conversation)) return;
@@ -5170,7 +5246,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
     // Publish the prepared workspace and transcript without an asynchronous gap.
     const workspaceSnapshots = snapshotLeavingConversation(current);
-    ws.restoreSnapshot(snapshot);
+    ws.restoreSnapshot(snapshot ?? null);
     useTodosStore.getState().clearTodos();
     set({
       workspaceSnapshots,
@@ -5445,8 +5521,12 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     if (!conversation || !providerId || !modelId) return 'dropped';
     const workspace = attachments === 'composer' ? visibleConversationWorkspace(conversationId, conversation) : undefined;
     if (attachments === 'composer' && !workspace) return 'dropped';
-    const images = attachments === 'composer' ? takeComposerImages(workspace) : attachments;
-    if (!content.trim() && !images?.length) return 'dropped';
+    const draft = attachments === 'composer'
+      ? peekComposerDraft(workspace)
+      : { images: Array.isArray(attachments) ? attachments : [], files: [] as ContextFile[] };
+    const images = draft.images;
+    const contextFiles = draft.files;
+    if (!content.trim() && !images?.length && !contextFiles.length) return 'dropped';
     const alreadyIdle = !get().streamingRuns[conversationId];
     const item: QueuedMessage = {
       id: uuidv4(),
@@ -5457,8 +5537,10 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       steer: false,
       steerError: null,
       ...(images?.length ? { images } : {}),
+      ...(contextFiles.length ? { contextFiles } : {}),
       ...(previewContext ? { previewContext } : {}),
     };
+    if (attachments === 'composer') removeConsumedComposerDraft(draft);
     set((s) => ({
       queuedMessages: {
         ...s.queuedMessages,
@@ -5529,7 +5611,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     if (!head) return;
     flushingQueues.add(conversationId);
     try {
-      await deliverToConversation(conversationId, head.content, head.providerId, head.modelId, { keepComposerImages: true, images: head.images, previewContext: head.previewContext }, head.id);
+      await deliverToConversation(conversationId, head.content, head.providerId, head.modelId, { keepComposerImages: true, images: head.images, contextFiles: head.contextFiles, previewContext: head.previewContext }, head.id);
       // A quota hold returns before the transcript write.
       if (get().queuedMessages[conversationId]?.some((item) => item.id === head.id)) return;
     } catch (error) {

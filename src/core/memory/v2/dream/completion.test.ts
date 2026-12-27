@@ -57,5 +57,9 @@ describe('Dream model output', () => {
       .mockResolvedValueOnce({ choices: [{ message: { content: '<think>{"files":[{}]}</think>{"files":[]}' } }] });
     expect(await completeDream(request, undefined, send)).toBe('{"files":[]}');
     expect(send).toHaveBeenCalledTimes(2);
+    // Retry must keep the cached system prefix unchanged and append the correction to the tail.
+    expect(send.mock.calls[1][0].system).toBe(request.system);
+    expect(send.mock.calls[1][0].user.startsWith(request.user)).toBe(true);
+    expect(send.mock.calls[1][0].user).toContain('Return a complete JSON object only');
   });
 });

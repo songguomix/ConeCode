@@ -1,5 +1,10 @@
 import { sanitizeReply } from '../src/core/githubReply/replyText';
 import type {
+  BotTaskCandidate,
+  PrCheckListResult,
+  PrCheckState,
+  PrCheckSummary,
+  PullTasksResult,
   ReplyComment,
   ReplyContextResult,
   ReplyListResult,
@@ -262,5 +267,214 @@ export async function postReply(
     };
   } catch (error) {
     return { ok: false, message: networkMessage(error, token) };
+  }
+}
+
+// ---- Built-in Bot: PR checks and task pull --------------------------------
+
+interface BotRawOptions extends ReplyRawOptions {
+  limit?: unknown;
+  labels?: unknown;
+  assignee?: unknown;
+  includePrs?: unknown;
+}
+
+class GithubHttpError extends Error {}
+
+function clampLimit(value: unknown, fallback: number, max: number): number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? Math.min(value, max) : fallback;
+}
+
+function loginOf(value: unknown): string {
+  if (value && typeof value === 'object' && typeof (value as { login?: unknown }).login === 'string') {
+    return (value as { login: string }).login;
+  }
+  return '';
+}
+
+export function summarizeCheckRuns(raw: unknown): Pick<PrCheckSummary, 'checkState' | 'checksTotal' | 'failedChecks' | 'pendingChecks'> {
+  const runs = raw && typeof raw === 'object' && Array.isArray((raw as { check_runs?: unknown }).check_runs)
+    ? (raw as { check_runs: unknown[] }).check_runs
+    : [];
+  const failedChecks: string[] = [];
+  let pendingChecks = 0;
+  for (const run of runs) {
+    if (!run || typeof run !== 'object') continue;
+    const record = run as { name?: unknown; status?: unknown; conclusion?: unknown };
+    if (record.status !== 'completed') {
+      pendingChecks += 1;
+      continue;
+    }
+    const conclusion = typeof record.conclusion === 'string' ? record.conclusion : '';
+    if (conclusion !== 'success' && conclusion !== 'neutral' && conclusion !== 'skipped') {
+      failedChecks.push(typeof record.name === 'string' && record.name ? record.name : 'check');
+    }
+  }
+  const checkState: PrCheckState = failedChecks.length
+    ? 'failure'
+    : pendingChecks
+      ? 'pending'
+      : runs.length
+        ? 'success'
+        : 'none';
+  return { checkState, checksTotal: runs.length, failedChecks, pendingChecks };
+}
+
+function prSummaryText(
+  pr: Pick<PrCheckSummary, 'checkState' | 'checksTotal' | 'failedChecks' | 'pendingChecks' | 'checksMessage' | 'mergeable' | 'mergeableState'>,
+): string {
+  const ci = pr.checkState === 'failure'
+    ? `CI failed (${pr.failedChecks.slice(0, 3).join(', ')})`
+    : pr.checkState === 'pending'
+      ? `CI running (${pr.pendingChecks} pending)`
+      : pr.checkState === 'success'
+        ? `CI passed (${pr.checksTotal})`
+        : pr.checksMessage || 'No CI checks';
+  const merge = pr.mergeable === false || pr.mergeableState === 'dirty'
+    ? 'merge conflict'
+    : pr.mergeable === true && pr.mergeableState === 'clean'
+      ? 'mergeable'
+      : `merge state: ${pr.mergeableState || 'unknown'}`;
+  return `${ci} · ${merge}`;
+}
+
+async function mapPool<T, R>(items: T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      out[index] = await fn(items[index]);
+    }
+  }));
+  return out;
+}
+
+async function inspectPullRequest(
+  repo: string,
+  listItem: Record<string, unknown>,
+  token: string,
+  request: ReplyFetch,
+): Promise<PrCheckSummary | null> {
+  const summary = mapSummary(listItem);
+  if (!summary) return null;
+  const detailResponse = await request(`${API_BASE}/repos/${repo}/pulls/${summary.number}`, { headers: headers(token) });
+  // The PR may have been closed or merged between the list and detail calls.
+  if (detailResponse.status === 404) return null;
+  if (!detailResponse.ok) throw new GithubHttpError(statusMessage(detailResponse.status));
+  const detailRaw = await readJson(detailResponse);
+  const detail = detailRaw && typeof detailRaw === 'object' ? detailRaw as Record<string, unknown> : {};
+  const head = detail.head && typeof detail.head === 'object' ? detail.head as Record<string, unknown> : {};
+  const listHead = listItem.head && typeof listItem.head === 'object' ? listItem.head as Record<string, unknown> : {};
+  const headSha = typeof head.sha === 'string' && head.sha ? head.sha : typeof listHead.sha === 'string' ? listHead.sha : '';
+  const mergeable = typeof detail.mergeable === 'boolean' ? detail.mergeable : null;
+  const mergeableState = typeof detail.mergeable_state === 'string' ? detail.mergeable_state : '';
+
+  let checks: Pick<PrCheckSummary, 'checkState' | 'checksTotal' | 'failedChecks' | 'pendingChecks'> & { checksMessage?: string } = {
+    checkState: 'none', checksTotal: 0, failedChecks: [], pendingChecks: 0,
+  };
+  let checksMessage: string | undefined;
+  if (headSha) {
+    const runsResponse = await request(
+      `${API_BASE}/repos/${repo}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=50`,
+      { headers: headers(token) },
+    );
+    if (runsResponse.ok) checks = summarizeCheckRuns(await readJson(runsResponse));
+    else checksMessage = statusMessage(runsResponse.status);
+  }
+
+  const item: PrCheckSummary = {
+    number: summary.number,
+    title: summary.title,
+    author: summary.author,
+    draft: detail.draft === true || listItem.draft === true,
+    labels: summary.labels,
+    updatedAt: summary.updatedAt,
+    url: summary.url,
+    headSha,
+    mergeable,
+    mergeableState,
+    ...checks,
+    ...(checksMessage ? { checksMessage } : {}),
+    summary: '',
+  };
+  item.summary = prSummaryText(item);
+  return item;
+}
+
+/** Inspects open PRs for CI check results and merge conflicts without posting anything. */
+export async function checkPullRequests(
+  options: BotRawOptions = {},
+  request: ReplyFetch = fetch,
+): Promise<PrCheckListResult> {
+  const repo = repoOf(options.repo);
+  if (!repo) return { ok: false, items: [], message: 'Set the repository as owner/repo in the GitHub plugin first.' };
+  const token = text(options.token);
+  const limit = clampLimit(options.limit, 10, 30);
+  try {
+    const listResponse = await request(
+      `${API_BASE}/repos/${repo}/pulls?state=open&sort=updated&direction=desc&per_page=${limit}`,
+      { headers: headers(token) },
+    );
+    if (!listResponse.ok) return { ok: false, items: [], message: statusMessage(listResponse.status) };
+    const listRaw = await readJson(listResponse);
+    if (!Array.isArray(listRaw)) return { ok: false, items: [], message: 'GitHub returned an unexpected response.' };
+    const checked = await mapPool(listRaw.slice(0, limit), 3, (raw) =>
+      inspectPullRequest(repo, raw as Record<string, unknown>, token, request));
+    return { ok: true, items: checked.filter((item): item is PrCheckSummary => item !== null) };
+  } catch (error) {
+    if (error instanceof GithubHttpError) return { ok: false, items: [], message: error.message };
+    return { ok: false, items: [], message: networkMessage(error, token) };
+  }
+}
+
+/** Lists open issues (and optionally PRs) matching task labels/assignee for the Bot queue. */
+export async function pullBotTasks(
+  options: BotRawOptions = {},
+  request: ReplyFetch = fetch,
+): Promise<PullTasksResult> {
+  const repo = repoOf(options.repo);
+  if (!repo) return { ok: false, items: [], message: 'Set the repository as owner/repo in the GitHub plugin first.' };
+  const token = text(options.token);
+  const limit = clampLimit(options.limit, 20, 50);
+  const labels = Array.isArray(options.labels)
+    ? [...new Set(options.labels.map((label) => text(label).toLowerCase()).filter(Boolean))]
+    : [];
+  const assignee = text(options.assignee);
+  try {
+    const query = new URLSearchParams({ state: 'open', sort: 'created', direction: 'desc', per_page: '50' });
+    if (assignee) query.set('assignee', assignee);
+    const response = await request(`${API_BASE}/repos/${repo}/issues?${query.toString()}`, { headers: headers(token) });
+    if (!response.ok) return { ok: false, items: [], message: statusMessage(response.status) };
+    const raw = await readJson(response);
+    if (!Array.isArray(raw)) return { ok: false, items: [], message: 'GitHub returned an unexpected response.' };
+
+    const items: BotTaskCandidate[] = [];
+    for (const entry of raw) {
+      if (!entry || typeof entry !== 'object') continue;
+      const record = entry as Record<string, unknown>;
+      const base = mapSummary(record);
+      if (!base) continue;
+      if (base.isPullRequest && options.includePrs !== true) continue;
+      if (labels.length && !base.labels.some((label) => labels.includes(label.toLowerCase()))) continue;
+      const assignees = Array.isArray(record.assignees) ? record.assignees.map(loginOf).filter(Boolean) : [];
+      if (assignee && !assignees.some((login) => login.toLowerCase() === assignee.toLowerCase())) continue;
+      items.push({
+        number: base.number,
+        title: base.title,
+        body: typeof record.body === 'string' ? record.body.slice(0, 4000) : '',
+        isPullRequest: base.isPullRequest,
+        author: base.author,
+        labels: base.labels,
+        assignees,
+        comments: base.comments,
+        updatedAt: base.updatedAt,
+        url: base.url,
+      });
+      if (items.length >= limit) break;
+    }
+    return { ok: true, items };
+  } catch (error) {
+    return { ok: false, items: [], message: networkMessage(error, token) };
   }
 }

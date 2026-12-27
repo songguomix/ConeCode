@@ -1,20 +1,23 @@
 import { createDomainLookup, reviewSearch, testVirusTotalKey } from './aegis';
 import { publishGithubRelease, type ReleaseOptions } from './githubRelease';
-import { getReplyThread, listReplyThreads, postReply } from './githubReply';
+import { checkPullRequests, getReplyThread, listReplyThreads, postReply, pullBotTasks } from './githubReply';
 import { createGithubAuth } from './githubAuth';
-import { createGithubBranch, listGithubBranches, listGithubRemoteBranches, pushGithubProject } from './githubProject';
-import type { GithubCreateBranchOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
+import { commitLocalGithubProject, createGithubBranch, listGithubBranches, listGithubRemoteBranches, pullGithubProject, pushGithubProject } from './githubProject';
+import type { GithubCommitLocalOptions, GithubCreateBranchOptions, GithubPullOptions, GithubPushOptions, GithubRemoteOptions } from '../src/types/github.types';
 import { DshMarketService } from './dsh-market/market-service';
 import { registerDshMarketIpc } from './dsh-market/ipc';
 import { registerUpdateIpc } from './updates/ipc';
 import { registerEnterpriseRemoteIpc } from './enterpriseRemote';
-import { githubConnectorStatus, pullGithubSnapshot, pushGithubSnapshot } from './enterpriseConnector';
 import { isDshChatServer } from '../src/core/dsh-market/naming';
+import { sniffImageMime } from './imageMime';
 import { app, BrowserWindow, ipcMain, dialog, Menu, clipboard, shell, Notification, powerSaveBlocker, desktopCapturer, screen, systemPreferences, globalShortcut, nativeImage, safeStorage, net } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { exec, spawn, execSync } from 'child_process';
+import http from 'node:http';
+import crypto from 'node:crypto';
 import os from 'os';
+import { CredentialVault, type CredentialInput } from './credentialVault';
 import { providerRepo } from '../src/core/storage/repositories/provider.repo';
 import { modelRepo } from '../src/core/storage/repositories/model.repo';
 import { ConversationStorageClient } from './conversation-storage-client';
@@ -57,6 +60,63 @@ const providerRegistry = new ProviderRegistry((url, init) =>
 );
 
 let mainWindow: BrowserWindow | null = null;
+let accountAuthServer: http.Server | null = null;
+let accountAuthTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function beginAccountAuth(): Promise<{ ok: boolean; token?: string; user?: unknown; error?: string }> {
+  if (accountAuthServer) return { ok: false, error: '账号授权已经在进行中，请先完成浏览器登录' };
+  const state = crypto.randomBytes(18).toString('hex');
+  const codeVerifier = crypto.randomBytes(32).toString('base64url');
+  const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+  const baseUrl = 'https://account.agibase.dev';
+  return await new Promise((resolve) => {
+    const finish = (result: { ok: boolean; token?: string; user?: unknown; error?: string }) => {
+      if (accountAuthTimer) clearTimeout(accountAuthTimer);
+      accountAuthTimer = null;
+      const server = accountAuthServer;
+      accountAuthServer = null;
+      server?.close();
+      resolve(result);
+    };
+    const server = http.createServer(async (req, res) => {
+      try {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        if (url.pathname !== '/callback') { res.writeHead(404); res.end('Not found'); return; }
+        if (url.searchParams.get('state') !== state) { res.writeHead(400); res.end('Invalid state'); finish({ ok: false, error: '桌面授权状态无效' }); return; }
+        const code = url.searchParams.get('code') || '';
+        if (!code) { res.writeHead(400); res.end('Missing code'); finish({ ok: false, error: '没有收到授权码' }); return; }
+        const response = await fetch(`${baseUrl}/api/auth/exchange`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ code, code_verifier: codeVerifier }) });
+        const data = await response.json().catch(() => ({}));
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><meta charset="utf-8"><title>ConeCode</title><p>授权完成，请返回 ConeCode 桌面软件。</p>');
+        finish(response.ok && data?.ok && typeof data.token === 'string' ? { ok: true, token: data.token, user: data.user } : { ok: false, error: data?.error || '桌面端授权失败' });
+      } catch (error) {
+        try { res.writeHead(500); res.end('Authorization failed'); } catch {}
+        finish({ ok: false, error: error instanceof Error ? error.message : '桌面端授权失败' });
+      }
+    });
+    accountAuthServer = server;
+    server.once('error', (error) => finish({ ok: false, error: error instanceof Error ? error.message : '无法启动授权回调' }));
+    server.listen(0, '127.0.0.1', async () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      if (!port) { finish({ ok: false, error: '无法创建授权回调地址' }); return; }
+      const redirectUri = `http://127.0.0.1:${port}/callback`;
+      const authUrl = new URL(`${baseUrl}/`);
+      authUrl.searchParams.set('authorize', '1');
+      authUrl.searchParams.set('redirect_uri', redirectUri);
+      authUrl.searchParams.set('state', state);
+      authUrl.searchParams.set('code_challenge', codeChallenge);
+      authUrl.searchParams.set('code_challenge_method', 'S256');
+      try {
+        await shell.openExternal(authUrl.toString());
+      } catch (error) {
+        finish({ ok: false, error: error instanceof Error ? error.message : '无法打开 account.agibase.dev' });
+      }
+    });
+    accountAuthTimer = setTimeout(() => finish({ ok: false, error: '桌面端授权超时，请重试' }), 5 * 60_000);
+  });
+}
 let enterpriseCloseInFlight = false;
 let allowEnterpriseWindowClose = false;
 let enterpriseCloseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -140,6 +200,54 @@ function getScreenshotDisplay(): Electron.Display {
   } catch {
     return screen.getPrimaryDisplay();
   }
+}
+
+const ENTERPRISE_ACCOUNT_TOKEN_FILE = 'enterprise-account-token.json';
+const ENTERPRISE_E2E_PASSPHRASE_FILE = 'enterprise-e2e-passphrase.json';
+
+function secureAccountStorageAvailable(): boolean {
+  return safeStorage.isEncryptionAvailable()
+    && !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text');
+}
+
+function readEnterpriseAccountToken(): string {
+  const cipher = readJSON(ENTERPRISE_ACCOUNT_TOKEN_FILE, '');
+  if (!cipher || typeof cipher !== 'string' || !secureAccountStorageAvailable()) return '';
+  try {
+    return safeStorage.decryptString(Buffer.from(cipher, 'base64'));
+  } catch {
+    return '';
+  }
+}
+
+function writeEnterpriseAccountToken(token: string): boolean {
+  const cleanToken = typeof token === 'string' ? token.trim() : '';
+  if (cleanToken && !secureAccountStorageAvailable()) return false;
+  writeJSON(
+    ENTERPRISE_ACCOUNT_TOKEN_FILE,
+    cleanToken ? safeStorage.encryptString(cleanToken).toString('base64') : '',
+  );
+  return true;
+}
+
+function readEnterpriseE2EPassphrase(): string {
+  const cipher = readJSON(ENTERPRISE_E2E_PASSPHRASE_FILE, '');
+  if (!cipher || typeof cipher !== 'string' || !secureAccountStorageAvailable()) return '';
+  try {
+    return safeStorage.decryptString(Buffer.from(cipher, 'base64'));
+  } catch {
+    return '';
+  }
+}
+
+function writeEnterpriseE2EPassphrase(passphrase: string): boolean {
+  const clean = typeof passphrase === 'string' ? passphrase : '';
+  if (clean && (clean.length < 12 || !secureAccountStorageAvailable())) return false;
+  writeJSON(
+    ENTERPRISE_E2E_PASSPHRASE_FILE,
+    clean ? safeStorage.encryptString(clean).toString('base64') : '',
+  );
+  return true;
 }
 
 type ScreenCapture = { dataUrl: string; width: number; height: number };
@@ -1072,7 +1180,45 @@ function initProviders() {
   }
 }
 
+let credentialVault: CredentialVault | null = null;
+function getCredentialVault(): CredentialVault {
+  if (!credentialVault) {
+    credentialVault = new CredentialVault(
+      path.join(app.getPath('userData'), 'data', 'credentials.vault.json'),
+      memorySecretCodec(),
+    );
+  }
+  return credentialVault;
+}
+
 function registerIPC() {
+  // Saved passwords / server credentials: every handler asserts the main
+  // window's top frame so overlay or preview windows can never pull secrets.
+  ipcMain.handle('credentials:list', (event) => {
+    computerPreview.assertMain(event);
+    return getCredentialVault().list();
+  });
+  ipcMain.handle('credentials:get', (event, id: string) => {
+    computerPreview.assertMain(event);
+    return getCredentialVault().get(String(id || ''));
+  });
+  ipcMain.handle('credentials:save', (event, input: CredentialInput) => {
+    computerPreview.assertMain(event);
+    return getCredentialVault().save(input || {});
+  });
+  ipcMain.handle('credentials:remove', (event, id: string) => {
+    computerPreview.assertMain(event);
+    return getCredentialVault().remove(String(id || ''));
+  });
+  ipcMain.handle('credentials:list-for-ai', (event, query?: string) => {
+    computerPreview.assertMain(event);
+    return getCredentialVault().listForAi(query);
+  });
+  ipcMain.handle('credentials:get-for-ai', (event, id: string) => {
+    computerPreview.assertMain(event);
+    return getCredentialVault().getForAi(String(id || ''));
+  });
+
   ipcMain.handle('aegis:scan', (_, urls: string[]) => aegisScan(urls));
   ipcMain.handle('aegis:test-key', (_, key: string) => testVirusTotalKey(key || savedAegisKey()));
   ipcMain.handle('aegis:has-key', () => Boolean(readJSON('aegis-vt.json', '')));
@@ -1380,8 +1526,22 @@ function registerIPC() {
     return result.filePaths[0];
   });
 
-  ipcMain.handle('fs:readFile', async (_, filePath: string) => {
+  ipcMain.handle('fs:readFile', async (_, filePath: string, maxBytes?: number) => {
     try {
+      if (maxBytes != null && Number.isFinite(maxBytes) && maxBytes > 0) {
+        // Bounded read for drag attachment classification: never pull a multi-GB
+        // binary fully into UTF-8 strings just to decide whether it is text.
+        const fd = fs.openSync(filePath, 'r');
+        try {
+          const size = Math.min(fs.fstatSync(fd).size, Math.floor(maxBytes));
+          if (size <= 0) return '';
+          const buffer = Buffer.alloc(size);
+          const read = fs.readSync(fd, buffer, 0, size, 0);
+          return buffer.subarray(0, read).toString('utf-8');
+        } finally {
+          fs.closeSync(fd);
+        }
+      }
       return fs.readFileSync(filePath, 'utf-8');
     } catch {
       return null;
@@ -1397,7 +1557,7 @@ function registerIPC() {
         gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp',
         svg: 'image/svg+xml', ico: 'image/x-icon', avif: 'image/avif',
       };
-      const mime = mimeMap[ext] || 'application/octet-stream';
+      const mime = sniffImageMime(buffer) || mimeMap[ext] || 'application/octet-stream';
       return `data:${mime};base64,${buffer.toString('base64')}`;
     } catch {
       return null;
@@ -1698,6 +1858,13 @@ function registerIPC() {
   // Live process metrics for the RSI performance monitor (per-process CPU /
   // memory straight from Electron, plus host pressure). Polled, never pushed.
   ipcMain.handle('app:getVersion', () => app.getVersion());
+  ipcMain.handle('account:begin-auth', () => beginAccountAuth());
+  ipcMain.handle('account:get-token', () => readEnterpriseAccountToken());
+  ipcMain.handle('account:set-token', (_, token: string) => writeEnterpriseAccountToken(token));
+  ipcMain.handle('account:clear-token', () => writeEnterpriseAccountToken(''));
+  ipcMain.handle('account:get-e2e-passphrase', () => readEnterpriseE2EPassphrase());
+  ipcMain.handle('account:set-e2e-passphrase', (_, passphrase: string) => writeEnterpriseE2EPassphrase(passphrase));
+  ipcMain.handle('account:clear-e2e-passphrase', () => writeEnterpriseE2EPassphrase(''));
   ipcMain.handle('app:getAppMetrics', async () => {
     let processes: { pid: number; type: string; cpu: number; memory: number }[] = [];
     try {
@@ -1747,12 +1914,6 @@ function registerIPC() {
   ipcMain.handle('github-account:cancel', () => githubAuth.cancel());
   ipcMain.handle('github-account:logout', () => githubAuth.logout());
 
-  // Enterprise connector operations keep the GitHub token in the main
-  // process. The renderer receives only a status or a snapshot result.
-  ipcMain.handle('enterprise:github-status', (_, repo?: string) => githubConnectorStatus(githubAuth, repo));
-  ipcMain.handle('enterprise:github-pull', (_, options) => pullGithubSnapshot(githubAuth, options));
-  ipcMain.handle('enterprise:github-push', (_, options) => pushGithubSnapshot(githubAuth, options));
-
   ipcMain.handle('git:publishRelease', async (event, options: Omit<ReleaseOptions, 'token'> & { token?: string }) =>
     publishGithubRelease({ ...options, token: await githubToken(options?.token) }, undefined, getShellEnv(), (progress) => {
       if (!event.sender.isDestroyed()) event.sender.send('github-release:progress', progress);
@@ -1763,6 +1924,8 @@ function registerIPC() {
   ipcMain.handle('github-reply:list', async (_, options) => listReplyThreads({ ...options, token: await githubToken(options?.token) }));
   ipcMain.handle('github-reply:context', async (_, options) => getReplyThread({ ...options, token: await githubToken(options?.token) }));
   ipcMain.handle('github-reply:post', async (_, options) => postReply({ ...options, token: await githubToken(options?.token) }));
+  ipcMain.handle('github-reply:check-prs', async (_, options) => checkPullRequests({ ...options, token: await githubToken(options?.token) }));
+  ipcMain.handle('github-reply:pull-tasks', async (_, options) => pullBotTasks({ ...options, token: await githubToken(options?.token) }));
 
   ipcMain.handle('git:branches', async (_, cwd?: string) => {
     const dir = cwd || process.cwd();
@@ -1780,8 +1943,12 @@ function registerIPC() {
   ipcMain.handle('git:remoteBranches', async (_, opts: GithubRemoteOptions) =>
     listGithubRemoteBranches(runGit, { ...opts, token: await githubToken(opts?.token) }));
   ipcMain.handle('git:createBranch', (_, opts: GithubCreateBranchOptions) => createGithubBranch(runGit, opts));
+  ipcMain.handle('git:commitLocal', (_, opts: GithubCommitLocalOptions) =>
+    commitLocalGithubProject(runGit, opts));
   ipcMain.handle('git:pushProject', async (_, opts: GithubPushOptions) =>
     pushGithubProject(runGit, { ...opts, token: await githubToken(opts?.token) }));
+  ipcMain.handle('git:pullProject', async (_, opts: GithubPullOptions) =>
+    pullGithubProject(runGit, { ...opts, token: await githubToken(opts?.token) }));
 
   ipcMain.handle('git:review', async (_event, cwd: string, options: {
     scope: 'uncommitted' | 'base' | 'commit';
