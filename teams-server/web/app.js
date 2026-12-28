@@ -202,7 +202,7 @@
     appEl.innerHTML = `
       <div class="account-page">
         <header class="topbar">
-          <div class="topbar-brand"><img src="/app-icon.png" alt="" class="app-icon" /><span>ConeCode 账号</span></div>
+          <div class="topbar-brand"><span>ConeCode</span><span class="topbar-brand-sub">账号</span></div>
           <div class="topbar-actions">
             <div class="service-pill" id="service-pill" role="status"><i class="status-dot" aria-hidden="true"></i><span>正在检查服务</span></div>
             <button type="button" class="icon-btn" id="theme-toggle" data-action="toggle-theme" aria-label="切换深浅色主题"></button>
@@ -211,19 +211,6 @@
         <main class="page-main">
           <div class="login-layout">
             <div class="login-shell">
-              <aside class="auth-aside" aria-label="产品介绍">
-                <div>
-                  <div class="aside-logo"><img src="/app-icon.png" alt="" /></div>
-                  <h2>连接你的团队，<br />继续创造。</h2>
-                  <p class="aside-lead">一个账号，同步你的工作空间、团队任务与桌面端配置。</p>
-                </div>
-                <ul class="aside-features">
-                  <li>${ICONS.sync}<div><strong>工作区实时同步</strong><span>任务与协作数据在设备间保持一致</span></div></li>
-                  <li>${ICONS.users}<div><strong>团队共同协作</strong><span>成员、分工与共享模型统一管理</span></div></li>
-                  <li>${ICONS.shield}<div><strong>安全的桌面授权</strong><span>标准 PKCE 校验，保护每一次连接</span></div></li>
-                </ul>
-                <div class="aside-security">${ICONS.lock}<span>加密传输 · 受保护的账号会话</span></div>
-              </aside>
               <section class="panel" id="panel" aria-label="账号登录"></section>
             </div>
             <footer class="page-foot">ConeCode 账号服务 · 登录即代表你同意以安全方式使用本服务</footer>
