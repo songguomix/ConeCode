@@ -52,7 +52,7 @@
         "--",
         "--reporter=default",
         "--reporter=json",
-        "--outputFile=/Users/pinecones/Desktop/CODE/更新版本的项目/conecode/cua/artifacts/delivery/tests.json"
+        "--outputFile=/path/to/conecode/cua/artifacts/delivery/tests.json"
       ],
       "exitCode": 0,
       "durationMs": 16839,
@@ -72,7 +72,7 @@
     {
       "name": "evaluation",
       "command": [
-        "/Users/pinecones/.local/node/bin/node",
+        "/path/to/node/bin/node",
         "dist/cli.js",
         "eval",
         "--json"
@@ -84,7 +84,7 @@
     {
       "name": "browser-demo",
       "command": [
-        "/Users/pinecones/.local/node/bin/node",
+        "/path/to/node/bin/node",
         "dist/cli.js",
         "demo",
         "browser"
@@ -157,7 +157,7 @@
         "test/desktop.test.ts",
         "--reporter=default",
         "--reporter=json",
-        "--outputFile=/Users/pinecones/Desktop/CODE/更新版本的项目/conecode/cua/artifacts/delivery/desktop-tests.json"
+        "--outputFile=/path/to/conecode/cua/artifacts/delivery/desktop-tests.json"
       ],
       "exitCode": 0,
       "durationMs": 5600,
@@ -166,7 +166,7 @@
     {
       "name": "desktop-demo",
       "command": [
-        "/Users/pinecones/.local/node/bin/node",
+        "/path/to/node/bin/node",
         "dist/cli.js",
         "demo",
         "desktop",

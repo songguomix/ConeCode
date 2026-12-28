@@ -10,9 +10,9 @@ import { useMemoryStore } from '../src/stores/memory.store';
 import { useWorkspaceStore } from '../src/stores/workspace.store';
 
 const mockCredentials = [
-  { id: 'cred-demo-1', name: '生产服务器 1', category: 'server', host: '203.0.113.24', port: '22', username: 'root', password: 'DemoSsh#2026', url: '', notes: 'Ubuntu 24.04，登录后先切换 sudo', allowAi: true, createdAt: 1, updatedAt: 3 },
-  { id: 'cred-demo-2', name: '订单库 MySQL', category: 'database', host: '10.0.4.16', port: '3306', username: 'report_ro', password: 'DbPass!456', url: '', notes: '只读账号，仅限查询报表', allowAi: true, createdAt: 2, updatedAt: 2 },
-  { id: 'cred-demo-3', name: '个人 GitHub', category: 'website', host: '', port: '', username: 'dev@example.com', password: 'GhToken_789', url: 'https://github.com/login', notes: '未授权 AI 调取', allowAi: false, createdAt: 3, updatedAt: 1 },
+  { id: 'cred-demo-1', name: '示例服务器', category: 'server', host: '192.0.2.24', port: '22', username: 'demo-user', password: 'demo-password-1', url: '', notes: '示例凭据，不对应真实服务', allowAi: true, createdAt: 1, updatedAt: 3 },
+  { id: 'cred-demo-2', name: '示例数据库', category: 'database', host: '198.51.100.16', port: '3306', username: 'demo-readonly', password: 'demo-password-2', url: '', notes: '示例凭据，不对应真实服务', allowAi: true, createdAt: 2, updatedAt: 2 },
+  { id: 'cred-demo-3', name: '示例网站', category: 'website', host: '', port: '', username: 'demo@example.invalid', password: 'demo-password-3', url: 'https://example.invalid/login', notes: '示例凭据，不对应真实服务', allowAi: false, createdAt: 3, updatedAt: 1 },
 ];
 const toSummary = ({ password, ...rest }: any) => ({ ...rest, hasPassword: Boolean(password) });
 

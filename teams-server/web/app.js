@@ -2,13 +2,10 @@
   'use strict';
 
   const LS_SESSION = 'conecode.teams.web.session.v1';
-  const LS_THEME = 'conecode.teams.theme';
   const CODE_COOLDOWN_MS = 60_000;
   const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
 
   const ICONS = {
-    sun: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>',
-    moon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg>',
     eye: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
     eyeOff: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 3 18 18M10.6 5.7A9.8 9.8 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17.4 17.4 0 0 1-3 3.9M6.4 6.4C3.9 8.3 2.5 12 2.5 12S6 18.5 12 18.5a9.7 9.7 0 0 0 4.1-.9M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>',
     desktop: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 20h8M12 17v3"/></svg>',
@@ -28,7 +25,6 @@
   const state = {
     token: '',
     user: null,
-    theme: safeGet(LS_THEME) === 'dark' ? 'dark' : 'light',
     serviceOnline: true,
     authMode: 'login',
     loginMethod: 'password',
@@ -85,7 +81,9 @@
   }
 
   function applyTheme() {
-    document.documentElement.dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
+    const dark = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   }
 
   function loadSavedSession() {
@@ -182,19 +180,7 @@
   }
 
   function updateChrome() {
-    const pill = document.getElementById('service-pill');
-    if (pill) {
-      const cls = state.serviceOnline ? 'online' : 'offline';
-      pill.className = `service-pill ${cls}`;
-      pill.innerHTML = `<i class="status-dot" aria-hidden="true"></i><span>${state.serviceOnline ? '服务正常' : '服务连接异常'}</span>`;
-    }
-    const themeBtn = document.getElementById('theme-toggle');
-    if (themeBtn) {
-      const dark = state.theme === 'dark';
-      themeBtn.innerHTML = dark ? ICONS.sun : ICONS.moon;
-      themeBtn.setAttribute('aria-label', dark ? '切换到浅色模式' : '切换到深色模式');
-      themeBtn.title = dark ? '切换到浅色模式' : '切换到深色模式';
-    }
+    applyTheme();
   }
 
   function mountFrame() {
@@ -203,10 +189,6 @@
       <div class="account-page">
         <header class="topbar">
           <div class="topbar-brand"><span>ConeCode</span><span class="topbar-brand-sub">账号</span></div>
-          <div class="topbar-actions">
-            <div class="service-pill" id="service-pill" role="status"><i class="status-dot" aria-hidden="true"></i><span>正在检查服务</span></div>
-            <button type="button" class="icon-btn" id="theme-toggle" data-action="toggle-theme" aria-label="切换深浅色主题"></button>
-          </div>
         </header>
         <main class="page-main">
           <div class="login-layout">
@@ -251,7 +233,7 @@
   }
 
   function googleMarkHtml() {
-    return '<span class="oauth-mark google-mark" aria-hidden="true">G</span>';
+    return '<svg class="oauth-mark google-mark" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M21.35 12.27c0-.79-.07-1.55-.23-2.27H12v4.3h5.24a4.48 4.48 0 0 1-1.94 2.94v2.45h3.14c1.84-1.69 2.91-4.18 2.91-7.42z"/><path fill="#34A853" d="M12 21.5c2.63 0 4.84-.87 6.45-2.36l-3.14-2.45c-.87.58-1.98.92-3.31.92-2.54 0-4.69-1.72-5.46-4.03H3.29v2.53A9.74 9.74 0 0 0 12 21.5z"/><path fill="#FBBC05" d="M6.54 13.58A5.86 5.86 0 0 1 6.23 12c0-.55.1-1.08.31-1.58V7.89H3.29A9.74 9.74 0 0 0 2.25 12c0 1.57.38 3.05 1.04 4.11l3.25-2.53z"/><path fill="#EA4335" d="M12 6.39c1.43 0 2.71.49 3.72 1.45l2.79-2.79C16.84 3.47 14.63 2.5 12 2.5a9.74 9.74 0 0 0-8.71 5.39l3.25 2.53C7.31 8.11 9.46 6.39 12 6.39z"/></svg>';
   }
 
   function githubMarkHtml() {
@@ -829,12 +811,6 @@
     const target = e.target.closest('[data-action]');
     if (!target || target.disabled) return;
     switch (target.dataset.action) {
-      case 'toggle-theme':
-        state.theme = state.theme === 'dark' ? 'light' : 'dark';
-        safeSet(LS_THEME, state.theme);
-        applyTheme();
-        updateChrome();
-        break;
       case 'auth-mode': {
         const nextMode = target.dataset.mode === 'register' ? 'register' : 'login';
         if (nextMode === state.authMode) break;
@@ -928,6 +904,13 @@
 
   async function init() {
     applyTheme();
+    const systemTheme = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : null;
+    if (systemTheme) {
+      if (typeof systemTheme.addEventListener === 'function') systemTheme.addEventListener('change', applyTheme);
+      else systemTheme.addListener?.(applyTheme);
+    }
     loadSavedSession();
     mountFrame();
     state.joinInvite = readJoinInvite();

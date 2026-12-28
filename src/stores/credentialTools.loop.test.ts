@@ -75,14 +75,14 @@ describe('credential tools in the agent tool loop', () => {
 
   it('lets AI list authorized credentials and retrieve a password via tools', async () => {
     const listForAi = vi.fn(async () => [{
-      id: 'cred-1', name: '生产服务器 1', category: 'server' as const, host: '203.0.113.24', port: '22',
-      username: 'root', url: '', notes: '', hasPassword: true, allowAi: true, createdAt: 1, updatedAt: 1,
+      id: 'cred-1', name: '示例服务器', category: 'server' as const, host: '192.0.2.24', port: '22',
+      username: 'demo-user', url: '', notes: '', hasPassword: true, allowAi: true, createdAt: 1, updatedAt: 1,
     }]);
     const getForAi = vi.fn(async () => ({
       ok: true as const,
       credential: {
-        id: 'cred-1', name: '生产服务器 1', category: 'server' as const, host: '203.0.113.24', port: '22',
-        username: 'root', password: '{{SECRET_2snr4h53}}', url: '', notes: '', allowAi: true, createdAt: 1, updatedAt: 1,
+        id: 'cred-1', name: '示例服务器', category: 'server' as const, host: '192.0.2.24', port: '22',
+        username: 'demo-user', password: '{{SECRET_2snr4h53}}', url: '', notes: '', allowAi: true, createdAt: 1, updatedAt: 1,
       },
     }));
     window.electronAPI.credentials = {
@@ -95,19 +95,19 @@ describe('credential tools in the agent tool loop', () => {
     };
 
     queued = [
-      toolCall('credential_list', { query: '生产' }, 'call_list'),
+      toolCall('credential_list', { query: '示例' }, 'call_list'),
       toolCall('credential_get', { id: 'cred-1' }, 'call_get'),
       textResponse('已连接服务器完成检查。'),
     ];
-    await useChatStore.getState().sendMessage('登录生产服务器帮我检查负载', 'p1', 'gpt-test');
+    await useChatStore.getState().sendMessage('登录示例服务器帮我检查负载', 'p1', 'gpt-test');
 
     expect(streamCalls).toHaveLength(3);
-    expect(listForAi).toHaveBeenCalledWith('生产');
+    expect(listForAi).toHaveBeenCalledWith('示例');
     expect(getForAi).toHaveBeenCalledWith('cred-1');
 
     // Round 2 model context gets metadata (with host/ip) but NOT the password yet.
     const round2 = JSON.stringify(streamCalls[1].messages);
-    expect(round2).toContain('203.0.113.24');
+    expect(round2).toContain('192.0.2.24');
     expect(round2).not.toContain('{{SECRET_2snr4h53}}');
 
     // Round 3 model context gets the password so the model can use it for login.

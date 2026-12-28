@@ -88,7 +88,7 @@ future SQLite or remote backend follows the same `StorageBackend` contract.
 ## Why `dsh-layerfs` is not installed or marked compatible yet
 
 The local environment has the Docker command-line client, but the Docker daemon is
-not running (`/Users/pinecones/.docker/run/docker.sock` is absent). More
+not running (`/path/to/docker/run/docker.sock` is absent). More
 importantly, none of the LayerFS prerequisites are present in this repository:
 
 - no LayerFS checkout / sealed bundle / runtime image;

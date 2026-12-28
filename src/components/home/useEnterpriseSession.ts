@@ -127,6 +127,10 @@ export function useEnterpriseSession() {
 
   const instanceIdRef = useRef('');
   if (!instanceIdRef.current) instanceIdRef.current = `es-${Date.now().toString(36)}-${++instanceSeq}`;
+  // Hydration reads safeStorage asynchronously. A user can start a new browser
+  // authorization before that read finishes, so invalidate any older hydration
+  // when the active session changes.
+  const sessionRevisionRef = useRef(0);
 
   const [remoteBusy, setRemoteBusy] = useState(false);
   const [cloudProbeState, setCloudProbeState] = useState<'checking' | 'reachable' | 'offline'>('checking');
@@ -199,6 +203,7 @@ export function useEnterpriseSession() {
     opts?: { silent?: boolean },
   ): Promise<boolean> => {
     const cfg = cfgOverride || remoteRef.current;
+    const syncRevision = sessionRevisionRef.current;
     if (!cfg.token) return false;
     if (!opts?.silent) setRemoteBusy(true);
     try {
@@ -215,6 +220,7 @@ export function useEnterpriseSession() {
             skills: Object.values(current.groupSkills).flat(),
           })
         : await pullRemoteSync(cfg);
+      if (syncRevision !== sessionRevisionRef.current) return false;
       remoteRevisionRef.current = payload.revision || remoteRevisionRef.current;
       if (Array.isArray(payload.models)) setRemoteModels((payload.models as RemoteTeamModel[]).filter((model) => !model.workspaceId));
       if (payload.user?.id || payload.user?.role) {
@@ -235,6 +241,10 @@ export function useEnterpriseSession() {
       setCloudProbeState('reachable');
       return true;
     } catch (error) {
+      // An older synchronization request may fail after a newer login has
+      // already replaced its session. Its error must not clear the new token
+      // or mark the active session offline.
+      if (syncRevision !== sessionRevisionRef.current) return false;
       const message = error instanceof Error ? error.message : '云端同步失败';
       if (message.includes('重新连接') || message.includes('邮箱或密码')) {
         const cleared: RemoteConfig = { ...cfg, token: '' };
@@ -252,12 +262,14 @@ export function useEnterpriseSession() {
   }, [rootPath, setState]);
 
   const connectRemote = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    const sessionRevision = ++sessionRevisionRef.current;
     setRemoteBusy(true);
     try {
       if (!window.electronAPI?.account?.beginAuth) {
         throw new Error('请在 ConeCode 桌面软件中完成账号授权');
       }
       const result = await window.electronAPI.account.beginAuth();
+      if (sessionRevision !== sessionRevisionRef.current) return { ok: false, message: '账号连接已被新的登录操作替代' };
       if (!result.ok || !result.token) throw new Error(result.error || '账号授权未完成');
       const cfg: RemoteConfig = {
         baseUrl: DEFAULT_REMOTE_URL,
@@ -305,11 +317,14 @@ export function useEnterpriseSession() {
       if (pushOk) {
         return { ok: true, message: `欢迎回来，${cfg.userName || cfg.email}！已加载你的云端工作区` };
       }
+      // Authorization and initial synchronization are separate operations. A
+      // transient sync failure must not make a valid login look unsuccessful or
+      // discard the token the user just authorized.
       return {
-        ok: false,
+        ok: true,
         message: persistedSecurely
-          ? `已连接 ${cfg.baseUrl}，云端同步稍后可在设置中重试`
-          : '账号已连接，但系统安全存储不可用；云端同步稍后重试',
+          ? `已登录 ${cfg.email || '云端账号'}，云端同步稍后可在设置中重试`
+          : '账号已登录，但系统安全存储不可用；云端同步稍后重试',
       };
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : '连接远端失败' };
@@ -319,6 +334,7 @@ export function useEnterpriseSession() {
   }, [runRemoteSync, setState]);
 
   const disconnectRemote = useCallback((): void => {
+    sessionRevisionRef.current += 1;
     const cleared: RemoteConfig = { ...remoteRef.current, token: '' };
     void window.electronAPI?.account?.clearToken?.();
     saveRemoteConfig(cleared);
@@ -335,9 +351,16 @@ export function useEnterpriseSession() {
     hydratedRef.current = true;
     let active = true;
     const hydrate = async () => {
+      const hydrationRevision = sessionRevisionRef.current;
+      const metadataBeforeHydration = remoteRef.current;
       const creds = await readSecureCredentials();
       if (!active) return;
+      // Do not let a slow read of the previous account overwrite a login that
+      // completed while the app was starting or while another settings panel
+      // was mounted.
+      if (hydrationRevision !== sessionRevisionRef.current) return;
       const metadata = remoteRef.current;
+      if (metadata.token && metadata.token !== metadataBeforeHydration.token) return;
       const token = creds.token || metadata.token || '';
       if (token && !creds.token && window.electronAPI?.account?.setToken) {
         await window.electronAPI.account.setToken(token);

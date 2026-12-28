@@ -10,7 +10,7 @@
 重新安装/启动时执行：
 
 ```bash
-cd '/Users/pinecones/Desktop/CODE/更新版本的项目/conecode/cua'
+cd '/path/to/conecode/cua'
 npm ci
 npm run install:browsers
 npm run build:native       # macOS，需要 Swift 工具链

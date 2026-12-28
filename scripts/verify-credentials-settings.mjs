@@ -111,16 +111,16 @@ try {
     await dialog.getByTestId('credential-card').first().waitFor();
     assert.equal(await dialog.getByTestId('credential-card').count(), 3);
     let text = await dialog.innerText();
-    assert(!text.includes('DemoSsh#2026'), 'password must be masked by default');
-    assert(text.includes('203.0.113.24:22'));
+    assert(!text.includes('demo-password-1'), 'password must be masked by default');
+    assert(text.includes('192.0.2.24:22'));
     await assertLayout('initial');
     await shot('list');
 
     // Reveal and hide password for user inspection.
     await btn('显示密码').first().click();
-    await dialog.getByText('DemoSsh#2026', { exact: true }).waitFor();
+    await dialog.getByText('demo-password-1', { exact: true }).waitFor();
     await btn('隐藏密码').first().click();
-    await dialog.getByText('DemoSsh#2026', { exact: true }).waitFor({ state: 'detached' });
+    await dialog.getByText('demo-password-1', { exact: true }).waitFor({ state: 'detached' });
 
     // Add a new credential via the form.
     await btn('添加凭据').click();
@@ -128,7 +128,7 @@ try {
     await dialog.getByLabel('服务器 IP / 主机').fill('192.0.2.88');
     await dialog.getByLabel('端口', { exact: true }).fill('2222');
     await dialog.getByLabel('用户名 / 账号').fill('ops');
-    await dialog.getByLabel('密码 / 密钥', { exact: true }).fill('EdgeNode#456');
+    await dialog.getByLabel('密码 / 密钥', { exact: true }).fill('demo-password-new');
     await dialog.getByLabel('备注（可选）').fill('仅用于发布前部署检查');
     await shot('add-form');
     await dialog.locator('form').getByRole('button', { name: '保存' }).click();
@@ -136,32 +136,32 @@ try {
     assert.equal(await dialog.getByTestId('credential-card').count(), 4);
     text = await dialog.innerText();
     assert(text.includes('边缘节点 SSH') && text.includes('192.0.2.88:2222'));
-    assert(!text.includes('EdgeNode#456'), 'new password must be masked in list');
+    assert(!text.includes('demo-password-new'), 'new password must be masked in list');
 
     // Edit loads saved password and cancel discards edits.
     const edgeCard = dialog.getByTestId('credential-card').filter({ hasText: '边缘节点 SSH' });
     await edgeCard.getByRole('button', { name: '编辑' }).click();
     await page.waitForFunction(() => document.querySelector('[role="dialog"] form'));
-    assert.equal(await dialog.getByLabel('密码 / 密钥', { exact: true }).inputValue(), 'EdgeNode#456');
+    assert.equal(await dialog.getByLabel('密码 / 密钥', { exact: true }).inputValue(), 'demo-password-new');
     await btn('取消').click();
 
     // Per-entry AI permission toggle (must preserve other saved fields).
-    const prodCard = dialog.getByTestId('credential-card').filter({ hasText: '生产服务器 1' });
+    const prodCard = dialog.getByTestId('credential-card').filter({ hasText: '示例服务器' });
     await prodCard.getByRole('button', { name: '已授权 AI' }).click();
     await prodCard.getByRole('button', { name: '未授权 AI' }).waitFor();
-    assert((await prodCard.innerText()).includes('203.0.113.24:22') && (await prodCard.innerText()).includes('root'));
+    assert((await prodCard.innerText()).includes('192.0.2.24:22') && (await prodCard.innerText()).includes('demo-user'));
     await prodCard.getByRole('button', { name: '未授权 AI' }).click();
     await prodCard.getByRole('button', { name: '已授权 AI' }).waitFor();
 
-    const githubCard = dialog.getByTestId('credential-card').filter({ hasText: '个人 GitHub' });
+    const githubCard = dialog.getByTestId('credential-card').filter({ hasText: '示例网站' });
     await githubCard.getByRole('button', { name: '未授权 AI' }).click();
     await githubCard.getByRole('button', { name: '已授权 AI' }).waitFor();
 
     // Search filter and inline delete confirm.
-    await dialog.getByLabel('搜索名称、服务器 IP、账号…').fill('MySQL');
+    await dialog.getByLabel('搜索名称、服务器 IP、账号…').fill('示例数据库');
     assert.equal(await dialog.getByTestId('credential-card').count(), 1);
     await dialog.getByLabel('搜索名称、服务器 IP、账号…').fill('');
-    const dbCard = dialog.getByTestId('credential-card').filter({ hasText: '订单库 MySQL' });
+    const dbCard = dialog.getByTestId('credential-card').filter({ hasText: '示例数据库' });
     await dbCard.locator('button').last().click();
     await dbCard.getByRole('button', { name: '确认删除？' }).click();
     assert.equal(await dialog.getByTestId('credential-card').count(), 3);

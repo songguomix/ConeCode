@@ -32,12 +32,12 @@ describe('CredentialVault', () => {
     const vault = new CredentialVault(file, fakeCodec);
     const saved = vault.save({
       name: '生产服务器', category: 'server', host: '203.0.113.10', port: '22',
-      username: 'root', password: 'SuperSecret!9988', notes: '主节点', allowAi: true,
+      username: 'demo-user', password: 'test-password-1', notes: '测试凭据', allowAi: true,
     });
     expect(saved.ok).toBe(true);
 
     const raw = fs.readFileSync(file, 'utf-8');
-    expect(raw).not.toContain('SuperSecret!9988');
+    expect(raw).not.toContain('test-password-1');
     expect(raw).toContain('enc:v1:');
 
     const listed = vault.list();
@@ -47,7 +47,7 @@ describe('CredentialVault', () => {
     expect('password' in listed.items[0]).toBe(false);
 
     const entry = vault.get(listed.items[0].id);
-    expect(entry?.password).toBe('SuperSecret!9988');
+    expect(entry?.password).toBe('test-password-1');
   });
 
   it('keeps existing password when update omits password, and clears it when set to empty string', () => {

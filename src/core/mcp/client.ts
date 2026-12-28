@@ -63,7 +63,7 @@ class McpConnection {
       await this.request('initialize', {
         protocolVersion: '2024-11-05',
         capabilities: {},
-        clientInfo: { name: 'ConeCode', version: '2.2.1' },
+        clientInfo: { name: 'ConeCode', version: '2.5.0' },
       });
       this.notify('notifications/initialized', {});
       const res = await this.request('tools/list', {});

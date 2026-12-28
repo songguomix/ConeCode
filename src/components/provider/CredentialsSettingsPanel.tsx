@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FiKey, FiPlus, FiSearch, FiServer, FiGlobe, FiDatabase, FiLock, FiEdit3, FiTrash2,
-  FiEye, FiEyeOff, FiShield, FiX, FiCheck, FiRefreshCw, FiAlertTriangle,
+  FiEye, FiEyeOff, FiShield, FiX, FiCheck, FiRefreshCw, FiAlertTriangle, FiCopy,
 } from 'react-icons/fi';
 import { useLanguageStore } from '../../stores';
 import type { CredentialCategory, CredentialSummary } from '../../../electron/credentialVault';
@@ -36,6 +36,62 @@ const CATEGORIES: { value: CredentialCategory; labelKey: string; Icon: typeof Fi
 
 const categoryMeta = (value: CredentialCategory) => CATEGORIES.find((c) => c.value === value) || CATEGORIES[0];
 
+const defaultPortForCategory = (category: CredentialCategory) => {
+  if (category === 'server') return '22';
+  if (category === 'database') return '3306';
+  return '';
+};
+
+const generatePassword = () => {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*_-+=';
+  const values = new Uint32Array(20);
+  if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+    throw new Error('Secure random generation is unavailable.');
+  }
+  crypto.getRandomValues(values);
+  return Array.from(values, (value) => alphabet[value % alphabet.length]).join('');
+};
+
+const copyText = async (value: string) => {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(value);
+    return;
+  }
+  const helper = document.createElement('textarea');
+  helper.value = value;
+  helper.style.position = 'fixed';
+  helper.style.opacity = '0';
+  document.body.appendChild(helper);
+  helper.select();
+  try {
+    if (!document.execCommand('copy')) throw new Error('Copy failed.');
+  } finally {
+    helper.remove();
+  }
+};
+
+function FormField({
+  id,
+  label,
+  required = false,
+  children,
+}: {
+  id: string;
+  label: string;
+  required?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <label htmlFor={id} className="min-w-0 space-y-1">
+      <span className="flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
+        {label}
+        {required && <span aria-hidden="true" className="text-[var(--error)]">*</span>}
+      </span>
+      {children}
+    </label>
+  );
+}
+
 export default function CredentialsSettingsPanel() {
   const { t } = useLanguageStore();
   const api = (typeof window !== 'undefined' ? window.electronAPI?.credentials : undefined);
@@ -55,6 +111,7 @@ export default function CredentialsSettingsPanel() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
+  const [passwordCopied, setPasswordCopied] = useState(false);
 
   const reload = useCallback(async () => {
     if (!api) { setLoading(false); return; }
@@ -76,6 +133,7 @@ export default function CredentialsSettingsPanel() {
     setEditingId(null);
     setDraft(emptyDraft());
     setShowFormPw(false);
+    setPasswordCopied(false);
     setFormOpen(true);
     setStatus('');
     setError('');
@@ -95,12 +153,46 @@ export default function CredentialsSettingsPanel() {
         notes: full.notes, allowAi: full.allowAi,
       });
       setShowFormPw(false);
+      setPasswordCopied(false);
       setFormOpen(true);
       setStatus('');
     } catch (e: any) {
       setError(e?.message || String(e));
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleCategoryChange = (category: CredentialCategory) => {
+    setDraft((current) => ({
+      ...current,
+      category,
+      port: !current.port || current.port === defaultPortForCategory(current.category)
+        ? defaultPortForCategory(category)
+        : current.port,
+    }));
+  };
+
+  const handleGeneratePassword = () => {
+    try {
+      const password = generatePassword();
+      setDraft((current) => ({ ...current, password }));
+      setShowFormPw(true);
+      setPasswordCopied(false);
+      setError('');
+    } catch {
+      setError(t('credGenerateUnavailable'));
+    }
+  };
+
+  const handleCopyPassword = async () => {
+    if (!draft.password) return;
+    try {
+      await copyText(draft.password);
+      setPasswordCopied(true);
+      setError('');
+    } catch (e: any) {
+      setError(e?.message || String(e));
     }
   };
 
@@ -188,6 +280,8 @@ export default function CredentialsSettingsPanel() {
     );
   }, [items, query]);
 
+  const needsNetworkFields = draft.category === 'server' || draft.category === 'database';
+
   if (!api) {
     return (
       <div className="bg-[var(--bg-2)] border border-[var(--border)] rounded-2xl p-4 text-xs text-[var(--text-muted)]">
@@ -256,88 +350,143 @@ export default function CredentialsSettingsPanel() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              value={draft.name}
-              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              required maxLength={200}
-              aria-label={t('credName')}
-              placeholder={t('credNamePlaceholder')}
-              className={inputCls}
-            />
-            <select
-              value={draft.category}
-              onChange={(e) => setDraft({ ...draft, category: e.target.value as CredentialCategory })}
-              aria-label={t('credCategory')}
-              className={inputCls}
-            >
-              {CATEGORIES.map((c) => (
-                <option key={c.value} value={c.value} className="bg-[var(--bg-2)] text-[var(--text-primary)]">
-                  {t(c.labelKey)}
-                </option>
-              ))}
-            </select>
-            <input
-              value={draft.host}
-              onChange={(e) => setDraft({ ...draft, host: e.target.value })}
-              aria-label={t('credHost')}
-              placeholder={`${t('credHost')} (192.168.1.10)`}
-              spellCheck={false}
-              className={`${inputCls} font-mono`}
-            />
-            <input
-              value={draft.port}
-              onChange={(e) => setDraft({ ...draft, port: e.target.value.replace(/[^\d]/g, '').slice(0, 5) })}
-              aria-label={t('credPort')}
-              placeholder={`${t('credPort')} (22)`}
-              inputMode="numeric"
-              className={`${inputCls} font-mono`}
-            />
-            <input
-              value={draft.username}
-              onChange={(e) => setDraft({ ...draft, username: e.target.value })}
-              aria-label={t('credUsername')}
-              placeholder={t('credUsername')}
-              autoComplete="off"
-              spellCheck={false}
-              className={inputCls}
-            />
-            <div className="relative min-w-0">
+            <FormField id="credential-name" label={t('credName')} required>
               <input
-                value={draft.password}
-                onChange={(e) => setDraft({ ...draft, password: e.target.value })}
-                type={showFormPw ? 'text' : 'password'}
-                autoComplete="new-password"
-                aria-label={t('credPassword')}
-                placeholder={t('credPasswordPlaceholder')}
-                className={`${inputCls} pr-9`}
+                id="credential-name"
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                required maxLength={200}
+                aria-label={t('credName')}
+                placeholder={t('credNamePlaceholder')}
+                autoFocus={!editingId}
+                autoComplete="off"
+                className={inputCls}
               />
-              <button
-                type="button"
-                onClick={() => setShowFormPw((v) => !v)}
-                aria-label={showFormPw ? t('credHidePassword') : t('credShowPassword')}
-                title={showFormPw ? t('credHidePassword') : t('credShowPassword')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            </FormField>
+            <FormField id="credential-category" label={t('credCategory')}>
+              <select
+                id="credential-category"
+                value={draft.category}
+                onChange={(e) => handleCategoryChange(e.target.value as CredentialCategory)}
+                aria-label={t('credCategory')}
+                className={inputCls}
               >
-                {showFormPw ? <FiEyeOff size={13} /> : <FiEye size={13} />}
-              </button>
-            </div>
+                {CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value} className="bg-[var(--bg-2)] text-[var(--text-primary)]">
+                    {t(c.labelKey)}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            {needsNetworkFields && (
+              <>
+                <FormField id="credential-host" label={t('credHost')}>
+                  <input
+                    id="credential-host"
+                    value={draft.host}
+                    onChange={(e) => setDraft({ ...draft, host: e.target.value })}
+                    aria-label={t('credHost')}
+                    placeholder={`${t('credHost')} (192.168.1.10)`}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className={`${inputCls} font-mono`}
+                  />
+                </FormField>
+                <FormField id="credential-port" label={t('credPort')}>
+                  <input
+                    id="credential-port"
+                    value={draft.port}
+                    onChange={(e) => setDraft({ ...draft, port: e.target.value.replace(/[^\d]/g, '').slice(0, 5) })}
+                    aria-label={t('credPort')}
+                    placeholder={`${t('credPort')} (22)`}
+                    inputMode="numeric"
+                    enterKeyHint="next"
+                    className={`${inputCls} font-mono`}
+                  />
+                </FormField>
+              </>
+            )}
+            <FormField id="credential-username" label={t('credUsername')}>
+              <input
+                id="credential-username"
+                value={draft.username}
+                onChange={(e) => setDraft({ ...draft, username: e.target.value })}
+                aria-label={t('credUsername')}
+                placeholder={t('credUsername')}
+                autoComplete="username"
+                spellCheck={false}
+                className={inputCls}
+              />
+            </FormField>
+            <FormField id="credential-password" label={t('credPassword')}>
+              <div className="relative min-w-0">
+                <input
+                  id="credential-password"
+                  value={draft.password}
+                  onChange={(e) => { setDraft({ ...draft, password: e.target.value }); setPasswordCopied(false); }}
+                  type={showFormPw ? 'text' : 'password'}
+                  autoComplete={editingId ? 'current-password' : 'new-password'}
+                  aria-label={t('credPassword')}
+                  placeholder={t('credPasswordPlaceholder')}
+                  className={`${inputCls} pr-24`}
+                />
+                <span className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={handleGeneratePassword}
+                    aria-label={t('credGeneratePassword')}
+                    title={t('credGeneratePassword')}
+                    className="w-6 h-6 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-2)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <FiRefreshCw size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPassword()}
+                    disabled={!draft.password}
+                    aria-label={passwordCopied ? t('credPasswordCopied') : t('credCopyPassword')}
+                    title={passwordCopied ? t('credPasswordCopied') : t('credCopyPassword')}
+                    className="w-6 h-6 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-2)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                  >
+                    {passwordCopied ? <FiCheck size={12} className="text-[var(--success)]" /> : <FiCopy size={12} />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowFormPw((v) => !v)}
+                    aria-label={showFormPw ? t('credHidePassword') : t('credShowPassword')}
+                    title={showFormPw ? t('credHidePassword') : t('credShowPassword')}
+                    className="w-6 h-6 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-2)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {showFormPw ? <FiEyeOff size={13} /> : <FiEye size={13} />}
+                  </button>
+                </span>
+              </div>
+            </FormField>
           </div>
-          <input
-            value={draft.url}
-            onChange={(e) => setDraft({ ...draft, url: e.target.value })}
-            aria-label={t('credUrl')}
-            placeholder={t('credUrl')}
-            spellCheck={false}
-            className={`${inputCls} font-mono`}
-          />
-          <textarea
-            value={draft.notes}
-            onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
-            rows={2}
-            aria-label={t('credNotes')}
-            placeholder={`${t('credNotes')} — ${t('credNotesPlaceholder')}`}
-            className={`${inputCls} resize-y leading-relaxed`}
-          />
+          <FormField id="credential-url" label={t('credUrl')}>
+            <input
+              id="credential-url"
+              value={draft.url}
+              onChange={(e) => setDraft({ ...draft, url: e.target.value })}
+              aria-label={t('credUrl')}
+              placeholder={t('credUrl')}
+              inputMode="url"
+              autoComplete="url"
+              spellCheck={false}
+              className={`${inputCls} font-mono`}
+            />
+          </FormField>
+          <FormField id="credential-notes" label={t('credNotes')}>
+            <textarea
+              id="credential-notes"
+              value={draft.notes}
+              onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+              rows={2}
+              aria-label={t('credNotes')}
+              placeholder={t('credNotesPlaceholder')}
+              className={`${inputCls} resize-y leading-relaxed`}
+            />
+          </FormField>
           <label className="flex items-start gap-2.5 cursor-pointer select-none">
             <input
               type="checkbox"

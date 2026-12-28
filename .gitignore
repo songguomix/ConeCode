@@ -3,6 +3,7 @@ node_modules/
 dist/
 dist-electron/
 release/
+release-assets/
 coverage/
 *.tsbuildinfo
 
@@ -32,6 +33,8 @@ remote-tls.json
 
 # Machine-local files and temporary media
 .DS_Store
+.tmp-ocr/
+.tmp-credentials-preview/
 Thumbs.db
 *.log
 /*.jpg
