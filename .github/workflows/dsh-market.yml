@@ -137,8 +137,11 @@ jobs:
           cert="$RUNNER_TEMP/conecode-signing.pem"
           node -e 'const fs = require("node:fs"); fs.writeFileSync(process.argv[1], Buffer.from(process.env.CSC_LINK, "base64"));' "$p12"
           openssl pkcs12 -in "$p12" -clcerts -nokeys -passin "pass:$CSC_KEY_PASSWORD" -out "$cert"
-          security add-trusted-cert -d -r trustRoot -k "$HOME/Library/Keychains/login.keychain-db" "$cert" \
-            || security add-trusted-cert -d -r trustAsRoot -k "$HOME/Library/Keychains/login.keychain-db" "$cert"
+          # Limit trust to code signing. Omitting the policy can make
+          # security(1) wait on unrelated system trust prompts on hosted
+          # runners.
+          security add-trusted-cert -d -r trustRoot -p codeSign \
+            -k "$HOME/Library/Keychains/login.keychain-db" "$cert"
       - name: Package and sign macOS installer
         if: matrix.platform == 'mac'
         shell: bash
