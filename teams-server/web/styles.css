@@ -356,11 +356,11 @@ button:disabled { cursor: not-allowed; }
 
 /* Minimal large-type layout. Keep the account surface calm and text-led. */
 :root {
-  --bg-page: #ffffff;
-  --bg-surface: #ffffff;
-  --bg-input: #ffffff;
-  --bg-subtle: #f7f7f7;
-  --bg-muted: #eeeeee;
+  --bg-page: #f4efe7;
+  --bg-surface: #f4efe7;
+  --bg-input: #f4efe7;
+  --bg-subtle: #ebe3d8;
+  --bg-muted: #e1d8cc;
   --text-primary: #111111;
   --text-secondary: #4b4b4b;
   --text-muted: #707070;
