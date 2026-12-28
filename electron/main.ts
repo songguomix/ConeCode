@@ -1006,7 +1006,6 @@ function createWindow() {
     }
     event.preventDefault();
     enterpriseCloseInFlight = true;
-    window.webContents.send('enterprise:auto-save-before-close');
     const finish = () => {
       if (enterpriseCloseTimer) clearTimeout(enterpriseCloseTimer);
       enterpriseCloseTimer = null;
@@ -1015,7 +1014,16 @@ function createWindow() {
       if (!window.isDestroyed()) window.close();
       allowEnterpriseWindowClose = false;
     };
+    // Install the fallback before notifying the renderer. Sending to a
+    // destroyed renderer can throw synchronously, and leaving the close state
+    // in flight without a timer makes every later close request get blocked.
     enterpriseCloseTimer = setTimeout(finish, 12_000);
+    try {
+      if (window.isDestroyed() || window.webContents.isDestroyed()) finish();
+      else window.webContents.send('enterprise:auto-save-before-close');
+    } catch {
+      finish();
+    }
   });
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
   let lastRendererLoad = Date.now();
@@ -1051,6 +1059,10 @@ function createWindow() {
   }
   mainWindow.on('closed', () => {
     clearTimeout(reloadTimer);
+    if (enterpriseCloseTimer) clearTimeout(enterpriseCloseTimer);
+    enterpriseCloseTimer = null;
+    enterpriseCloseInFlight = false;
+    allowEnterpriseWindowClose = false;
     stopMainStreams();
     computerPreview.destroy();
     mainWindow = null;

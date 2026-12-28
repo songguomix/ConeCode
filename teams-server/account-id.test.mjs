@@ -92,7 +92,19 @@ test('account ID: automatically assigned, unique, immutable, and usable for invi
       assert.equal(request.status, 200, JSON.stringify(request.body));
       const unknown = await api('POST', '/api/auth/request-code', { email: 'unregistered@example.com', mode: 'login' });
       assert.equal(unknown.status, 400);
+      assert.equal(unknown.body.code, 'ACCOUNT_NOT_REGISTERED');
+      assert.equal(unknown.body.action, 'register');
       assert.match(unknown.body.error, /注册/);
+
+      const reserved = await api('POST', '/api/auth/request-code', {
+        email: 'reserved@example.com', mode: 'register', accountId: 'legacy_01',
+      });
+      assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+      const collision = await api('POST', '/api/auth/request-code', {
+        email: 'another-reserved@example.com', mode: 'register', accountId: 'LEGACY_01',
+      });
+      assert.equal(collision.status, 409);
+      assert.equal(collision.body.code, 'ACCOUNT_ID_TAKEN');
     });
 
     await t.test('IDs are random and remain bound to the original email account', async () => {
@@ -100,9 +112,18 @@ test('account ID: automatically assigned, unique, immutable, and usable for invi
       const aliceId = alice.user.accountId;
       const otherAlice = await register('other-alice@example.com', 'Alice');
       assert.notEqual(otherAlice.user.accountId, aliceId, 'two new users must never share an account ID');
+      const hijack = await api('POST', '/api/auth/request-code', {
+        email: 'hijack@example.com', mode: 'register', accountId: aliceId,
+      });
+      assert.equal(hijack.status, 409, 'an older client cannot claim an existing account ID');
       const loginAgain = await api('POST', '/api/auth/password', { email: 'alice@example.com', password: 'test-password-123' });
       assert.equal(loginAgain.status, 200, JSON.stringify(loginAgain.body));
       assert.equal(loginAgain.body.user.accountId, aliceId, 'a new login must not replace the existing account ID');
+      const attemptedReplacement = await api('POST', '/api/auth/request-code', {
+        email: 'alice@example.com', mode: 'register', accountId: 'replacement_01',
+      });
+      assert.equal(attemptedReplacement.status, 409);
+      assert.equal(attemptedReplacement.body.code, 'ACCOUNT_ID_LOCKED');
       globalThis.__aliceToken = alice.token;
     });
 

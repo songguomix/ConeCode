@@ -5,6 +5,8 @@ export type ProviderType = 'conecode-free' | 'openai' | 'anthropic' | 'gemini' |
 
 export interface ProviderConfig {
   id: string;
+  /** Stable marker for a provider hydrated from a remotely shared model. */
+  sharedModelId?: string;
   name: string;
   type: ProviderType;
   baseUrl: string;

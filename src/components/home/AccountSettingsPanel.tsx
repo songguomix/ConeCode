@@ -386,7 +386,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
   };
 
   // ---- Platform distribution ----
-  const [modelDraft, setModelDraft] = useState({ name: '', provider: '', model: '', endpoint: '' });
+  const [modelDraft, setModelDraft] = useState({ name: '', provider: '', model: '', endpoint: '', apiKey: '' });
   const [modelSaving, setModelSaving] = useState(false);
 
   const refreshPlatformModels = useCallback(async () => {
@@ -417,11 +417,12 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
         provider: modelDraft.provider.trim(),
         model: modelDraft.model.trim(),
         endpoint: modelDraft.endpoint.trim(),
+        apiKey: modelDraft.apiKey.trim(),
         enabled: true,
         assignedUserIds: [],
       });
       setRemoteModels((current) => [...current.filter((item) => item.id !== saved.id), saved]);
-      setModelDraft({ name: '', provider: '', model: '', endpoint: '' });
+      setModelDraft({ name: '', provider: '', model: '', endpoint: '', apiKey: '' });
       notify(t('accountModelDistributed').replace('{name}', saved.name));
     } catch (error) {
       notify(error instanceof Error ? error.message : t('accountModelDistributionFailed'), true);
@@ -1101,6 +1102,7 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                         <Field><FieldLabel htmlFor="acct-pm-provider">Provider</FieldLabel><Input id="acct-pm-provider" value={modelDraft.provider} onChange={(e) => setModelDraft({ ...modelDraft, provider: e.target.value })} placeholder="openai" /></Field>
                         <Field><FieldLabel htmlFor="acct-pm-model">{t('accountModelId')}</FieldLabel><Input id="acct-pm-model" value={modelDraft.model} onChange={(e) => setModelDraft({ ...modelDraft, model: e.target.value })} placeholder={t('accountModelIdPlaceholder')} /></Field>
                         <Field><FieldLabel htmlFor="acct-pm-endpoint">{t('accountEndpoint')}</FieldLabel><Input id="acct-pm-endpoint" value={modelDraft.endpoint} onChange={(e) => setModelDraft({ ...modelDraft, endpoint: e.target.value })} placeholder={t('accountEndpointPlaceholder')} /></Field>
+                        <Field><FieldLabel htmlFor="acct-pm-api-key">{t('apiKey')}</FieldLabel><Input id="acct-pm-api-key" type="password" autoComplete="new-password" value={modelDraft.apiKey} onChange={(e) => setModelDraft({ ...modelDraft, apiKey: e.target.value })} placeholder={t('apiKey')} /></Field>
                       </div>
                       <div className="flex justify-end"><Button type="submit" size="sm" disabled={modelSaving || !modelDraft.name.trim() || !modelDraft.provider.trim() || !modelDraft.model.trim()}>{modelSaving ? <Spinner data-icon="inline-start" /> : <Cpu data-icon="inline-start" />}{t('accountDistributeModel')}</Button></div>
                     </FieldGroup>
