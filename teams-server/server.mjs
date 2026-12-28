@@ -240,7 +240,7 @@ function generatedAccountId(email, name) {
   // old migration paths to produce the same value for similar names. Keep a
   // readable prefix, then add six cryptographically random digits and always
   // check both persisted users and pending email-code reservations.
-  const source = String(name || email.split('@')[0] || 'user')
+  const source = String(name || String(email || '').split('@')[0] || 'user')
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '')
