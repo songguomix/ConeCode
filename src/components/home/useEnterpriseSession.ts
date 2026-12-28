@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useWorkspaceStore } from '../../stores';
+import { useProviderStore } from '../../stores/provider.store';
+import type { ProviderType } from '../../types/provider.types';
 import {
   ENTERPRISE_STORAGE_KEY,
   applyRemoteSync,
@@ -51,6 +53,60 @@ function readSecureCredentials(): Promise<{ token: string; e2ePassphrase: string
     })().finally(() => { secureReadPromise = null; });
   }
   return secureReadPromise;
+}
+
+const SHARED_PROVIDER_TYPES = new Set<ProviderType>(['openai', 'anthropic', 'gemini', 'deepseek', 'openrouter', 'custom']);
+
+function providerTypeForSharedModel(provider: string): ProviderType {
+  const normalized = provider.trim().toLowerCase() as ProviderType;
+  return SHARED_PROVIDER_TYPES.has(normalized) ? normalized : 'custom';
+}
+
+/** Hydrate visible distributed models into the local provider vault. */
+export async function syncDistributedModelsToProviders(models: RemoteTeamModel[]): Promise<void> {
+  const providerApi = window.electronAPI?.provider;
+  if (!providerApi?.list || !providerApi.create || !providerApi.update) return;
+  try {
+    let providers = await providerApi.list();
+    const seen = new Set<string>();
+    for (const model of models) {
+      if (!model || typeof model.id !== 'string' || !model.id.trim()) continue;
+      seen.add(model.id);
+      const endpoint = typeof model.endpoint === 'string' ? model.endpoint.trim() : '';
+      const existing = providers.find((provider) => provider.sharedModelId === model.id);
+      const config = {
+        name: model.name?.trim() || model.provider?.trim() || model.model,
+        type: providerTypeForSharedModel(model.provider || ''),
+        baseUrl: endpoint,
+        apiKey: typeof model.apiKey === 'string' ? model.apiKey : '',
+        defaultModel: model.model,
+        timeout: 60000,
+        enabled: model.enabled !== false && !!endpoint,
+        sharedModelId: model.id,
+      };
+      if (existing) {
+        const updated = await providerApi.update(existing.id, config);
+        if (updated) providers = providers.map((provider) => provider.id === existing.id ? updated : provider);
+      } else if (endpoint) {
+        const created = await providerApi.create(config);
+        if (created) providers = [...providers, created];
+      }
+    }
+    // The authenticated collection is authoritative, so revoke providers that
+    // disappeared from distribution and remove their stored credentials.
+    for (const provider of providers) {
+      if (provider.sharedModelId && !seen.has(provider.sharedModelId)) await providerApi.delete?.(provider.id);
+    }
+    await useProviderStore.getState().fetchProviders();
+    const { useModelStore } = await import('../../stores/model.store');
+    for (const provider of providers.filter((item) => item.sharedModelId && seen.has(item.sharedModelId) && item.enabled !== false)) {
+      await useModelStore.getState().fetchModels(provider.id);
+    }
+  } catch (error) {
+    // Provider hydration is best effort. A transient IPC failure must not log
+    // the user out or make an otherwise valid remote sync fail.
+    console.warn('Failed to hydrate shared model providers:', error);
+  }
 }
 
 function broadcast(detail: SessionBroadcast): void {
@@ -227,7 +283,11 @@ export function useEnterpriseSession() {
         : await pullRemoteSync(cfg);
       if (syncRevision !== sessionRevisionRef.current) return false;
       remoteRevisionRef.current = payload.revision || remoteRevisionRef.current;
-      if (Array.isArray(payload.models)) setRemoteModels((payload.models as RemoteTeamModel[]).filter((model) => !model.workspaceId));
+      if (Array.isArray(payload.models)) {
+        const remoteModelsPayload = payload.models as RemoteTeamModel[];
+        setRemoteModels(remoteModelsPayload.filter((model) => !model.workspaceId));
+        await syncDistributedModelsToProviders(remoteModelsPayload);
+      }
       if (payload.user) {
         const nextConfig = applyRemoteAccountMetadata(cfg, payload.user);
         if (nextConfig !== cfg) {
