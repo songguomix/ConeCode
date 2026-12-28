@@ -312,19 +312,18 @@ export function useEnterpriseSession() {
           activity: [{ id: `act-account-${Date.now()}`, text: `已切换到 ${cfg.email} 的企业账号`, time: Date.now() }],
         }));
       }
-      const pullOk = await runRemoteSync('pull', cfg, { silent: true });
-      const pushOk = pullOk ? await runRemoteSync('both', cfg, { silent: true }) : false;
-      if (pushOk) {
-        return { ok: true, message: `欢迎回来，${cfg.userName || cfg.email}！已加载你的云端工作区` };
-      }
-      // Authorization and initial synchronization are separate operations. A
-      // transient sync failure must not make a valid login look unsuccessful or
-      // discard the token the user just authorized.
+      // Authorization is complete as soon as the desktop exchange returns a
+      // token. Keep the account button from appearing stuck while the initial
+      // workspace pull and push run in the background.
+      void (async () => {
+        const pullOk = await runRemoteSync('pull', cfg, { silent: true });
+        if (pullOk) await runRemoteSync('both', cfg, { silent: true });
+      })();
       return {
         ok: true,
         message: persistedSecurely
-          ? `已登录 ${cfg.email || '云端账号'}，云端同步稍后可在设置中重试`
-          : '账号已登录，但系统安全存储不可用；云端同步稍后重试',
+          ? `已登录 ${cfg.email || '云端账号'}，云端同步正在后台完成`
+          : '账号已登录，但系统安全存储不可用；云端同步正在后台完成',
       };
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : '连接远端失败' };

@@ -159,6 +159,24 @@ describe('Google Drive memory provider', () => {
     expect(health.message).toContain('drive@example.com');
   });
 
+  it('uses a bundled public Desktop client ID without requiring a client secret', async () => {
+    const dataDir = tempDir();
+    const fake = fakeDrive();
+    const store = new DriveMemoryStore({
+      dataDir,
+      secrets: codec,
+      fetchImpl: fake.fetchImpl as typeof fetch,
+      openExternal: fake.openExternal,
+      publicClientId: 'public-desktop-client-id',
+      timeoutMs: 3000,
+    });
+    expect(store.status()).toMatchObject({ configured: true, clientIdSet: true, source: 'packaged' });
+    const result = await store.connect();
+    expect(result.ok).toBe(true);
+    const raw = fs.readFileSync(path.join(dataDir, 'memory-drive-auth.json'), 'utf-8');
+    expect(raw).not.toContain('client-secret');
+  });
+
   it('pushes, searches, backs up, restores and deletes tenant state', async () => {
     const dataDir = tempDir();
     const { store } = await connectedStore(dataDir);

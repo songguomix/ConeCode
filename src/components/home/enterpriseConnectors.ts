@@ -122,8 +122,15 @@ export async function getGoogleDriveConnectorStatus(): Promise<ConnectorStatus> 
   try {
     const status = await bridge.status();
     if (status.connected) return { state: 'connected', account: status.email, detail: '个人数据保存在 Google Drive appDataFolder' };
-    if (status.configured) return { state: 'configured', detail: '已配置 OAuth，等待连接' };
-    return { state: 'signed-out', detail: '需要配置 Google OAuth client id' };
+    if (status.configured) {
+      return {
+        state: 'configured',
+        detail: status.source === 'packaged'
+          ? '应用已内置公共 Desktop OAuth 客户端，点击连接后将在系统浏览器完成 Google 授权'
+          : '已配置 OAuth，等待连接',
+      };
+    }
+    return { state: 'signed-out', detail: '此版本尚未配置公共 Google Desktop 客户端' };
   } catch (error) { return { state: 'error', detail: error instanceof Error ? error.message : '无法读取 Google Drive 状态' }; }
 }
 

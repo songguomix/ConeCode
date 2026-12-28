@@ -145,6 +145,7 @@ button:disabled { cursor: not-allowed; }
   margin: 18px 0 0; text-align: center;
   color: var(--text-muted); font-size: 12px; line-height: 1.6;
 }
+.page-foot a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
 /* Signature progress rule */
 .step-progress { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 22px; }

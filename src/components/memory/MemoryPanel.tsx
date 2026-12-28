@@ -1364,6 +1364,7 @@ function CloudTab({ t, config, security, health, syncStatus, lastSync, conflicts
   const [tlsOnly, setTlsOnly] = useState(config?.tlsOnly ?? true);
   const [notice, setNotice] = useState('');
   const [working, setWorking] = useState('');
+  const [showDriveAdvanced, setShowDriveAdvanced] = useState(false);
 
   useEffect(() => {
     setEnabled(!!config?.enabled);
@@ -1597,7 +1598,29 @@ function CloudTab({ t, config, security, health, syncStatus, lastSync, conflicts
             </div>
             {driveStatus?.email && <p className="text-[10px] text-[var(--text-secondary)]">{t('memoryDriveAccount')}: <span className="font-mono">{driveStatus.email}</span></p>}
             {driveStatus?.source === 'env' && <p className="text-[9px] text-[var(--success)]">{t('memoryDriveEnvConfigured')}</p>}
-            {!driveStatus?.configured && (
+            {driveStatus?.source === 'packaged' && <p className="text-[9px] text-[var(--success)]">{t('memoryDrivePackagedClient')}</p>}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!driveStatus?.connected && (
+                <button
+                  onClick={() => void doConnectDrive()}
+                  disabled={!!working || (!driveStatus?.configured && !googleClientId.trim())}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-on-solid disabled:opacity-40 cursor-pointer"
+                >
+                  {working === 'drive-connect' ? <FiLoader size={10} className="animate-spin" /> : <FiCloud size={10} />} {t('memoryDriveContinueGoogle')}
+                </button>
+              )}
+              {!driveStatus?.connected && (
+                <button
+                  type="button"
+                  onClick={() => setShowDriveAdvanced((value) => !value)}
+                  className="rounded-lg border border-[var(--border)] px-2.5 py-1 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  {t('memoryDriveAdvanced')}
+                </button>
+              )}
+            </div>
+            {!driveStatus?.configured && !googleClientId.trim() && <p className="text-[9px] text-[var(--warning)]">{t('memoryDrivePublicClientMissing')}</p>}
+            {showDriveAdvanced && !driveStatus?.configured && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 <label className="space-y-0.5">
                   <span className="block text-[10px] text-[var(--text-muted)]">{t('memoryDriveClientId')}</span>
@@ -1611,15 +1634,11 @@ function CloudTab({ t, config, security, health, syncStatus, lastSync, conflicts
             )}
             <p className="text-[9px] leading-relaxed text-[var(--text-muted)]">{t('memoryDriveHint')}</p>
             <div className="flex flex-wrap gap-1.5">
-              {!driveStatus?.connected ? (
-                <button onClick={() => void doConnectDrive()} disabled={!!working || (!driveStatus?.configured && !googleClientId.trim())} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-on-solid disabled:opacity-40 cursor-pointer">
-                  {working === 'drive-connect' ? <FiLoader size={10} className="animate-spin" /> : <FiCloud size={10} />} {t('memoryDriveConnect')}
-                </button>
-              ) : (
+              {driveStatus?.connected ? (
                 <button onClick={() => void doDisconnectDrive()} disabled={!!working} className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-[10px] text-[var(--text-secondary)] hover:text-[var(--error)] disabled:opacity-50 cursor-pointer">
                   {working === 'drive-disconnect' ? <FiLoader size={10} className="animate-spin" /> : <FiCloudOff size={10} />} {t('memoryDriveDisconnect')}
                 </button>
-              )}
+              ) : null}
             </div>
             {driveStatus?.error && <p className="text-[10px] text-[var(--error)] [overflow-wrap:anywhere]">{driveStatus.error}</p>}
           </div>

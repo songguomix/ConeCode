@@ -108,6 +108,8 @@ export interface DriveMemoryOptions {
   timeoutMs?: number;
   /** Fixed loopback port if the Google OAuth client requires an exact redirect URI. */
   redirectPort?: number;
+  /** Public Desktop OAuth client ID bundled by an approved build configuration. */
+  publicClientId?: string;
 }
 
 export class DriveMemoryStore {
@@ -117,6 +119,7 @@ export class DriveMemoryStore {
   private openExternal?: (url: string) => Promise<void>;
   private timeoutMs: number;
   private redirectPort: number;
+  private publicClientId: string;
   private authServer: http.Server | null = null;
 
   constructor(opts: DriveMemoryOptions) {
@@ -126,6 +129,7 @@ export class DriveMemoryStore {
     this.openExternal = opts.openExternal;
     this.timeoutMs = opts.timeoutMs ?? 20_000;
     this.redirectPort = opts.redirectPort && opts.redirectPort > 0 ? opts.redirectPort : 0;
+    this.publicClientId = opts.publicClientId?.trim() || '';
   }
 
   // ---- credential vault ---------------------------------------------------
@@ -195,6 +199,7 @@ export class DriveMemoryStore {
     }
     if (env.clientId) return { clientId: env.clientId, clientSecret: env.clientSecret, source: 'env' };
     if (saved.clientId) return { clientId: saved.clientId, clientSecret: saved.clientSecret || '', source: 'saved' };
+    if (this.publicClientId) return { clientId: this.publicClientId, clientSecret: '', source: 'packaged' };
     return { clientId: '', clientSecret: '', source: 'none' };
   }
 

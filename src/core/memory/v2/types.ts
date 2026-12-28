@@ -179,14 +179,14 @@ export interface CloudUsage {
 }
 
 export interface GoogleDriveStatus {
-  /** OAuth client credentials are available (environment or saved). */
+  /** OAuth client credentials are available from an approved package, environment, or saved config. */
   configured: boolean;
   connected: boolean;
   email?: string;
   /** Public OAuth client id, when one is configured. */
   clientId?: string;
   clientIdSet: boolean;
-  source: 'env' | 'saved' | 'none';
+  source: 'env' | 'saved' | 'packaged' | 'none';
   error?: string;
 }
 

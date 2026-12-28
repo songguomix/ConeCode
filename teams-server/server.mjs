@@ -23,6 +23,7 @@ const GITHUB_CLIENT_SECRET = (process.env.TEAMS_GITHUB_CLIENT_SECRET || '').trim
 const EMAIL_CODE_TTL_MS = 10 * 60_000;
 const PASSWORD_CHALLENGE_TTL_MS = 10 * 60_000;
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
+const DESKTOP_AUTH_CODE_TTL_MS = 90_000;
 const PASSWORD_MIN_LENGTH = 8;
 const CORS_ORIGINS = new Set(['https://account.agibase.dev']);
 const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
@@ -167,7 +168,12 @@ function validDesktopRedirect(value) {
   if (typeof value !== 'string') return false;
   try {
     const parsed = new URL(value);
-    return parsed.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(parsed.hostname) && parsed.port !== '';
+    return parsed.protocol === 'http:'
+      && ['127.0.0.1', 'localhost'].includes(parsed.hostname)
+      && parsed.port !== ''
+      && parsed.pathname === '/callback'
+      && !parsed.username && !parsed.password
+      && !parsed.search && !parsed.hash;
   } catch {
     return false;
   }
@@ -1283,8 +1289,13 @@ async function handleApi(req, res, url) {
       return sendJson(res, 400, { ok: false, error: '桌面端授权参数无效' }, origin);
     }
     if (!user) return sendJson(res, 401, { ok: false, error: '请先在 account.agibase.dev 登录' }, origin);
+    const now = nowMs();
+    for (const [key, entry] of desktopAuthCodes) {
+      if (!entry || entry.expiresAt <= now) desktopAuthCodes.delete(key);
+    }
+    if (desktopAuthCodes.size >= 10_000) return sendJson(res, 503, { ok: false, error: '桌面端授权服务繁忙，请稍后重试' }, origin);
     const code = crypto.randomBytes(24).toString('hex');
-    desktopAuthCodes.set(code, { email: user.email, codeChallenge, expiresAt: nowMs() + 90_000 });
+    desktopAuthCodes.set(code, { email: user.email, codeChallenge, expiresAt: now + DESKTOP_AUTH_CODE_TTL_MS });
     const callback = new URL(redirectUri);
     callback.searchParams.set('code', code);
     callback.searchParams.set('state', state);
@@ -2419,6 +2430,11 @@ function serveStatic(req, res, pathname) {
     '/index.html': ['index.html', 'text/html; charset=utf-8'],
     '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
     '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+    '/legal.css': ['legal.css', 'text/css; charset=utf-8'],
+    '/privacy': ['privacy.html', 'text/html; charset=utf-8'],
+    '/privacy.html': ['privacy.html', 'text/html; charset=utf-8'],
+    '/terms': ['terms.html', 'text/html; charset=utf-8'],
+    '/terms.html': ['terms.html', 'text/html; charset=utf-8'],
     '/app-icon.png': ['app-icon.png', 'image/png'],
   };
   const entry = routes[pathname];
@@ -2435,7 +2451,7 @@ function serveStatic(req, res, pathname) {
     res.writeHead(200, {
       'Content-Type': entry[1],
       'Content-Length': content.length,
-      'Cache-Control': pathname === '/' || pathname === '/index.html' ? 'no-cache' : (pathname.endsWith('.png') ? 'public, max-age=86400' : 'public, max-age=60'),
+      'Cache-Control': pathname === '/' || pathname === '/index.html' || pathname === '/privacy' || pathname === '/privacy.html' || pathname === '/terms' || pathname === '/terms.html' ? 'no-cache' : (pathname.endsWith('.png') ? 'public, max-age=86400' : 'public, max-age=60'),
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'same-origin',

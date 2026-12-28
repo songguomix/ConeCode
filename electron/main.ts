@@ -85,10 +85,10 @@ async function beginAccountAuth(): Promise<{ ok: boolean; token?: string; user?:
         if (url.searchParams.get('state') !== state) { res.writeHead(400); res.end('Invalid state'); finish({ ok: false, error: '桌面授权状态无效' }); return; }
         const code = url.searchParams.get('code') || '';
         if (!code) { res.writeHead(400); res.end('Missing code'); finish({ ok: false, error: '没有收到授权码' }); return; }
-        const response = await fetch(`${baseUrl}/api/auth/exchange`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ code, code_verifier: codeVerifier }) });
-        const data = await response.json().catch(() => ({}));
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end('<!doctype html><meta charset="utf-8"><title>ConeCode</title><p>授权完成，请返回 ConeCode 桌面软件。</p>');
+        res.end('<!doctype html><meta charset="utf-8"><title>ConeCode</title><p>授权已收到，请返回 ConeCode 桌面软件。</p>');
+        const response = await fetch(`${baseUrl}/api/auth/exchange`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ code, code_verifier: codeVerifier }), signal: AbortSignal.timeout(30_000) });
+        const data = await response.json().catch(() => ({}));
         finish(response.ok && data?.ok && typeof data.token === 'string' ? { ok: true, token: data.token, user: data.user } : { ok: false, error: data?.error || '桌面端授权失败' });
       } catch (error) {
         try { res.writeHead(500); res.end('Authorization failed'); } catch {}
@@ -152,6 +152,25 @@ function memorySecretCodec() {
     : undefined;
 }
 
+/**
+ * Read only the public Desktop OAuth client ID from an approved package
+ * resource. Client secrets are deliberately ignored here and must never be
+ * shipped in the application bundle.
+ */
+function packagedGoogleDriveClientId(): string {
+  const candidates = [
+    path.join(process.resourcesPath, 'google-drive-client.json'),
+  ];
+  try { candidates.push(path.join(app.getAppPath(), 'resources', 'google-drive-client.json')); } catch { /* app not ready */ }
+  for (const filename of candidates) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(filename, 'utf8'));
+      if (typeof raw?.clientId === 'string' && raw.clientId.trim()) return raw.clientId.trim();
+    } catch { /* optional resource is absent or malformed */ }
+  }
+  return '';
+}
+
 function memory2Store(): FileMemory2Store {
   if (!memory2Disk) {
     memory2Disk = new FileMemory2Store(
@@ -170,6 +189,7 @@ function memoryDriveStore(): DriveMemoryStore {
       secrets: memorySecretCodec(),
       openExternal: (url) => shell.openExternal(url),
       redirectPort: Number(process.env.GOOGLE_DRIVE_REDIRECT_PORT) || 0,
+      publicClientId: packagedGoogleDriveClientId(),
     });
   }
   return memoryDriveDisk;

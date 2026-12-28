@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="index,follow" />
+    <title>ConeCode 隐私政策</title>
+    <link rel="stylesheet" href="/legal.css" />
+  </head>
+  <body>
+    <div class="legal-shell">
+      <header class="legal-header"><div class="legal-brand">ConeCode</div><nav class="legal-nav" aria-label="法律页面导航"><a href="/">账号主页</a><a href="/privacy" aria-current="page">隐私政策</a><a href="/terms">服务条款</a></nav></header>
+      <main class="legal-card">
+        <h1>隐私政策</h1>
+        <p class="legal-meta">运营主体：松果科技 · 生效日期：待补充 · 版本：待补充</p>
+        <div class="legal-draft">待补充信息：注册地址、隐私联系渠道、保留期限、删除流程、子处理方、跨境安排、适用法域、未成年人规则和政策变更方式。页面内容基于当前 ConeCode 实现整理，待补充字段完成后应再次审核。</div>
+        <h2>适用范围</h2>
+        <p>本政策覆盖 ConeCode 桌面应用、账号服务 <code>account.agibase.dev</code>、用户主动启用的云同步和第三方连接器。第三方服务仍受其各自政策约束。</p>
+        <h2>可能处理的信息</h2>
+        <h3>桌面端本地数据</h3>
+        <p>应用可能在本机保存会话、消息、设置、模型和提供商配置、工作区路径、项目元数据、任务、记忆、同步状态、冲突、活动记录、插件数据和日志。README 说明部分模型提供商 API key 仍保存在本地 JSON，具体诊断日志范围待核实。</p>
+        <h3>账号和协作数据</h3>
+        <p>账号服务代码处理邮箱、账号 ID、显示名称、密码验证摘要、会话摘要、邮箱验证码和 OAuth 短期状态。已登录的工作区可能包含任务、成员、消息、分工提示词、共享模型、共享技能、连接器元数据和删除标记。代码工作区和 GitHub token 不应写入 Teams 数据库，实际生产日志、备份和管理员访问范围待核实。</p>
+        <h3>Google OAuth 和 Drive</h3>
+        <p>桌面端通过系统浏览器使用授权码、PKCE S256、state 校验和 <code>127.0.0.1</code> 回环回调。当前范围为 <code>drive.appdata</code> 和 <code>userinfo.email</code>。连接后会读取 Google 账号邮箱，并在隐藏的 <code>appDataFolder</code> 保存用户主动启用的记忆或工作台快照。访问令牌、刷新令牌和可选客户端密钥由 Electron <code>safeStorage</code> 保护后写入本机凭据文件。未启用端到端加密时，快照可能包含明文记忆数据。</p>
+        <h3>GitHub 和模型提供商</h3>
+        <p>GitHub 工作区操作通过本机 GitHub CLI 或 GitHub API 完成。用户选择的模型提供商可能接收用户输入、项目上下文、文件片段、工具结果或用户主动附加的数据。具体供应商、保留期限、训练用途和区域待核实。</p>
+        <h2>使用、共享和安全</h2>
+        <p>当前实现用于账号登录和授权、工作区同步、用户选择的模型请求、用户主动启用的 Drive 快照、GitHub 工作区操作、安全退出和故障排查。账号会话使用 Secure、HttpOnly、SameSite Cookie。桌面 OAuth 使用 PKCE 和 state。普通同步与端到端加密同步是不同路径，生产环境的密钥、备份、日志访问和安全事件流程待核实。</p>
+        <h2>保留、删除和用户请求</h2>
+        <div class="legal-unknown">本地代码没有定义统一的保留期限、账号删除入口、数据导出承诺、备份清除期限或人工请求时限。访问、更正、删除、导出、限制处理、反对处理和撤回授权的渠道均为待核实。</div>
+        <h2>主体和联系</h2>
+        <div class="legal-unknown">待补充：松果科技的注册地址、隐私联系邮箱、生效日期、适用法域、未成年人规则和政策变更方式。</div>
+      </main>
+      <footer class="legal-footer"><span>运营主体：松果科技</span><a href="/terms">服务条款</a><a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a></footer>
+    </div>
+  </body>
+</html>

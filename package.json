@@ -86,6 +86,10 @@
         "to": "dsh-market"
       },
       {
+        "from": "resources/google-drive-client.json",
+        "to": "google-drive-client.json"
+      },
+      {
         "from": "examples/native-plugins",
         "to": "examples/native-plugins"
       }

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const LS_SESSION = 'conecode.teams.web.session.v1';
+  const LS_SESSION = 'conecode.teams.web.session.v1'; // legacy bearer-token storage key, removed on load
   const CODE_COOLDOWN_MS = 60_000;
   const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
 
@@ -46,6 +46,7 @@
     authorizing: false,
     authorizeError: '',
     oauthProviders: { google: false, github: false },
+    oauthProvidersLoaded: false,
     settingsLoading: false,
     settingsError: '',
     settingsInfo: '',
@@ -58,12 +59,6 @@
   let desktopPreflightInFlight = false;
   let authRequestSeq = 0;
 
-  function safeGet(key) {
-    try { return window.localStorage.getItem(key); } catch { return null; }
-  }
-  function safeSet(key, value) {
-    try { window.localStorage.setItem(key, value); } catch {}
-  }
   function safeRemove(key) {
     try { window.localStorage.removeItem(key); } catch {}
   }
@@ -87,20 +82,17 @@
   }
 
   function loadSavedSession() {
-    try {
-      const raw = JSON.parse(safeGet(LS_SESSION) || 'null');
-      if (raw && typeof raw.token === 'string' && raw.token) {
-        state.token = raw.token;
-        state.user = raw.user || null;
-      }
-    } catch {}
+    // Web sessions are restored from the Secure, HttpOnly teams_session cookie.
+    // Remove the legacy localStorage bearer token so an XSS cannot recover it.
+    safeRemove(LS_SESSION);
   }
 
-  function saveSession(token, user) {
-    state.token = token || '';
+  function saveSession(_token, user) {
+    // The server's Secure, HttpOnly cookie is the web session authority.
+    // Never copy a bearer token into renderer state or persistent storage.
+    state.token = '';
     state.user = user || null;
-    if (token) safeSet(LS_SESSION, JSON.stringify({ token, user }));
-    else safeRemove(LS_SESSION);
+    safeRemove(LS_SESSION);
   }
 
   function initials(name) {
@@ -143,7 +135,7 @@
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch { throw new Error(`服务器响应异常（HTTP ${res.status}）`); }
     if (res.ok) { state.serviceOnline = true; updateChrome(); }
-    if (res.status === 401 && state.token) {
+    if (res.status === 401 && (state.token || state.user)) {
       saveSession('', null);
       stopCooldownTicker();
       clearDesktopTimer();
@@ -195,7 +187,7 @@
             <div class="login-shell">
               <section class="panel" id="panel" aria-label="账号登录"></section>
             </div>
-            <footer class="page-foot">ConeCode 账号服务 · 登录即代表你同意以安全方式使用本服务</footer>
+            <footer class="page-foot">ConeCode 账号服务 · 登录即代表你同意以安全方式使用本服务 · <a href="/privacy">隐私政策</a> · <a href="/terms">服务条款</a></footer>
           </div>
         </main>
       </div>`;
@@ -213,7 +205,7 @@
   function desktopBannerHtml() {
     const req = getDesktopAuthRequest();
     if (!req) return '';
-    return `<div class="desktop-banner">${ICONS.desktop}<div><strong>桌面端登录授权</strong><span>完成验证后，请点击授权按钮返回 ConeCode 桌面软件</span></div></div>`;
+    return `<div class="desktop-banner">${ICONS.desktop}<div><strong>桌面端登录授权</strong><span>安全连接：account.agibase.dev</span><span>完成验证后，请点击授权按钮返回 ConeCode 桌面软件</span></div></div>`;
   }
 
   function stepProgressHtml(step) {
@@ -222,13 +214,18 @@
   }
 
   function oauthButtonsHtml() {
-    const googleEnabled = Boolean(state.oauthProviders.google);
-    const githubEnabled = Boolean(state.oauthProviders.github);
-    const disabled = state.authBusy ? ' aria-disabled="true"' : '';
+    const providersLoading = !state.oauthProvidersLoaded;
+    const googleEnabled = !providersLoading && Boolean(state.oauthProviders.google);
+    const githubEnabled = !providersLoading && Boolean(state.oauthProviders.github);
+    const oauthButton = (provider, label, icon, enabled) => {
+      const disabled = !enabled;
+      const title = providersLoading ? '正在检查登录服务' : `${label} 登录尚未配置`;
+      return `<a class="oauth-btn${disabled ? ' is-disabled' : ''}" href="${enabled ? oauthStartHref(provider) : '#'}"${disabled ? ` aria-disabled="true" tabindex="-1" title="${title}" data-oauth-disabled="${providersLoading ? 'loading' : 'unavailable'}"` : ''}>${icon}<span>Continue with ${label}</span></a>`;
+    };
     return `<div class="oauth-divider"><span>或使用以下方式继续</span></div>
       <div class="oauth-buttons">
-        <a class="oauth-btn${googleEnabled ? '' : ' is-disabled'}" href="${googleEnabled ? oauthStartHref('google') : '#'}"${googleEnabled ? '' : ' aria-disabled="true" tabindex="-1" title="Google 登录尚未配置"'}>${googleMarkHtml()}<span>Continue with Google</span></a>
-        <a class="oauth-btn${githubEnabled ? '' : ' is-disabled'}" href="${githubEnabled ? oauthStartHref('github') : '#'}"${githubEnabled ? '' : ' aria-disabled="true" tabindex="-1" title="GitHub 登录尚未配置"'}>${githubMarkHtml()}<span>Continue with GitHub</span></a>
+        ${oauthButton('google', 'Google', googleMarkHtml(), googleEnabled)}
+        ${oauthButton('github', 'GitHub', githubMarkHtml(), githubEnabled)}
       </div>${!googleEnabled && !githubEnabled ? '<p class="oauth-hint">第三方登录正在配置中，你也可以使用邮箱登录。</p>' : ''}`;
   }
 
@@ -721,7 +718,8 @@
     if (!req) return '';
     try {
       const u = new URL(req.redirectUri);
-      if (u.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(u.hostname) || !u.port) {
+      if (u.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(u.hostname) || !u.port
+        || u.pathname !== '/callback' || u.username || u.password || u.search || u.hash) {
         return '授权回调地址无效，请回到桌面软件重新发起登录。';
       }
     } catch {
@@ -749,7 +747,10 @@
   }
 
   async function performDesktopAuthorize() {
-    if (desktopPreflightInFlight || !state.token) return;
+    // OAuth sessions use the HttpOnly teams_session cookie and therefore do
+    // not populate the bearer token kept in localStorage. A valid user loaded
+    // from /api/auth/me must still be allowed to authorize the desktop client.
+    if (desktopPreflightInFlight || (!state.token && !state.user)) return;
     const req = getDesktopAuthRequest();
     const validationError = validateDesktopRequest(req);
     if (validationError) {
@@ -805,7 +806,7 @@
     const oauthButton = e.target.closest('.oauth-btn.is-disabled');
     if (oauthButton) {
       e.preventDefault();
-      toast('该第三方登录方式尚未配置', true);
+      toast(oauthButton.dataset.oauthDisabled === 'loading' ? '正在检查第三方登录服务，请稍候' : '该第三方登录方式尚未配置', true);
       return;
     }
     const target = e.target.closest('[data-action]');
@@ -883,9 +884,11 @@
       const data = await response.json().catch(() => ({}));
       if (response.ok && data.providers) {
         state.oauthProviders = { google: Boolean(data.providers.google), github: Boolean(data.providers.github) };
-        if (!state.token && !state.user && !getDesktopAuthRequest()) renderAuth('auth-email');
       }
-    } catch {}
+    } catch {} finally {
+      state.oauthProvidersLoaded = true;
+      if (!state.token && !state.user && !getDesktopAuthRequest()) renderAuth('auth-email');
+    }
   }
 
   function consumeOAuthQuery() {
