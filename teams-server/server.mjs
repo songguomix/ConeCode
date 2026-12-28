@@ -127,8 +127,11 @@ function findUserByAccountId(accountId) {
 
 function isAccountIdTaken(accountId, excludeEmail = '') {
   const normalized = cleanAccountId(accountId);
-  const existing = findUserByAccountId(normalized);
-  return !!existing && existing.email !== excludeEmail;
+  if (!ACCOUNT_ID_RE.test(normalized)) return false;
+  const excluded = cleanEmail(excludeEmail);
+  return Object.values(db.users || {}).some((user) => user
+    && cleanAccountId(user.accountId) === normalized
+    && cleanEmail(user.email) !== excluded);
 }
 
 // Keep an account ID reserved while the email verification flow is in progress.
@@ -593,11 +596,11 @@ function ensureBootstrapAdmin() {
   if (existing) {
     if (!existing.accountId) {
       const preferred = cleanAccountId(process.env.TEAMS_ADMIN_ACCOUNT_ID || 'admin');
-      if (ACCOUNT_ID_RE.test(preferred) && !accountIdUnavailable(preferred, existing.email)) {
-        existing.accountId = preferred;
-        db.revision++;
-        persistSoon();
-      }
+      existing.accountId = ACCOUNT_ID_RE.test(preferred) && !accountIdUnavailable(preferred, existing.email)
+        ? preferred
+        : generatedAccountId(existing.email, existing.name || 'admin');
+      db.revision++;
+      persistSoon();
     }
     if (ADMIN_PASSWORD && !verifyPassword(existing, ADMIN_PASSWORD)) {
       existing.salt = crypto.randomBytes(16).toString('hex');
@@ -616,10 +619,13 @@ function ensureBootstrapAdmin() {
   if (!ADMIN_PASSWORD) return;
   const salt = crypto.randomBytes(16).toString('hex');
   const preferredAccountId = cleanAccountId(process.env.TEAMS_ADMIN_ACCOUNT_ID || 'admin');
+  const assignedAccountId = ACCOUNT_ID_RE.test(preferredAccountId) && !accountIdUnavailable(preferredAccountId)
+    ? preferredAccountId
+    : generatedAccountId(ADMIN_EMAIL, 'admin');
   const user = {
     id: userIdForEmail(ADMIN_EMAIL),
     email: ADMIN_EMAIL,
-    ...(ACCOUNT_ID_RE.test(preferredAccountId) && !accountIdUnavailable(preferredAccountId) ? { accountId: preferredAccountId } : {}),
+    accountId: assignedAccountId,
     name: '管理员',
     role: 'admin',
     salt,

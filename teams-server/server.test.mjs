@@ -154,17 +154,27 @@ test('organization groups: self-service creation, chat, group models/skills, per
       assert.equal(badScope.status, 400, 'non-member-only scope must not degrade into everyone');
 
       const created = await api('alice', 'POST', '/api/groups/models', {
-        workspaceId: groupId(), name: '群评审模型', provider: 'openai', model: 'gpt-review', assignedUserIds: ['u-bob', 'u-carol'],
+        workspaceId: groupId(), name: '群评审模型', provider: 'openai', model: 'gpt-review', endpoint: 'https://gateway.example/v1', apiKey: 'sk-group-secret', assignedUserIds: ['u-bob', 'u-carol'],
       });
       assert.equal(created.status, 200);
       assert.deepEqual(created.body.model.assignedUserIds, ['u-bob'], 'non-member ids are stripped while valid ones stay');
+      assert.equal(created.body.model.apiKey, 'sk-group-secret');
       const modelId = created.body.model.id;
 
       const bobModels = await api('bob', 'GET', `/api/groups/models?workspaceId=${groupId()}`);
       assert.equal(bobModels.body.models.length, 1);
       assert.equal(bobModels.body.canManage, false);
+      assert.equal(bobModels.body.models[0].apiKey, 'sk-group-secret');
       assert.ok((await api('bob', 'GET', '/api/sync')).body.models.some((m) => m.id === modelId));
+      assert.equal((await api('bob', 'GET', '/api/sync')).body.models.find((m) => m.id === modelId).apiKey, 'sk-group-secret');
       assert.ok(!(await api('carol', 'GET', '/api/sync')).body.models.some((m) => m.id === modelId), 'unassigned outsider cannot see group model');
+
+      // Omitting apiKey on an edit keeps the previously distributed credential.
+      const preserved = await api('alice', 'POST', '/api/groups/models', {
+        workspaceId: groupId(), id: modelId, name: '群评审模型 2', provider: 'openai', model: 'gpt-review', assignedUserIds: ['u-bob'],
+      });
+      assert.equal(preserved.status, 200);
+      assert.equal(preserved.body.model.apiKey, 'sk-group-secret');
 
       // Same model id in another group must never overwrite this group's model.
       const bobGroup = (await api('bob', 'GET', '/api/sync')).body.workspaces.find((ws) => ws.id === 'ws-group-bob-offline');
@@ -173,7 +183,7 @@ test('organization groups: self-service creation, chat, group models/skills, per
       });
       assert.equal(collision.status, 200);
       assert.notEqual(collision.body.model.id, modelId);
-      assert.equal((await api('alice', 'GET', `/api/groups/models?workspaceId=${groupId()}`)).body.models[0].name, '群评审模型');
+      assert.equal((await api('alice', 'GET', `/api/groups/models?workspaceId=${groupId()}`)).body.models[0].name, '群评审模型 2');
 
       const skill = await api('alice', 'POST', '/api/groups/skills', {
         workspaceId: groupId(), name: '安全审查规范', description: '提交前检查风险', content: '# 安全审查\n检查密钥与注入风险。',

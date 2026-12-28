@@ -22,6 +22,7 @@ interface ModelDraft {
   provider: string;
   model: string;
   endpoint: string;
+  apiKey: string;
   enabled: boolean;
   assignedUserIds: string[];
 }
@@ -62,7 +63,7 @@ interface SkillDraft {
   assignedUserIds: string[];
 }
 
-const EMPTY_MODEL: ModelDraft = { name: '', provider: '', model: '', endpoint: '', enabled: true, assignedUserIds: [] };
+const EMPTY_MODEL: ModelDraft = { name: '', provider: '', model: '', endpoint: '', apiKey: '', enabled: true, assignedUserIds: [] };
 const EMPTY_SKILL: SkillDraft = { name: '', description: '', content: '', assignedUserIds: [] };
 
 interface GroupResourcesPanelProps {
@@ -263,7 +264,7 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                       aria-label={text('groupResourceEditModelAria', { name: model.name })}
                       title={t('groupResourceEdit')}
                       onClick={() => {
-                        setModelDraft({ id: model.id, name: model.name, provider: model.provider, model: model.model, endpoint: model.endpoint || '', enabled: model.enabled !== false, assignedUserIds: model.assignedUserIds || [] });
+                        setModelDraft({ id: model.id, name: model.name, provider: model.provider, model: model.model, endpoint: model.endpoint || '', apiKey: model.apiKey || '', enabled: model.enabled !== false, assignedUserIds: model.assignedUserIds || [] });
                         setEditorOpen(true);
                       }}
                     >
@@ -454,6 +455,10 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                     <Field>
                       <FieldLabel htmlFor="gm-endpoint">{t('groupResourceApiAddress')}</FieldLabel>
                       <Input id="gm-endpoint" className="h-11 text-[15px]" value={modelDraft.endpoint} onChange={(e) => setModelDraft({ ...modelDraft, endpoint: e.target.value })} placeholder={t('groupResourceEndpointPlaceholder')} />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="gm-api-key">{t('apiKey')}</FieldLabel>
+                      <Input id="gm-api-key" type="password" autoComplete="new-password" className="h-11 text-[15px]" value={modelDraft.apiKey} onChange={(e) => setModelDraft({ ...modelDraft, apiKey: e.target.value })} placeholder={t('apiKey')} />
                     </Field>
                     <label htmlFor="gm-enabled" className="flex cursor-pointer items-center gap-3 rounded-lg border border-border bg-muted/30 px-3.5 py-3">
                       <input

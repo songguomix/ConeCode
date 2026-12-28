@@ -1528,7 +1528,7 @@ export default function EnterpriseDashboard() {
     return ok;
   };
 
-  const saveGroupModel = async (draft: { id?: string; name: string; provider: string; model: string; endpoint: string; enabled: boolean; assignedUserIds: string[] }) => {
+  const saveGroupModel = async (draft: { id?: string; name: string; provider: string; model: string; endpoint: string; apiKey: string; enabled: boolean; assignedUserIds: string[] }) => {
     if (!activeGroup) return;
     if (remote.token) {
       try {
@@ -1552,6 +1552,7 @@ export default function EnterpriseDashboard() {
       provider: draft.provider.trim(),
       model: draft.model.trim(),
       endpoint: draft.endpoint.trim(),
+      apiKey: draft.apiKey.trim(),
       enabled: draft.enabled,
       assignedUserIds: draft.assignedUserIds,
       createdByName: selfName,
