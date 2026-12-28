@@ -1039,6 +1039,37 @@ export async function updateRemoteGroup(
   return data.workspace;
 }
 
+/** Dissolve a group as its owner and remove all group-scoped remote data. */
+export async function dissolveRemoteGroup(
+  config: RemoteConfig,
+  workspaceId: string,
+  transport: RawTransport = defaultTransport,
+): Promise<void> {
+  if (!config.token) throw new Error('尚未登录远端账号');
+  if (isE2E(config)) {
+    await mutateE2ESnapshot(config, (snapshot) => {
+      const workspace = snapshot.workspaces.find((item) => item.id === workspaceId);
+      if (!workspace) throw new Error('组织群不存在');
+      if (workspace.ownerId && workspace.ownerId !== config.userId) throw new Error('只有群主可以解散该群');
+      const at = Date.now();
+      const taskIds = snapshot.tasks.filter((task) => task.workspaceId === workspaceId).map((task) => task.id);
+      snapshot.workspaces = snapshot.workspaces.filter((item) => item.id !== workspaceId);
+      snapshot.tasks = snapshot.tasks.filter((task) => task.workspaceId !== workspaceId);
+      snapshot.messages = (snapshot.messages || []).filter((message) => message.workspaceId !== workspaceId);
+      snapshot.models = (snapshot.models || []).filter((model) => model.workspaceId !== workspaceId);
+      snapshot.skills = (snapshot.skills || []).filter((skill) => skill.workspaceId !== workspaceId);
+      snapshot.deletedWorkspaceIds = { ...(snapshot.deletedWorkspaceIds || {}), [workspaceId]: at };
+      snapshot.deletedIds = {
+        ...(snapshot.deletedIds || {}),
+        ...Object.fromEntries(taskIds.map((taskId) => [taskId, at])),
+      };
+    }, transport);
+    return;
+  }
+  const result = await transport(`${config.baseUrl}/api/workspaces/dissolve`, 'POST', config.token, { workspaceId });
+  if (!result.ok || !(result.data as { ok?: boolean } | undefined)?.ok) throw new Error(extractErrorMessage(result));
+}
+
 export async function removeRemoteGroupMember(
   config: RemoteConfig,
   workspaceId: string,

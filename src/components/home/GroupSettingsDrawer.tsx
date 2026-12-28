@@ -37,6 +37,8 @@ interface GroupSettingsDrawerProps {
   onReviewJoinRequest: (requestId: string, decision: 'approve' | 'reject') => Promise<void>;
   onRemoveMember: (memberId: string) => Promise<void>;
   onChangeRole: (memberId: string, role: 'admin' | 'member') => Promise<void>;
+  onDissolve?: () => Promise<void>;
+  dissolving?: boolean;
   directStatus?: 'idle' | 'creating' | 'waiting' | 'connecting' | 'connected' | 'error';
   directPassphrase?: string;
   directRemoteSignal?: string;
@@ -67,6 +69,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
   const [memberSearch, setMemberSearch] = useState('');
   const [pendingRemovalMember, setPendingRemovalMember] = useState<string | null>(null);
   const [joinRequestBusyId, setJoinRequestBusyId] = useState<string | null>(null);
+  const [dissolveConfirm, setDissolveConfirm] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -74,6 +77,7 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
     setAnnouncement(group.announcement || '');
     setMemberSearch('');
     setPendingRemovalMember(null);
+    setDissolveConfirm(false);
   }, [open, group.id, group.name, group.announcement]);
 
   const members = useMemo(() => {
@@ -560,6 +564,28 @@ export default function GroupSettingsDrawer(props: GroupSettingsDrawerProps) {
                 )}
               </div>
             </section>
+
+            {isOwner && props.onDissolve && (
+              <section className="mt-6 space-y-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3.5" aria-label={t('groupSettingsDissolveSection')}>
+                <div>
+                  <h3 className="m-0 text-[15px] font-semibold text-destructive">{t('groupSettingsDissolveTitle')}</h3>
+                  <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">{t('groupSettingsDissolveHint')}</p>
+                </div>
+                {dissolveConfirm ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button type="button" variant="destructive" size="sm" disabled={props.dissolving} onClick={() => void props.onDissolve?.()}>
+                      {props.dissolving && <Spinner data-icon="inline-start" />}
+                      {t('groupSettingsDissolveConfirm')}
+                    </Button>
+                    <Button type="button" variant="outline" size="sm" disabled={props.dissolving} onClick={() => setDissolveConfirm(false)}>{t('groupSettingsCancel')}</Button>
+                  </div>
+                ) : (
+                  <Button type="button" variant="destructive" size="sm" onClick={() => setDissolveConfirm(true)}>
+                    <Trash2 data-icon="inline-start" />{t('groupSettingsDissolveButton')}
+                  </Button>
+                )}
+              </section>
+            )}
           </FieldGroup>
         </div>
       </SheetContent>

@@ -51,6 +51,7 @@ import {
   pullFromCloud,
   removeGroupResource,
   removeLocalGroupMember,
+  dissolveLocalGroup,
   setLocalGroupMemberRole,
   setTaskStatus,
   submitTaskForReview,
@@ -88,6 +89,8 @@ import {
   listRemoteGroupJoinRequests,
   reviewRemoteGroupJoinRequest,
   createRemoteGroupJoinQr,
+  requestRemoteGroupJoinByQr,
+  dissolveRemoteGroup,
   type RemoteJoinQrInvite,
 } from './remoteSync';
 import { OPEN_GROUP_EVENT, setActiveGroupId, useEnterpriseSession, type EnterpriseGroupTab } from './useEnterpriseSession';
@@ -197,6 +200,10 @@ export default function EnterpriseDashboard() {
   const [groupJoinQr, setGroupJoinQr] = useState<Record<string, RemoteJoinQrInvite>>({});
   const [groupJoinQrBusy, setGroupJoinQrBusy] = useState(false);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [joinGroupOpen, setJoinGroupOpen] = useState(false);
+  const [joinGroupInput, setJoinGroupInput] = useState('');
+  const [joiningGroup, setJoiningGroup] = useState(false);
+  const [dissolvingGroup, setDissolvingGroup] = useState(false);
   const [groupSearch, setGroupSearch] = useState('');
   const [groupReadAt, setGroupReadAt] = useState<Record<string, number>>(() => {
     if (typeof window === 'undefined') return {};
@@ -1260,6 +1267,44 @@ export default function EnterpriseDashboard() {
     setCreateGroupOpen(true);
   };
 
+  const extractJoinQrToken = (value: string): string => {
+    const trimmed = value.trim();
+    if (!trimmed) return '';
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.searchParams.get('token')?.trim() || '';
+    } catch {
+      return trimmed;
+    }
+  };
+
+  const handleJoinGroup = async () => {
+    if (joiningGroup) return;
+    if (!remote.token) {
+      setJoinGroupOpen(false);
+      openSettings('account');
+      notify(tr('enterpriseJoinGroupConnectFirst'), true);
+      return;
+    }
+    const token = extractJoinQrToken(joinGroupInput);
+    if (!token) {
+      notify(tr('enterpriseJoinGroupInputRequired'), true);
+      return;
+    }
+    setJoiningGroup(true);
+    try {
+      const message = await requestRemoteGroupJoinByQr(remote, token);
+      setJoinGroupInput('');
+      setJoinGroupOpen(false);
+      await runRemoteSync('pull', undefined, { silent: true });
+      notify(message);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : tr('enterpriseJoinGroupFailed'), true);
+    } finally {
+      setJoiningGroup(false);
+    }
+  };
+
   const handleCreateGroup = async () => {
     const name = newGroup.name.trim();
     if (!name || creatingGroup) return;
@@ -1305,6 +1350,26 @@ export default function EnterpriseDashboard() {
     } catch (error) {
       notify(error instanceof Error ? error.message : tr('enterpriseGroupProfileSaveFailed'), true);
       throw error;
+    }
+  };
+
+  const handleDissolveGroup = async () => {
+    if (!activeGroup || !isOwnerActiveGroup || dissolvingGroup) return;
+    setDissolvingGroup(true);
+    try {
+      if (remote.token) await dissolveRemoteGroup(remote, activeGroup.id);
+      const next = dissolveLocalGroup(stateRef.current, activeGroup.id);
+      stateRef.current = next;
+      setState(next);
+      setSelectedGroupId('all');
+      setWorkspaceFilter('all');
+      setGroupDrawerOpen(false);
+      setTab('tasks');
+      notify(tr('enterpriseDissolveGroupDone', { name: activeGroup.name }));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : tr('enterpriseDissolveGroupFailed'), true);
+    } finally {
+      setDissolvingGroup(false);
     }
   };
 
@@ -1973,6 +2038,10 @@ export default function EnterpriseDashboard() {
               <LucidePlus data-icon="inline-start" />
               {tr('enterpriseNewContext')}
             </Button>
+            <Button type="button" variant="outline" size="default" className="mt-2 w-full rounded-lg" disabled={remoteBusy} onClick={() => setJoinGroupOpen(true)} aria-expanded={joinGroupOpen}>
+              <LucideLogIn data-icon="inline-start" />
+              {tr('enterpriseJoinGroup')}
+            </Button>
           </div>
 
           <div className="px-3 pb-2">
@@ -2162,7 +2231,10 @@ export default function EnterpriseDashboard() {
                   <EmptyDescription>{tr('enterpriseSelectContextDesc')}</EmptyDescription>
                 </EmptyHeader>
                 <EmptyContent>
-                  <Button type="button" size="lg" disabled={remoteBusy} onClick={() => void requestCreateGroup()}><LucidePlus data-icon="inline-start" />{tr('enterpriseNewContext')}</Button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button type="button" size="lg" disabled={remoteBusy} onClick={() => void requestCreateGroup()}><LucidePlus data-icon="inline-start" />{tr('enterpriseNewContext')}</Button>
+                    <Button type="button" variant="outline" size="lg" disabled={remoteBusy} onClick={() => setJoinGroupOpen(true)}><LucideLogIn data-icon="inline-start" />{tr('enterpriseJoinGroup')}</Button>
+                  </div>
                 </EmptyContent>
               </Empty>
             )}
@@ -2222,6 +2294,43 @@ export default function EnterpriseDashboard() {
         </main>
       </div>
 
+      <Sheet open={joinGroupOpen} onOpenChange={(open) => { if (!joiningGroup) setJoinGroupOpen(open); }}>
+        <SheetContent side="right" className="w-full sm:max-w-[480px]">
+          <SheetHeader>
+            <SheetTitle>{tr('enterpriseJoinGroupTitle')}</SheetTitle>
+          </SheetHeader>
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(event) => { event.preventDefault(); void handleJoinGroup(); }}
+          >
+            <div className="flex-1 px-6 py-6">
+              <FieldGroup>
+                <Field>
+                  <FieldLabel htmlFor="ed-join-group-link">{tr('enterpriseJoinGroupLinkLabel')}</FieldLabel>
+                  <Input
+                    id="ed-join-group-link"
+                    className="h-11 text-[15px]"
+                    autoFocus
+                    value={joinGroupInput}
+                    onChange={(event) => setJoinGroupInput(event.target.value)}
+                    placeholder={tr('enterpriseJoinGroupLinkPlaceholder')}
+                    disabled={joiningGroup}
+                  />
+                </Field>
+                <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">{tr('enterpriseJoinGroupHint')}</p>
+              </FieldGroup>
+            </div>
+            <SheetFooter>
+              <Button type="button" variant="outline" size="lg" disabled={joiningGroup} onClick={() => setJoinGroupOpen(false)}>{tr('enterpriseCancel')}</Button>
+              <Button type="submit" size="lg" disabled={joiningGroup || !joinGroupInput.trim()}>
+                {joiningGroup && <Spinner data-icon="inline-start" />}
+                {tr('enterpriseJoinGroupSubmit')}
+              </Button>
+            </SheetFooter>
+          </form>
+        </SheetContent>
+      </Sheet>
+
       <Sheet open={createGroupOpen} onOpenChange={(open) => { if (!creatingGroup) setCreateGroupOpen(open); }}>
         <SheetContent side="right" className="w-full sm:max-w-[480px]">
           <SheetHeader>
@@ -2277,6 +2386,8 @@ export default function EnterpriseDashboard() {
           onReviewJoinRequest={handleReviewGroupJoinRequest}
           onRemoveMember={handleGroupRemoveMember}
           onChangeRole={handleGroupChangeRole}
+          onDissolve={handleDissolveGroup}
+          dissolving={dissolvingGroup}
           directStatus={activeDirectUi.status}
           directPassphrase={activeDirectUi.passphrase}
           directRemoteSignal={activeDirectUi.remoteSignal}

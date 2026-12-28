@@ -126,8 +126,29 @@ function findUserByAccountId(accountId) {
 }
 
 function isAccountIdTaken(accountId, excludeEmail = '') {
-  const existing = findUserByAccountId(accountId);
+  const normalized = cleanAccountId(accountId);
+  const existing = findUserByAccountId(normalized);
   return !!existing && existing.email !== excludeEmail;
+}
+
+// Keep an account ID reserved while the email verification flow is in progress.
+// Without this reservation, two users can both receive a successful response for
+// the same ID and only discover the conflict after one has already completed
+// registration. The reservation expires with the verification code and is still
+// checked again at verification time, so it cannot be used to claim an ID that
+// another account has since registered.
+function isAccountIdReserved(accountId, excludeEmail = '') {
+  const normalized = cleanAccountId(accountId);
+  if (!ACCOUNT_ID_RE.test(normalized)) return false;
+  const current = nowMs();
+  return Object.values(db.emailCodes || {}).some((entry) => entry
+    && entry.expiresAt > current
+    && cleanAccountId(entry.accountId) === normalized
+    && cleanEmail(entry.email) !== cleanEmail(excludeEmail));
+}
+
+function accountIdUnavailable(accountId, excludeEmail = '') {
+  return isAccountIdTaken(accountId, excludeEmail) || isAccountIdReserved(accountId, excludeEmail);
 }
 
 function validPassword(value) {
@@ -211,15 +232,28 @@ function normalizeOAuthEmail(value) {
 }
 
 function generatedAccountId(email, name) {
-  const source = String(name || email.split('@')[0] || 'user').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'user';
-  let candidate = source.length >= 3 ? source : `${source}-user`;
-  let suffix = 0;
-  while (isAccountIdTaken(candidate, email)) {
-    suffix += 1;
-    const tail = `-${suffix}`;
-    candidate = `${source.slice(0, 32 - tail.length)}${tail}`;
+  // Generated IDs are intentionally non-deterministic. Deriving an ID only from
+  // an email/name makes it easy to guess another user's identifier and caused
+  // old migration paths to produce the same value for similar names. Keep a
+  // readable prefix, then add six cryptographically random digits and always
+  // check both persisted users and pending email-code reservations.
+  const source = String(name || email.split('@')[0] || 'user')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 25) || 'user';
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const suffix = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const candidate = `${source}-${suffix}`.slice(0, 32);
+    if (!accountIdUnavailable(candidate, email)) return candidate;
   }
-  return candidate.slice(0, 32);
+  // The random space is large, but retain a deterministic fallback for a
+  // heavily populated test/development database.
+  for (let suffix = 0; suffix < 1_000_000; suffix += 1) {
+    const candidate = `${source}-${String(suffix).padStart(6, '0')}`.slice(0, 32);
+    if (!accountIdUnavailable(candidate, email)) return candidate;
+  }
+  throw Object.assign(new Error('暂时无法分配唯一账号 ID，请稍后重试'), { status: 503 });
 }
 
 function recordLogin(user, provider) {
@@ -595,6 +629,28 @@ function ensureBootstrapAdmin() {
   db.revision++;
   persistSoon();
 }
+function ensureLegacyAccountIds() {
+  let changed = false;
+  const seen = new Set();
+  for (const user of Object.values(db.users || {})) {
+    const current = cleanAccountId(user?.accountId);
+    if (user && ACCOUNT_ID_RE.test(current) && !seen.has(current)) {
+      user.accountId = current;
+      seen.add(current);
+      continue;
+    }
+    if (!user) continue;
+    user.accountId = generatedAccountId(user.email, user.name);
+    seen.add(user.accountId);
+    changed = true;
+  }
+  if (changed) {
+    db.revision++;
+    persistSoon();
+  }
+}
+
+ensureLegacyAccountIds();
 ensureBootstrapAdmin();
 
 function createSession(user) {
@@ -1108,25 +1164,51 @@ async function handleApi(req, res, url) {
     const body = await readJsonBody(req, 32 * 1024);
     const email = cleanEmail(body.email);
     if (!EMAIL_RE.test(email) || email.length > 254) return sendJson(res, 400, { ok: false, error: '请输入有效的邮箱地址' }, origin);
-    if (body.mode === 'register' || (typeof body.accountId === 'string' && body.accountId.trim())) {
-      const accountId = cleanAccountId(body.accountId);
-      if (!ACCOUNT_ID_RE.test(accountId)) {
-        return sendJson(res, 400, { ok: false, error: '请填写账号 ID（3–32 位小写字母、数字、_ 或 -）' }, origin);
-      }
-      if (isAccountIdTaken(accountId, db.users[email] ? email : '')) {
-        return sendJson(res, 409, { ok: false, error: '该账号 ID 已被使用，请更换' }, origin);
-      }
-    } else if (!db.users[email] && body.mode === 'login') {
-      return sendJson(res, 400, { ok: false, error: '该邮箱尚未注册，请切换到「注册账号」并填写账号 ID' }, origin);
+    const existingUser = db.users[email] || null;
+    const isRegister = body.mode === 'register';
+    const suppliedAccountId = cleanAccountId(body.accountId);
+    let accountId = suppliedAccountId;
+
+    if (suppliedAccountId && !ACCOUNT_ID_RE.test(suppliedAccountId)) {
+      return sendJson(res, 400, { ok: false, code: 'ACCOUNT_ID_INVALID', error: '账号 ID 需为 3–32 位小写字母、数字、_ 或 -' }, origin);
+    }
+    if (!isRegister && !existingUser) {
+      return sendJson(res, 400, {
+        ok: false,
+        code: 'ACCOUNT_NOT_REGISTERED',
+        action: 'register',
+        error: '该邮箱尚未注册，请切换到「注册账号」完成注册',
+      }, origin);
+    }
+    if (existingUser?.accountId && suppliedAccountId && suppliedAccountId !== cleanAccountId(existingUser.accountId)) {
+      return sendJson(res, 409, { ok: false, code: 'ACCOUNT_ID_LOCKED', error: '该邮箱已绑定账号 ID，不能更换' }, origin);
+    }
+    // New registrations no longer require the user to invent an ID. A supplied
+    // ID remains accepted for older clients, while an omitted ID is allocated by
+    // the server and returned to the client for display and verification.
+    if (isRegister && !accountId) {
+      accountId = existingUser?.accountId || generatedAccountId(email, body.name || email.split('@')[0]);
+    } else if (existingUser?.accountId) {
+      accountId = cleanAccountId(existingUser.accountId);
+    }
+    if (accountId && accountIdUnavailable(accountId, email)) {
+      return sendJson(res, 409, { ok: false, code: 'ACCOUNT_ID_TAKEN', error: '该账号 ID 已被使用，请更换' }, origin);
     }
     const previous = db.emailCodes[email];
     if (previous && nowMs() - previous.sentAt < 60_000) return sendJson(res, 429, { ok: false, error: '验证码已发送，请稍后再试' }, origin);
     const code = String(crypto.randomInt(100000, 1000000));
-    db.emailCodes[email] = { digest: sha256(code), sentAt: nowMs(), expiresAt: nowMs() + EMAIL_CODE_TTL_MS, attempts: 0 };
+    db.emailCodes[email] = {
+      email,
+      accountId: accountId || '',
+      digest: sha256(code),
+      sentAt: nowMs(),
+      expiresAt: nowMs() + EMAIL_CODE_TTL_MS,
+      attempts: 0,
+    };
     try {
       await sendVerificationEmail(email, code);
       await persistSoon();
-      return sendJson(res, 200, { ok: true, expiresInSeconds: EMAIL_CODE_TTL_MS / 1000 }, origin);
+      return sendJson(res, 200, { ok: true, accountId: accountId || '', expiresInSeconds: EMAIL_CODE_TTL_MS / 1000 }, origin);
     } catch (error) {
       delete db.emailCodes[email];
       return sendJson(res, Number(error?.status) || 502, { ok: false, error: error?.message || '验证码发送失败' }, origin);
@@ -1149,18 +1231,29 @@ async function handleApi(req, res, url) {
       return sendJson(res, 401, { ok: false, error: '验证码不正确' }, origin);
     }
     let user = db.users[email];
-    const requestedAccountId = cleanAccountId(body.accountId);
-    // Validate account ID before consuming the email code so a typo or duplicate
-    // never forces the user to request a fresh verification code.
+    const reservedAccountId = cleanAccountId(entry.accountId);
+    const submittedAccountId = cleanAccountId(body.accountId);
+    // The ID returned when the code was requested is the registration claim.
+    // Accepting a different value here lets a second tab silently change the
+    // account identity after the email has already been verified.
+    if (reservedAccountId && submittedAccountId && submittedAccountId !== reservedAccountId) {
+      return sendJson(res, 409, { ok: false, code: 'ACCOUNT_ID_LOCKED', error: '账号 ID 已分配，请使用验证码邮件对应的账号 ID' }, origin);
+    }
+    const requestedAccountId = submittedAccountId || reservedAccountId || cleanAccountId(user?.accountId);
+    // Validate the account ID before consuming the email code so a typo or
+    // collision never forces the user to request a fresh verification code.
     if (!user && !requestedAccountId) {
-      return sendJson(res, 400, { ok: false, code: 'ACCOUNT_ID_REQUIRED', error: '注册时必须填写账号 ID，请返回上一步补充' }, origin);
+      return sendJson(res, 400, { ok: false, code: 'ACCOUNT_ID_REQUIRED', error: '服务器未能分配账号 ID，请重新获取验证码' }, origin);
     }
     if (requestedAccountId) {
       if (!ACCOUNT_ID_RE.test(requestedAccountId)) {
         return sendJson(res, 400, { ok: false, code: 'ACCOUNT_ID_INVALID', error: '账号 ID 需为 3–32 位小写字母、数字、_ 或 -' }, origin);
       }
-      if (isAccountIdTaken(requestedAccountId, email)) {
-        return sendJson(res, 409, { ok: false, code: 'ACCOUNT_ID_TAKEN', error: '该账号 ID 已被使用，请返回上一步更换' }, origin);
+      if (accountIdUnavailable(requestedAccountId, email)) {
+        return sendJson(res, 409, { ok: false, code: 'ACCOUNT_ID_TAKEN', error: '该账号 ID 已被使用，请重新获取验证码' }, origin);
+      }
+      if (user?.accountId && cleanAccountId(user.accountId) !== requestedAccountId) {
+        return sendJson(res, 409, { ok: false, code: 'ACCOUNT_ID_LOCKED', error: '该邮箱已绑定账号 ID，不能更换' }, origin);
       }
     }
     delete db.emailCodes[email];
@@ -1211,7 +1304,15 @@ async function handleApi(req, res, url) {
     if (!challengeToken && typeof body.email === 'string') {
       const email = cleanEmail(body.email);
       const directUser = EMAIL_RE.test(email) ? db.users[email] : null;
-      if (!validPassword(password) || !directUser?.passwordSetAt || !verifyPassword(directUser, password)) {
+      if (!directUser) {
+        return sendJson(res, 401, {
+          ok: false,
+          code: 'ACCOUNT_NOT_REGISTERED',
+          action: 'register',
+          error: '该邮箱尚未注册，请切换到「注册账号」完成注册',
+        }, origin);
+      }
+      if (!validPassword(password) || !directUser.passwordSetAt || !verifyPassword(directUser, password)) {
         return sendJson(res, 401, { ok: false, error: '邮箱或密码不正确；若尚未设置密码，请使用验证码登录' }, origin);
       }
       createPersonalWorkspace(directUser);
@@ -2177,6 +2278,44 @@ async function handleApi(req, res, url) {
     db.revision++;
     await persistSoon();
     return sendJson(res, 201, { ok: true, workspace: publicWorkspace(ws, user.id), workspaces: snapshotFor(user).workspaces }, origin);
+  }
+
+  if (method === 'POST' && url.pathname === '/api/workspaces/dissolve') {
+    const body = await readJsonBody(req, 32 * 1024);
+    const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId.trim() : '';
+    const ws = db.workspaces[workspaceId];
+    if (!ws || ws.isPersonal) return sendJson(res, 404, { ok: false, error: '组织群不存在' }, origin);
+    if (ws.ownerId !== user.id) return sendJson(res, 403, { ok: false, error: '只有群主可以解散该群' }, origin);
+    const at = nowMs();
+    const memberIds = Array.from(new Set([...(ws.memberIds || []), ws.ownerId].filter(Boolean)));
+    const taskIds = new Set(Object.values(db.tasks || {}).filter((task) => task?.workspaceId === workspaceId).map((task) => task.id));
+    for (const [taskId, task] of Object.entries(db.tasks || {})) {
+      if (task?.workspaceId === workspaceId) {
+        delete db.tasks[taskId];
+        db.deletedTasks[taskId] = { at, workspaceId };
+      }
+    }
+    for (const [messageId, message] of Object.entries(db.messages || {})) {
+      if (message?.workspaceId === workspaceId) delete db.messages[messageId];
+    }
+    for (const [modelId, model] of Object.entries(db.models || {})) {
+      if (model?.workspaceId === workspaceId) delete db.models[modelId];
+    }
+    for (const [skillId, skill] of Object.entries(db.skills || {})) {
+      if (skill?.workspaceId === workspaceId) delete db.skills[skillId];
+    }
+    for (const [assignmentId, assignment] of Object.entries(db.assignments || {})) {
+      if (assignment?.workspaceId === workspaceId || taskIds.has(assignment?.taskId)) delete db.assignments[assignmentId];
+    }
+    for (const [requestId, request] of Object.entries(db.joinRequests || {})) {
+      if (request?.workspaceId === workspaceId) delete db.joinRequests[requestId];
+    }
+    delete db.encryptedWorkspaces?.[workspaceId];
+    delete db.workspaces[workspaceId];
+    db.deletedWorkspaces[workspaceId] = { at, memberIds };
+    db.revision++;
+    await persistSoon();
+    return sendJson(res, 200, { ok: true, workspaceId, revision: db.revision }, origin);
   }
 
   // Generate or rotate the QR join token.  The token is only returned to the

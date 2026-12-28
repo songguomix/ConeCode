@@ -764,6 +764,62 @@ export function removeLocalGroupMember(
   });
 }
 
+/** Remove a local group and all group-scoped cached records after dissolution. */
+export function dissolveLocalGroup(
+  state: EnterpriseState,
+  workspaceId: string,
+  now = Date.now(),
+): EnterpriseState {
+  const group = state.cloudWorkspaces.find((workspace) => workspace.id === workspaceId);
+  if (!group) return state;
+  const nextMessages = { ...state.groupMessages };
+  const nextModels = { ...state.groupModels };
+  const nextSkills = { ...state.groupSkills };
+  const nextOutbox = { ...(state.groupOutbox || {}) };
+  delete nextMessages[workspaceId];
+  delete nextModels[workspaceId];
+  delete nextSkills[workspaceId];
+  delete nextOutbox[workspaceId];
+  return {
+    ...state,
+    cloudWorkspaces: state.cloudWorkspaces.filter((workspace) => workspace.id !== workspaceId),
+    tasks: state.tasks.filter((task) => task.workspaceId !== workspaceId),
+    cloudTasks: state.cloudTasks.filter((task) => task.workspaceId !== workspaceId),
+    groupMessages: nextMessages,
+    groupModels: nextModels,
+    groupSkills: nextSkills,
+    groupOutbox: nextOutbox,
+    activity: pushActivity(state, `解散了组织群「${group.name}」`, now),
+  };
+}
+
+/** Clear account-owned collaboration data when a cloud account signs out. */
+export function clearAccountScopedEnterpriseState(state: EnterpriseState, now = Date.now()): EnterpriseState {
+  const hasAccountData = state.cloudWorkspaces.length > 0
+    || state.cloudTasks.length > 0
+    || state.tasks.some((task) => !!task.workspaceId)
+    || Object.keys(state.groupMessages).length > 0
+    || Object.keys(state.groupOutbox || {}).length > 0
+    || Object.keys(state.groupModels).length > 0
+    || Object.keys(state.groupSkills).length > 0;
+  if (!hasAccountData) return state;
+  return {
+    ...state,
+    tasks: state.tasks.filter((task) => !task.workspaceId),
+    cloudTasks: [],
+    cloudWorkspaces: [],
+    deletedTasks: {},
+    deletedWorkspaceIds: {},
+    members: [{ id: 'm-self', name: state.profile.name || '我', role: state.profile.role || '工作区管理员', color: MEMBER_COLORS[0] }],
+    sharedModels: {},
+    groupMessages: {},
+    groupOutbox: {},
+    groupModels: {},
+    groupSkills: {},
+    activity: pushActivity(state, '已退出云端账号，清理账号群组数据', now),
+  };
+}
+
 export function upsertGroupModel(state: EnterpriseState, model: GroupSharedModel): EnterpriseState {
   const list = state.groupModels[model.workspaceId] || [];
   return {

@@ -5,6 +5,7 @@ import {
   addTask,
   applyRemoteSync,
   canEditTaskContent,
+  clearAccountScopedEnterpriseState,
   computeSyncDiff,
   decideTaskReview,
   importTasksBundle,
@@ -145,6 +146,29 @@ describe('enterpriseStore', () => {
 
     const removed = removeTask(edited, id, 2000);
     expect(removed.tasks.some((t) => t.id === id)).toBe(false);
+  });
+
+  it('clears account-owned groups on sign out while retaining unscoped local tasks', () => {
+    const base = loadEnterpriseState(null, 1000);
+    const state = {
+      ...base,
+      tasks: [
+        ...base.tasks,
+        { ...base.tasks[0], id: 'group-task', workspaceId: 'ws-account', updatedAt: 1100 },
+      ],
+      cloudTasks: [{ ...base.cloudTasks[0], workspaceId: 'ws-account' }],
+      cloudWorkspaces: [{
+        id: 'ws-account', name: '账号群', rootPath: '', owner: '我', deviceLabel: '组织群聊',
+        lastSyncedAt: 1000, updatedAt: 1000, ownerId: 'u-me', memberIds: ['u-me'], isPersonal: false,
+      }],
+      groupMessages: { 'ws-account': [{ id: 'm', workspaceId: 'ws-account', senderId: 'u-me', senderName: '我', body: '消息', createdAt: 1000 }] },
+    };
+    const cleared = clearAccountScopedEnterpriseState(state, 2000);
+    expect(cleared.cloudWorkspaces).toEqual([]);
+    expect(cleared.tasks.map((task) => task.id)).toEqual(base.tasks.map((task) => task.id));
+    expect(cleared.cloudTasks).toEqual([]);
+    expect(cleared.groupMessages).toEqual({});
+    expect(cleared.members).toHaveLength(1);
   });
 
   it('imports bundles idempotently without duplicating existing newer tasks', () => {

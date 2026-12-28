@@ -6,6 +6,7 @@ import {
   buildLocalWorkspace,
   loadEnterpriseState,
   saveEnterpriseState,
+  clearAccountScopedEnterpriseState,
   type EnterpriseState,
 } from './enterpriseStore';
 import {
@@ -169,6 +170,9 @@ export function useEnterpriseSession() {
       if (detail.remote) {
         remoteRef.current = detail.remote;
         setRawRemote(detail.remote);
+        if (!detail.remote.token) {
+          setState((current) => clearAccountScopedEnterpriseState(current));
+        }
       }
     };
     const onStorage = (event: StorageEvent) => {
@@ -252,6 +256,7 @@ export function useEnterpriseSession() {
         remoteRef.current = cleared;
         setRawRemote(cleared);
         broadcast({ source: instanceIdRef.current, remote: cleared });
+        setState((current) => clearAccountScopedEnterpriseState(current));
       }
       setCloudProbeState('offline');
       return false;
@@ -334,13 +339,14 @@ export function useEnterpriseSession() {
 
   const disconnectRemote = useCallback((): void => {
     sessionRevisionRef.current += 1;
+    setState((current) => clearAccountScopedEnterpriseState(current));
     const cleared: RemoteConfig = { ...remoteRef.current, token: '' };
     void window.electronAPI?.account?.clearToken?.();
     saveRemoteConfig(cleared);
     remoteRef.current = cleared;
     setRawRemote(cleared);
     broadcast({ source: instanceIdRef.current, remote: cleared });
-  }, []);
+  }, [setState]);
 
   // Restore secure token + E2E passphrase on mount so Settings works standalone
   // even when the Workbench dashboard is not mounted.

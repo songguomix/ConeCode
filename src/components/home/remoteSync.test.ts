@@ -11,6 +11,8 @@ import {
   normalizeBaseUrl,
   pullRemoteSync,
   pushRemoteSync,
+  requestRemoteGroupJoinByQr,
+  dissolveRemoteGroup,
 } from './remoteSync';
 import {
   applyRemoteSync,
@@ -137,6 +139,22 @@ describe('enterprise remote sync merge', () => {
     expect(JSON.parse(storage.value)).not.toHaveProperty('token');
     expect(JSON.parse(storage.value).accountId).toBe('old-account');
     await expect(pullRemoteSync({ baseUrl: DEFAULT_REMOTE_URL, email: '', token: '' })).rejects.toThrow('尚未登录');
+  });
+
+  it('submits QR join requests and calls the owner-only dissolution endpoint', async () => {
+    const calls: Array<{ url: string; method: string; token: string; body: any }> = [];
+    const transport = async (url: string, method: 'GET' | 'POST', token: string, body?: unknown) => {
+      calls.push({ url, method, token, body });
+      if (url.endsWith('/api/groups/join-qr')) return { ok: true, status: 201, data: { ok: true, message: '已提交申请' } };
+      return { ok: true, status: 200, data: { ok: true } };
+    };
+    const cfg = { baseUrl: DEFAULT_REMOTE_URL, email: 'member@example.com', token: 'member-token', userId: 'u-member' };
+    await expect(requestRemoteGroupJoinByQr(cfg, 'qr-token-1', transport)).resolves.toBe('已提交申请');
+    await expect(dissolveRemoteGroup(cfg, 'ws-group-1', transport)).resolves.toBeUndefined();
+    expect(calls).toEqual([
+      { url: `${DEFAULT_REMOTE_URL}/api/groups/join-qr`, method: 'POST', token: 'member-token', body: { token: 'qr-token-1' } },
+      { url: `${DEFAULT_REMOTE_URL}/api/workspaces/dissolve`, method: 'POST', token: 'member-token', body: { workspaceId: 'ws-group-1' } },
+    ]);
   });
 
   it('keeps administrator task and model operations on the authenticated desktop API', async () => {

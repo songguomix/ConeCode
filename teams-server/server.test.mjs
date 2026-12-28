@@ -191,6 +191,16 @@ test('organization groups: self-service creation, chat, group models/skills, per
       assert.equal((await api('bob', 'GET', `/api/groups/messages?workspaceId=${groupId()}`)).status, 403);
       assert.ok(!(await api('bob', 'GET', '/api/sync')).body.workspaces.some((ws) => ws.id === groupId()));
     });
+
+    await tStep('only the group owner can dissolve a group and all group data is removed', async () => {
+      const wsId = groupId();
+      assert.equal((await api('bob', 'POST', '/api/workspaces/dissolve', { workspaceId: wsId })).status, 403);
+      assert.equal((await api('alice', 'POST', '/api/groups/messages', { workspaceId: wsId, body: '解散前的消息' })).status, 201);
+      const dissolved = await api('alice', 'POST', '/api/workspaces/dissolve', { workspaceId: wsId });
+      assert.equal(dissolved.status, 200);
+      assert.equal((await api('alice', 'GET', `/api/groups/messages?workspaceId=${wsId}`)).status, 404);
+      assert.ok(!(await api('alice', 'GET', '/api/sync')).body.workspaces.some((ws) => ws.id === wsId));
+    });
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => {

@@ -21,7 +21,7 @@ async function freePort() {
   });
 }
 
-test('account ID: required on registration, unique, and usable for invites with email fallback', async (t) => {
+test('account ID: automatically assigned, unique, immutable, and usable for invites', async (t) => {
   const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'conecode-accountid-test-'));
   const dataFile = path.join(tmpDir, 'data.json');
   const port = await freePort();
@@ -67,13 +67,14 @@ test('account ID: required on registration, unique, and usable for invites with 
     return { status: res.status, body: await res.json().catch(() => ({})) };
   };
 
-  async function register(email, accountId, name) {
-    const reqRes = await api('POST', '/api/auth/request-code', { email, mode: 'register', accountId });
+  async function register(email, name) {
+    const reqRes = await api('POST', '/api/auth/request-code', { email, mode: 'register' });
     assert.equal(reqRes.status, 200, JSON.stringify(reqRes.body));
     const code = codes.get(email);
     assert.ok(code, `captured verification code for ${email}`);
-    const verify = await api('POST', '/api/auth/verify-code', { email, code, name, accountId });
+    const verify = await api('POST', '/api/auth/verify-code', { email, code, name });
     assert.equal(verify.status, 200, JSON.stringify(verify.body));
+    assert.match(verify.body.user.accountId, /^[a-z0-9_-]{3,32}$/);
     const pwd = await api('POST', '/api/auth/password', { challengeToken: verify.body.challengeToken, password: 'test-password-123' });
     assert.equal(pwd.status, 200, JSON.stringify(pwd.body));
     return pwd.body;
@@ -86,43 +87,32 @@ test('account ID: required on registration, unique, and usable for invites with 
       }, 60);
     });
 
-    await t.test('request-code rejects missing or malformed accountId for register', async () => {
-      assert.equal((await api('POST', '/api/auth/request-code', { email: 'a@example.com', mode: 'register' })).status, 400);
-      assert.equal((await api('POST', '/api/auth/request-code', { email: 'a@example.com', mode: 'register', accountId: 'ab' })).status, 400);
-      assert.equal((await api('POST', '/api/auth/request-code', { email: 'a@example.com', mode: 'register', accountId: 'bad id!' })).status, 400);
+    await t.test('register request does not require an accountId and unknown login guides registration', async () => {
+      const request = await api('POST', '/api/auth/request-code', { email: 'a@example.com', mode: 'register' });
+      assert.equal(request.status, 200, JSON.stringify(request.body));
+      const unknown = await api('POST', '/api/auth/request-code', { email: 'unregistered@example.com', mode: 'login' });
+      assert.equal(unknown.status, 400);
+      assert.match(unknown.body.error, /注册/);
     });
 
-    await t.test('verify-code without accountId fails without consuming the email code or creating user', async () => {
-      const email = 'noacct@example.com';
-      assert.equal((await api('POST', '/api/auth/request-code', { email, mode: 'register', accountId: 'valid_01' })).status, 200);
-      const code = codes.get(email);
-      const missing = await api('POST', '/api/auth/verify-code', { email, code, name: 'NoAcct' });
-      assert.equal(missing.status, 400);
-      assert.equal(missing.body.code, 'ACCOUNT_ID_REQUIRED');
-      const retry = await api('POST', '/api/auth/verify-code', { email, code, name: 'NoAcct', accountId: 'valid_01' });
-      assert.equal(retry.status, 200, 'original verification code remains usable after accountId validation failure');
-      await api('POST', '/api/auth/password', { challengeToken: retry.body.challengeToken, password: 'test-password-123' });
-    });
-
-    await t.test('registers with normalized unique accountId and rejects duplicates', async () => {
-      const alice = await register('alice@example.com', 'Alice_01', 'Alice');
-      assert.equal(alice.user.accountId, 'alice_01');
+    await t.test('IDs are random and remain bound to the original email account', async () => {
+      const alice = await register('alice@example.com', 'Alice');
+      const aliceId = alice.user.accountId;
+      const otherAlice = await register('other-alice@example.com', 'Alice');
+      assert.notEqual(otherAlice.user.accountId, aliceId, 'two new users must never share an account ID');
+      const loginAgain = await api('POST', '/api/auth/password', { email: 'alice@example.com', password: 'test-password-123' });
+      assert.equal(loginAgain.status, 200, JSON.stringify(loginAgain.body));
+      assert.equal(loginAgain.body.user.accountId, aliceId, 'a new login must not replace the existing account ID');
       globalThis.__aliceToken = alice.token;
-
-      const dup = await api('POST', '/api/auth/request-code', { email: 'other@example.com', mode: 'register', accountId: 'ALICE_01' });
-      assert.equal(dup.status, 409);
-
-      const dupVerify = await api('POST', '/api/auth/verify-code', { email: 'other@example.com', code: '123456', accountId: 'alice_01' });
-      assert.notEqual(dupVerify.status, 200);
     });
 
     let groupId = '';
-    await t.test('invite by unregistered accountId waits for approval, email still works', async () => {
+    await t.test('invite by an unregistered email waits for registration and approval', async () => {
       const token = globalThis.__aliceToken;
       const created = await api('POST', '/api/workspaces', { name: '账号ID测试群' }, token);
       groupId = created.body.workspace.id;
 
-      const pending = await api('POST', '/api/workspaces/invite', { workspaceId: groupId, identifier: 'Bob_02' }, token);
+      const pending = await api('POST', '/api/workspaces/invite', { workspaceId: groupId, identifier: 'bob@example.com' }, token);
       assert.equal(pending.status, 200);
       assert.equal(pending.body.status, 'pending');
       assert.equal(pending.body.workspace.invitedCount, 1);
@@ -130,10 +120,9 @@ test('account ID: required on registration, unique, and usable for invites with 
       const invalid = await api('POST', '/api/workspaces/invite', { workspaceId: groupId, identifier: 'x' }, token);
       assert.equal(invalid.status, 400);
 
-      const bob = await register('bob@example.com', 'BOB_02', 'Bob');
-      assert.equal(bob.user.accountId, 'bob_02');
+      const bob = await register('bob@example.com', 'Bob');
       const requests = await api('GET', `/api/groups/join-requests?workspaceId=${groupId}`, undefined, token);
-      const bobRequest = requests.body.requests.find((request) => request.requesterAccountId === 'bob_02');
+      const bobRequest = requests.body.requests.find((request) => request.requesterEmail === 'bob@example.com');
       assert.ok(bobRequest, 'registered invite should be visible as a pending request');
       assert.equal((await api('POST', '/api/groups/join-requests/review', { requestId: bobRequest.id, decision: 'approve' }, token)).status, 200);
       const bobSync = await api('GET', '/api/sync', undefined, bob.token);
@@ -142,10 +131,10 @@ test('account ID: required on registration, unique, and usable for invites with 
       const afterSync = await api('GET', '/api/sync', undefined, token);
       const ws = afterSync.body.workspaces.find((w) => w.id === groupId);
       assert.equal(ws.invitedCount, 0);
-      assert.ok(ws.members.some((m) => m.accountId === 'bob_02'));
+      assert.ok(ws.members.some((m) => m.accountId === bob.user.accountId));
 
       // Legacy email payload still works.
-      const carol = await register('carol@example.com', 'carol03', 'Carol');
+      const carol = await register('carol@example.com', 'Carol');
       const byEmail = await api('POST', '/api/workspaces/invite', { workspaceId: groupId, email: 'carol@example.com' }, token);
       assert.equal(byEmail.status, 200);
       assert.equal(byEmail.body.status, 'pending');
@@ -158,17 +147,17 @@ test('account ID: required on registration, unique, and usable for invites with 
       void carol;
 
       // Invite by accountId directly for an already registered user after removal.
-      const removed = await api('POST', '/api/groups/members/remove', { workspaceId: groupId, memberId: ws.members.find((m) => m.accountId === 'bob_02').id }, token);
+      const removed = await api('POST', '/api/groups/members/remove', { workspaceId: groupId, memberId: ws.members.find((m) => m.accountId === bob.user.accountId).id }, token);
       assert.equal(removed.status, 200);
-      const reAdded = await api('POST', '/api/workspaces/invite', { workspaceId: groupId, accountId: 'bob_02' }, token);
+      const reAdded = await api('POST', '/api/workspaces/invite', { workspaceId: groupId, accountId: bob.user.accountId }, token);
       assert.equal(reAdded.status, 200);
       assert.equal(reAdded.body.status, 'pending');
       const bobAgainRequests = await api('GET', `/api/groups/join-requests?workspaceId=${groupId}`, undefined, token);
-      const bobAgainRequest = bobAgainRequests.body.requests.find((request) => request.requesterAccountId === 'bob_02');
+      const bobAgainRequest = bobAgainRequests.body.requests.find((request) => request.requesterAccountId === bob.user.accountId);
       assert.ok(bobAgainRequest);
       const reviewedAgain = await api('POST', '/api/groups/join-requests/review', { requestId: bobAgainRequest.id, decision: 'approve' }, token);
       assert.equal(reviewedAgain.status, 200);
-      assert.ok(reviewedAgain.body.workspace.members.some((m) => m.accountId === 'bob_02'));
+      assert.ok(reviewedAgain.body.workspace.members.some((m) => m.accountId === bob.user.accountId));
     });
   } finally {
     child.kill('SIGTERM');

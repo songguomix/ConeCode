@@ -280,6 +280,9 @@
 
     let bodyHtml = '';
     if (passwordStep) {
+      const assignedAccountId = state.authMode === 'register' && state.authAccountId
+        ? `<div class="identity-strip"><span class="identity-label">系统分配账号 ID</span><span class="identity-text">${esc(state.authAccountId)}</span></div>`
+        : '';
       bodyHtml = `
         <button type="button" class="back-btn" data-action="auth-email-edit"${disabled}>${ICONS.back}返回上一步</button>
         ${stepProgressHtml(2)}
@@ -287,6 +290,7 @@
         <form id="auth-form" class="form-stack" novalidate>
           ${noticeHtml('error', state.authError)}
           <div class="identity-strip"><span class="identity-label">验证账号</span><span class="identity-text">${esc(state.authEmail)}</span><button type="button" class="link-btn" data-action="auth-reset"${disabled}>更换</button></div>
+          ${assignedAccountId}
           <div class="field">
             <div class="field-head"><label for="auth-password">密码</label>${state.authPasswordSetup ? '<span class="field-side">8–200 个字符</span>' : ''}</div>
             <div class="input-wrap">
@@ -301,7 +305,10 @@
         </form>`;
     } else if (codeStep) {
       const nameField = isReg ? `<div class="field"><label for="auth-name">姓名或昵称</label><div class="input-wrap"><span class="input-leading-icon">${ICONS.user}</span><input class="field-input has-leading-icon" id="auth-name" type="text" maxlength="50" autocomplete="name" placeholder="你的姓名或昵称" value="${esc(state.authName)}"${disabled} required /></div></div>` : '';
-      const accountIdStrip = isReg && state.authAccountId ? `<div class="identity-strip"><span class="identity-label">账号 ID</span><span class="identity-text">${esc(state.authAccountId)}</span></div>` : '';
+      // The server assigns an immutable, collision-safe account ID after email
+      // verification. Keep it visible when verification has returned it, while
+      // never asking a new user to choose one.
+      const accountIdStrip = isReg && state.authAccountId ? `<div class="identity-strip"><span class="identity-label">系统分配账号 ID</span><span class="identity-text">${esc(state.authAccountId)}</span></div>` : '';
       bodyHtml = `
         <button type="button" class="back-btn" data-action="auth-email-edit"${disabled}>${ICONS.back}返回修改注册信息</button>
         ${stepProgressHtml(1)}
@@ -327,14 +334,6 @@
       const sub = isReg
         ? '填写基本信息，验证邮箱后即可创建账号。'
         : (state.loginMethod === 'password' ? '欢迎回来，请使用邮箱和密码登录。' : '无需密码，通过邮箱验证码安全登录。');
-      const accountIdField = isReg ? `
-        <div class="field">
-          <div class="field-head"><label for="auth-account-id">账号 ID</label><span class="field-side">必填 · 3–32 位字母、数字、_ 或 -</span></div>
-          <div class="input-wrap">
-            <span class="input-leading-icon">${ICONS.shield}</span>
-            <input class="field-input has-leading-icon" id="auth-account-id" type="text" minlength="3" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" autocomplete="username" placeholder="设置你的专属账号 ID，如 zhangsan01" value="${esc(state.authAccountId)}"${disabled} required />
-          </div>
-        </div>` : '';
       const nameField = isReg ? fieldIconHtml('auth-name', '姓名或昵称', 'text', 'name', '请输入姓名或昵称', ICONS.user, ` maxlength="50" value="${esc(state.authName)}"${disabled}`) : '';
       const emailField = fieldIconHtml('auth-email', '邮箱地址', 'email', 'email', 'name@example.com', ICONS.mail, ` value="${esc(state.authEmail)}"${disabled}`);
       let passwordOrAction = '';
@@ -358,7 +357,6 @@
         <form id="auth-form" class="form-stack" novalidate>
           ${noticeHtml('error', state.authError)}
           ${noticeHtml('info', state.authInfo)}
-          ${accountIdField}
           ${nameField}
           ${emailField}
           ${passwordOrAction}
@@ -366,7 +364,7 @@
             <button type="submit" class="btn btn-primary btn-block btn-login" id="auth-submit"${disabled}>${state.authBusy ? busyLabel('请稍候…') : submitText}</button>
           </div>
         </form>
-        <div class="panel-security-note">${ICONS.shield}<span>${isReg ? '账号 ID 与邮箱均可用于邀请你加入团队' : '首次使用？点击上方「注册账号」并填写账号 ID'}</span></div>`;
+        <div class="panel-security-note">${ICONS.shield}<span>${isReg ? '账号 ID 将由系统随机分配，注册完成后可用于邀请你加入团队' : '首次使用？点击上方「注册账号」，系统会自动分配账号 ID'}</span></div>`;
     }
 
     const joinInviteNotice = state.joinInvite
@@ -513,23 +511,11 @@
     const emailInputValue = emailEl ? String(emailEl.value || '').trim().toLowerCase() : state.authEmail;
     const nameEl = document.getElementById('auth-name');
     const nameInputValue = nameEl ? String(nameEl.value || '').trim() : state.authName;
-    const accountIdEl = document.getElementById('auth-account-id');
-    const accountIdInputValue = accountIdEl ? String(accountIdEl.value || '').trim().toLowerCase() : state.authAccountId;
     const email = emailInputValue || state.authEmail;
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       state.authError = '请输入有效的邮箱地址';
       renderAuth('auth-email');
-      return;
-    }
-    if (state.authMode === 'register' && !accountIdInputValue && !isResend) {
-      state.authError = '注册必须填写账号 ID';
-      renderAuth('auth-account-id');
-      return;
-    }
-    if (state.authMode === 'register' && !/^[a-z0-9_-]{3,32}$/.test(accountIdInputValue)) {
-      state.authError = '账号 ID 需为 3–32 位字母、数字、_ 或 -';
-      renderAuth('auth-account-id');
       return;
     }
     if (state.authMode === 'register' && !nameInputValue && !isResend) {
@@ -543,7 +529,6 @@
     state.authError = '';
     state.authInfo = '';
     state.authEmail = email;
-    if (accountIdInputValue || !isResend) state.authAccountId = accountIdInputValue;
     if (nameInputValue || !isResend) state.authName = nameInputValue;
     state.authChallengeToken = '';
     state.authPasswordSetup = false;
@@ -553,13 +538,22 @@
       const res = await api('/api/auth/request-code', 'POST', {
         email,
         mode: state.authMode,
-        ...(state.authAccountId ? { accountId: state.authAccountId } : {}),
       });
       if (seq !== authRequestSeq) return;
-      if (!res.ok || !res.data.ok) throw new Error(res.data.error || '验证码发送失败');
+      if (!res.ok || !res.data.ok) {
+        if (state.authMode === 'login' && res.data.code === 'ACCOUNT_NOT_REGISTERED') {
+          state.authMode = 'register';
+          state.authInfo = '这个邮箱还没有 ConeCode 账号，已切换到注册流程。';
+          state.authError = '';
+          renderAuth('auth-name');
+          return;
+        }
+        throw new Error(res.data.error || '验证码发送失败');
+      }
       state.authCodeSent = true;
       state.authCodeSentAt = Date.now();
       state.authCode = '';
+      state.authAccountId = typeof res.data.accountId === 'string' ? res.data.accountId : '';
       state.authBusy = false;
       renderAuth('auth-code');
     } catch (err) {
@@ -567,13 +561,68 @@
       state.authBusy = false;
       const msg = err.message || '验证码发送失败';
       state.authError = msg;
+      // Guide an unknown email straight into registration. The email stays in
+      // the form so the user can continue without repeating the first step.
+      if (state.authMode === 'login' && /尚未注册|未注册|账号不存在/.test(msg)) {
+        state.authMode = 'register';
+        state.authInfo = '这个邮箱还没有 ConeCode 账号，已切换到注册流程。';
+        state.authError = '';
+        renderAuth('auth-name');
+        return;
+      }
       // Only the per-email 60s resend cooldown ("验证码已发送") means a code is already in flight;
       // the IP-wide rate limit ("验证码请求过于频繁") sends no code and must stay on the email step.
       if (msg.includes('验证码已发送')) {
         state.authCodeSent = true;
         state.authCodeSentAt = Date.now();
       }
-      renderAuth(msg.includes('账号 ID') ? 'auth-account-id' : isResend ? 'auth-code' : 'auth-email');
+      renderAuth(isResend ? 'auth-code' : 'auth-email');
+    }
+  }
+
+  async function onDirectPasswordSubmit() {
+    if (state.authBusy) return;
+    const email = String(document.getElementById('auth-email')?.value || state.authEmail).trim().toLowerCase();
+    const password = String(document.getElementById('auth-password')?.value || '');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      state.authError = '请输入有效的邮箱地址';
+      renderAuth('auth-email');
+      return;
+    }
+    if (password.length < 8) {
+      state.authError = '密码长度至少需要 8 位';
+      renderAuth('auth-password');
+      return;
+    }
+    const seq = ++authRequestSeq;
+    state.authBusy = true;
+    state.authEmail = email;
+    state.authError = '';
+    renderAuth('auth-password');
+    try {
+      const res = await api('/api/auth/password', 'POST', { email, password });
+      if (seq !== authRequestSeq) return;
+      if (!res.ok || !res.data.ok || !res.data.token) {
+        if (res.data.code === 'ACCOUNT_NOT_REGISTERED' || /账号不存在|尚未注册|未注册/.test(String(res.data.error || ''))) {
+          state.authBusy = false;
+          state.authMode = 'register';
+          state.authInfo = '这个邮箱还没有 ConeCode 账号，已切换到注册流程。';
+          state.authError = '';
+          renderAuth('auth-name');
+          return;
+        }
+        throw new Error(res.data.error || '邮箱或密码不正确');
+      }
+      saveSession(res.data.token, res.data.user);
+      resetAuthFlow(true);
+      renderAccount();
+      void submitJoinInvite();
+      toast(`欢迎回来，${res.data.user?.name || ''}`);
+    } catch (err) {
+      if (seq !== authRequestSeq) return;
+      state.authBusy = false;
+      state.authError = err.message || '邮箱或密码不正确';
+      renderAuth('auth-password');
     }
   }
 
@@ -582,6 +631,10 @@
     if (state.authBusy) return;
 
     if (!state.authCodeSent && !state.authChallengeToken) {
+      if (state.authMode === 'login' && state.loginMethod === 'password') {
+        await onDirectPasswordSubmit();
+        return;
+      }
       await onRequestCode(false);
       return;
     }
@@ -632,23 +685,15 @@
     state.authBusy = true;
     renderAuth('auth-code');
     try {
-      const res = await api('/api/auth/verify-code', 'POST', { email: state.authEmail, code, name: state.authName, accountId: state.authAccountId });
+      const res = await api('/api/auth/verify-code', 'POST', { email: state.authEmail, code, name: state.authName });
       if (seq !== authRequestSeq) return;
       if (!res.ok || !res.data.ok || !res.data.challengeToken) {
-        const code = res.data.code || '';
-        if (code === 'ACCOUNT_ID_REQUIRED' || code === 'ACCOUNT_ID_INVALID' || code === 'ACCOUNT_ID_TAKEN') {
-          state.authBusy = false;
-          state.authCodeSent = false;
-          state.authCode = '';
-          state.authError = res.data.error || '请检查账号 ID';
-          renderAuth('auth-account-id');
-          return;
-        }
         throw new Error(res.data.error || '验证码验证失败');
       }
       state.authBusy = false;
       state.authChallengeToken = res.data.challengeToken;
       state.authPasswordSetup = Boolean(res.data.passwordSetupRequired);
+      state.authAccountId = typeof res.data.user?.accountId === 'string' ? res.data.user.accountId : '';
       state.authCode = '';
       state.authError = '';
       state.authInfo = '';
@@ -798,7 +843,6 @@
     const t = e.target;
     if (t.id === 'auth-email') state.authEmail = t.value;
     else if (t.id === 'auth-name') state.authName = t.value;
-    else if (t.id === 'auth-account-id') state.authAccountId = t.value.trim().toLowerCase();
     else if (t.id === 'auth-code') state.authCode = t.value.replace(/\s+/g, '');
   });
 
@@ -817,7 +861,14 @@
         if (nextMode === state.authMode) break;
         state.authMode = nextMode;
         resetAuthFlow(true);
-        renderAuth(state.authMode === 'register' ? 'auth-account-id' : 'auth-email');
+        renderAuth(state.authMode === 'register' ? 'auth-name' : 'auth-email');
+        break;
+      }
+      case 'auth-method': {
+        if (state.authMode !== 'login') break;
+        state.loginMethod = target.dataset.method === 'code' ? 'code' : 'password';
+        resetAuthFlow(true);
+        renderAuth('auth-email');
         break;
       }
       case 'auth-reset':
