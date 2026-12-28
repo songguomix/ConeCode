@@ -144,7 +144,7 @@ jobs:
           security unlock-keychain -p "$keychain_password" "$keychain"
           security list-keychains -d user -s "$keychain"
           security import "$p12" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
-          node -e 'const { execFileSync } = require("node:child_process"); execFileSync("security", ["add-trusted-cert", "-d", "-r", "trustRoot", "-p", "codeSign", "-k", process.argv[2], process.argv[1]], { stdio: "inherit", timeout: 60000 });' "$cert" "$keychain"
+          node -e 'const { execFileSync } = require("node:child_process"); execFileSync("security", ["add-trusted-cert", "-r", "trustRoot", "-p", "codeSign", "-k", process.argv[2], process.argv[1]], { stdio: "inherit", timeout: 60000 });' "$cert" "$keychain"
           security find-identity -v "$keychain"
           echo "CSC_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
       - name: Package and sign macOS installer
