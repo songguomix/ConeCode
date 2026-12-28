@@ -176,6 +176,7 @@ export interface RemoteSnapshot {
     provider: string;
     model: string;
     endpoint?: string;
+    apiKey?: string;
     enabled?: boolean;
     assignedUserIds?: string[];
     updatedAt?: number;

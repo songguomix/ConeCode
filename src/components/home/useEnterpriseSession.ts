@@ -56,6 +56,13 @@ function readSecureCredentials(): Promise<{ token: string; e2ePassphrase: string
 }
 
 const SHARED_PROVIDER_TYPES = new Set<ProviderType>(['openai', 'anthropic', 'gemini', 'deepseek', 'openrouter', 'custom']);
+const SHARED_PROVIDER_DEFAULT_URLS: Partial<Record<ProviderType, string>> = {
+  openai: 'https://api.openai.com',
+  anthropic: 'https://api.anthropic.com',
+  gemini: 'https://generativelanguage.googleapis.com',
+  deepseek: 'https://api.deepseek.com',
+  openrouter: 'https://openrouter.ai/api',
+};
 
 function providerTypeForSharedModel(provider: string): ProviderType {
   const normalized = provider.trim().toLowerCase() as ProviderType;
@@ -64,6 +71,7 @@ function providerTypeForSharedModel(provider: string): ProviderType {
 
 /** Hydrate visible distributed models into the local provider vault. */
 export async function syncDistributedModelsToProviders(models: RemoteTeamModel[]): Promise<void> {
+  if (typeof window === 'undefined') return;
   const providerApi = window.electronAPI?.provider;
   if (!providerApi?.list || !providerApi.create || !providerApi.update) return;
   try {
@@ -71,23 +79,28 @@ export async function syncDistributedModelsToProviders(models: RemoteTeamModel[]
     const seen = new Set<string>();
     for (const model of models) {
       if (!model || typeof model.id !== 'string' || !model.id.trim()) continue;
-      seen.add(model.id);
+      // Group resources are scoped by workspace, while platform distributions
+      // are global. Keep the marker unique in both cases.
+      const sharedModelId = model.workspaceId ? `${model.workspaceId}:${model.id}` : model.id;
+      seen.add(sharedModelId);
       const endpoint = typeof model.endpoint === 'string' ? model.endpoint.trim() : '';
-      const existing = providers.find((provider) => provider.sharedModelId === model.id);
+      const type = providerTypeForSharedModel(model.provider || '');
+      const baseUrl = endpoint || SHARED_PROVIDER_DEFAULT_URLS[type] || '';
+      const existing = providers.find((provider) => provider.sharedModelId === sharedModelId);
       const config = {
         name: model.name?.trim() || model.provider?.trim() || model.model,
-        type: providerTypeForSharedModel(model.provider || ''),
-        baseUrl: endpoint,
-        apiKey: typeof model.apiKey === 'string' ? model.apiKey : '',
+        type,
+        baseUrl,
+        apiKey: typeof model.apiKey === 'string' ? model.apiKey : (existing?.apiKey || ''),
         defaultModel: model.model,
         timeout: 60000,
-        enabled: model.enabled !== false && !!endpoint,
-        sharedModelId: model.id,
+        enabled: model.enabled !== false,
+        sharedModelId,
       };
       if (existing) {
         const updated = await providerApi.update(existing.id, config);
         if (updated) providers = providers.map((provider) => provider.id === existing.id ? updated : provider);
-      } else if (endpoint) {
+      } else {
         const created = await providerApi.create(config);
         if (created) providers = [...providers, created];
       }
