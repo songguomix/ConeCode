@@ -103,6 +103,7 @@ export interface GroupSharedModel {
   provider: string;
   model: string;
   endpoint?: string;
+  apiKey?: string;
   enabled: boolean;
   assignedUserIds: string[];
   createdBy?: string;

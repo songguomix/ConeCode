@@ -529,6 +529,7 @@
     state.authError = '';
     state.authInfo = '';
     state.authEmail = email;
+    if (!isResend) state.authAccountId = '';
     if (nameInputValue || !isResend) state.authName = nameInputValue;
     state.authChallengeToken = '';
     state.authPasswordSetup = false;
@@ -542,6 +543,7 @@
       if (seq !== authRequestSeq) return;
       if (!res.ok || !res.data.ok) {
         if (state.authMode === 'login' && res.data.code === 'ACCOUNT_NOT_REGISTERED') {
+          state.authBusy = false;
           state.authMode = 'register';
           state.authInfo = '这个邮箱还没有 ConeCode 账号，已切换到注册流程。';
           state.authError = '';
