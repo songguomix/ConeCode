@@ -130,18 +130,23 @@ jobs:
             exit 1
           fi
           # The project's persistent ConeCode certificate is self-signed on the
-          # release runner. Trust its certificate before electron-builder imports
-          # the .p12 so codesign accepts the identity instead of reporting
-          # CSSMERR_TP_NOT_TRUSTED.
+          # release runner. Use a temporary unlocked keychain so trust setup is
+          # isolated from the login keychain and cannot open an interactive
+          # prompt on a hosted runner.
           p12="$RUNNER_TEMP/conecode-signing.p12"
           cert="$RUNNER_TEMP/conecode-signing.pem"
+          keychain="$RUNNER_TEMP/conecode-signing.keychain-db"
+          keychain_password=$(node -e 'console.log(require("node:crypto").randomBytes(24).toString("hex"))')
           node -e 'const fs = require("node:fs"); fs.writeFileSync(process.argv[1], Buffer.from(process.env.CSC_LINK, "base64"));' "$p12"
           openssl pkcs12 -in "$p12" -clcerts -nokeys -passin "pass:$CSC_KEY_PASSWORD" -out "$cert"
-          # Limit trust to code signing. Omitting the policy can make
-          # security(1) wait on unrelated system trust prompts on hosted
-          # runners.
-          security add-trusted-cert -d -r trustRoot -p codeSign \
-            -k "$HOME/Library/Keychains/login.keychain-db" "$cert"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security import "$p12" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
+          node -e 'const { execFileSync } = require("node:child_process"); execFileSync("security", ["add-trusted-cert", "-d", "-r", "trustRoot", "-p", "codeSign", "-k", process.argv[2], process.argv[1]], { stdio: "inherit", timeout: 60000 });' "$cert" "$keychain"
+          security find-identity -v "$keychain"
+          echo "CSC_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
       - name: Package and sign macOS installer
         if: matrix.platform == 'mac'
         shell: bash
