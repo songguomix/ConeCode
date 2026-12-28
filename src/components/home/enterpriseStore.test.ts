@@ -75,12 +75,33 @@ describe('enterpriseStore', () => {
     expect(state.version).toBe(1);
   });
 
+  it('removes legacy demo tasks from persisted state while keeping the model pricing task', () => {
+    const seed = loadEnterpriseState(null, 1000);
+    const storage = memoryStorage(JSON.stringify({
+      ...seed,
+      tasks: [
+        ...seed.tasks,
+        { id: 'task-login-states', title: '旧登录演示', prompt: '旧演示', assignee: '我', functionName: '测试', status: 'doing', priority: '高', updatedAt: 900 },
+        { id: 'task-workspace-audit', title: '旧工作区演示', prompt: '旧演示', assignee: '我', functionName: '测试', status: 'todo', priority: '中', updatedAt: 900 },
+      ],
+      cloudTasks: [
+        ...seed.cloudTasks,
+        { id: 'task-workspace-audit', title: '旧工作区演示', prompt: '旧演示', assignee: '我', functionName: '测试', status: 'todo', priority: '中', updatedAt: 900 },
+      ],
+    }));
+    const cleaned = loadEnterpriseState(storage, 2000);
+    expect(cleaned.tasks.map((task) => task.id)).toEqual(['task-model-pricing']);
+    expect(cleaned.cloudTasks.some((task) => task.id === 'task-workspace-audit')).toBe(false);
+    expect(cleaned.deletedTasks['task-login-states']).toBe(2000);
+    expect(cleaned.tasks.some((task) => task.title === '同步共享模型价格配置')).toBe(true);
+  });
+
   it('computes real push/pull diffs and merges by updatedAt', () => {
     const base = loadEnterpriseState(null, 1_700_000_000_000);
-    expect(computeSyncDiff(base)).toEqual({ toPush: 2, toPull: 1 });
+    expect(computeSyncDiff(base)).toEqual({ toPush: 1, toPull: 1 });
 
     const afterPush = pushToCloud(base, 1_700_000_011_000);
-    expect(afterPush.count).toBe(2);
+    expect(afterPush.count).toBe(1);
     expect(computeSyncDiff(afterPush.state)).toEqual({ toPush: 0, toPull: 1 });
 
     const afterPull = pullFromCloud(afterPush.state, 1_700_000_012_000);
@@ -91,11 +112,11 @@ describe('enterpriseStore', () => {
     // A newer remote edit should surface as a pull; a newer local edit as a push.
     const remoteNewer = {
       ...afterPull.state,
-      cloudTasks: afterPull.state.cloudTasks.map((t) => (t.id === 'task-workspace-audit' ? { ...t, prompt: '远端新提示词', updatedAt: 1_700_000_050_000 } : t)),
+      cloudTasks: afterPull.state.cloudTasks.map((t) => (t.id === 'task-model-pricing' ? { ...t, prompt: '远端新提示词', updatedAt: 1_700_000_050_000 } : t)),
     };
     expect(computeSyncDiff(remoteNewer)).toEqual({ toPush: 0, toPull: 1 });
     const pulledRemote = pullFromCloud(remoteNewer, 1_700_000_051_000).state;
-    expect(pulledRemote.tasks.find((t) => t.id === 'task-workspace-audit')?.prompt).toBe('远端新提示词');
+    expect(pulledRemote.tasks.find((t) => t.id === 'task-model-pricing')?.prompt).toBe('远端新提示词');
   });
 
   it('treats a same-timestamp context path edit as a sync change', () => {
@@ -139,7 +160,9 @@ describe('enterpriseStore', () => {
   });
 
   it('manages profile rename and member membership safely', () => {
-    const base = loadEnterpriseState(null, 1000);
+    const base = addTask(loadEnterpriseState(null, 1000), {
+      title: '个人任务', prompt: '用于验证资料变更', assignee: '我', functionName: '研发', priority: '中',
+    }, 1500);
     const renamed = saveProfile(base, { name: '林老板', email: 'boss@test.dev', role: '管理员' }, 2000);
     expect(renamed.profile.name).toBe('林老板');
     expect(renamed.tasks.filter((t) => t.assignee === '林老板').length).toBeGreaterThan(0);

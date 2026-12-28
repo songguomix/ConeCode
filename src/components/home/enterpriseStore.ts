@@ -203,6 +203,18 @@ export const ENTERPRISE_STORAGE_KEY = ['conecode', 'enterprise', 'workspace', 'v
 
 export const MEMBER_COLORS = ['#99442E', '#28683F', '#855116', '#5C4A3D', '#7A3B4F', '#3E5C58'];
 
+// These entries were only local demonstration data. Keep their identifiers in
+// one place so an existing profile cache is cleaned when the app upgrades.
+const DISTRIBUTION_TEST_TASK_IDS = new Set(['task-login-states', 'task-workspace-audit']);
+
+function isDistributionTestTask(task: Pick<EnterpriseTask, 'id'>): boolean {
+  return DISTRIBUTION_TEST_TASK_IDS.has(task.id);
+}
+
+function stripDistributionTestTasks(tasks: EnterpriseTask[]): EnterpriseTask[] {
+  return tasks.filter((task) => !isDistributionTestTask(task));
+}
+
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   todo: '待开始',
   doing: '进行中',
@@ -233,26 +245,6 @@ export interface NewTaskInput {
 function createSeedState(now: number): EnterpriseState {
   const tasks: EnterpriseTask[] = [
     {
-      id: 'task-login-states',
-      title: '补齐登录流程的异常状态',
-      prompt: '检查登录、验证码和 token 过期场景，补上清晰的错误反馈，并为失败分支添加单元测试。',
-      assignee: '我',
-      functionName: '前端工程',
-      status: 'doing',
-      priority: '高',
-      updatedAt: now - 12 * 60_000,
-    },
-    {
-      id: 'task-workspace-audit',
-      title: '检查工作区未提交文件',
-      prompt: '扫描当前工作区，归类需要提交、忽略或回滚的文件，输出一份简洁清单。',
-      assignee: '我',
-      functionName: '代码质量',
-      status: 'todo',
-      priority: '中',
-      updatedAt: now - 42 * 60_000,
-    },
-    {
       id: 'task-model-pricing',
       title: '同步共享模型价格配置',
       prompt: '从共享模型配置读取价格与上下文限制，核对成本提示是否准确。',
@@ -264,7 +256,6 @@ function createSeedState(now: number): EnterpriseState {
     },
   ];
   const cloudTasks: EnterpriseTask[] = [
-    tasks[1],
     {
       id: 'task-docs-onboarding',
       title: '整理新成员接入文档',
@@ -281,7 +272,12 @@ function createSeedState(now: number): EnterpriseState {
     tasks,
     cloudTasks,
     cloudWorkspaces: [],
-    deletedTasks: {},
+    // Keep the removed demo IDs tombstoned so an older synced snapshot cannot
+    // restore them after an upgrade.
+    deletedTasks: {
+      'task-login-states': now,
+      'task-workspace-audit': now,
+    },
     deletedWorkspaceIds: {},
     members: [
       { id: 'm-self', name: '我', role: '工作区管理员', color: MEMBER_COLORS[0] },
@@ -317,9 +313,18 @@ export function loadEnterpriseState(storage: StorageLike | null = defaultStorage
       const parsed = JSON.parse(raw) as Partial<EnterpriseState>;
       if (parsed && parsed.version === 1 && Array.isArray(parsed.tasks) && Array.isArray(parsed.cloudTasks)) {
         const fallback = createSeedState(now);
+        const deletedTasks = {
+          ...fallback.deletedTasks,
+          ...(parsed.deletedTasks && typeof parsed.deletedTasks === 'object' ? parsed.deletedTasks : {}),
+        };
+        for (const task of [...parsed.tasks, ...parsed.cloudTasks]) {
+          if (isDistributionTestTask(task)) deletedTasks[task.id] = Math.max(Number(deletedTasks[task.id]) || 0, now);
+        }
         return {
           ...fallback,
           ...parsed,
+          tasks: stripDistributionTestTasks(parsed.tasks),
+          cloudTasks: stripDistributionTestTasks(parsed.cloudTasks),
           profile: { ...fallback.profile, ...(parsed.profile || {}) },
           members: Array.isArray(parsed.members) && parsed.members.length ? parsed.members : fallback.members,
           activity: Array.isArray(parsed.activity) ? parsed.activity : [],
@@ -329,7 +334,7 @@ export function loadEnterpriseState(storage: StorageLike | null = defaultStorage
           groupModels: parsed.groupModels && typeof parsed.groupModels === 'object' ? parsed.groupModels : {},
           groupSkills: parsed.groupSkills && typeof parsed.groupSkills === 'object' ? parsed.groupSkills : {},
           cloudWorkspaces: Array.isArray(parsed.cloudWorkspaces) ? parsed.cloudWorkspaces : [],
-          deletedTasks: parsed.deletedTasks && typeof parsed.deletedTasks === 'object' ? parsed.deletedTasks : {},
+          deletedTasks,
           deletedWorkspaceIds: parsed.deletedWorkspaceIds && typeof parsed.deletedWorkspaceIds === 'object' ? parsed.deletedWorkspaceIds : {},
           taskWorkflow: normalizeTaskWorkflowSettings(parsed.taskWorkflow),
         };
@@ -544,10 +549,12 @@ export function computeSyncDiff(state: Pick<EnterpriseState, 'tasks' | 'cloudTas
 
 export function pushToCloud(state: EnterpriseState, now = Date.now()): { state: EnterpriseState; count: number } {
   const { toPush } = computeSyncDiff(state);
-  const merged = new Map(state.cloudTasks.filter((t) => !isDeletedBy(state.deletedTasks, t)).map((task) => [task.id, task]));
+  const merged = new Map(state.cloudTasks
+    .filter((t) => !isDistributionTestTask(t) && !isDeletedBy(state.deletedTasks, t))
+    .map((task) => [task.id, task]));
   for (const task of state.tasks) {
     const remote = merged.get(task.id);
-    if (!isDeletedBy(state.deletedTasks, task) && (!remote || task.updatedAt > remote.updatedAt || taskSignature(task) !== taskSignature(remote))) {
+    if (!isDistributionTestTask(task) && !isDeletedBy(state.deletedTasks, task) && (!remote || task.updatedAt > remote.updatedAt || taskSignature(task) !== taskSignature(remote))) {
       merged.set(task.id, { ...task });
     }
   }
@@ -565,7 +572,7 @@ export function pullFromCloud(state: EnterpriseState, now = Date.now()): { state
   const localById = new Map(state.tasks.map((task) => [task.id, task]));
   const addedIds: string[] = [];
   for (const task of state.cloudTasks) {
-    if (isDeletedBy(state.deletedTasks, task)) continue;
+    if (isDistributionTestTask(task) || isDeletedBy(state.deletedTasks, task)) continue;
     const local = localById.get(task.id);
     if (!local) { localById.set(task.id, { ...task }); addedIds.push(task.id); }
     else if (task.updatedAt > local.updatedAt) localById.set(task.id, { ...task });
@@ -826,8 +833,12 @@ export function applyRemoteSync(
   }
 
   const mergedTasks = new Map<string, EnterpriseTask>();
-  for (const task of state.tasks) if (!isDeletedBy(deletedTasks, task)) mergedTasks.set(task.id, task);
+  for (const task of state.tasks) if (!isDistributionTestTask(task) && !isDeletedBy(deletedTasks, task)) mergedTasks.set(task.id, task);
   for (const task of snapshot.tasks) {
+    if (isDistributionTestTask(task)) {
+      deletedTasks[task.id] = Math.max(Number(deletedTasks[task.id]) || 0, now);
+      continue;
+    }
     if (isDeletedBy(deletedTasks, task)) continue;
     const local = mergedTasks.get(task.id);
     if (!local || task.updatedAt > local.updatedAt || (task.updatedAt === local.updatedAt && taskSignature(task) >= taskSignature(local))) {
@@ -847,7 +858,7 @@ export function applyRemoteSync(
   let next: EnterpriseState = {
     ...state,
     tasks: [...mergedTasks.values()].sort((a, b) => b.updatedAt - a.updatedAt),
-    cloudTasks: snapshot.tasks.filter((task) => !isDeletedBy(deletedTasks, task)),
+    cloudTasks: snapshot.tasks.filter((task) => !isDistributionTestTask(task) && !isDeletedBy(deletedTasks, task)),
     cloudWorkspaces: [...wsMap.values()].sort((a, b) => b.lastSyncedAt - a.lastSyncedAt),
     groupModels: { ...state.groupModels },
     groupSkills: { ...state.groupSkills },
@@ -972,6 +983,7 @@ export function importTasksBundle(state: EnterpriseState, incoming: unknown, now
   const byId = new Map(state.tasks.map((task) => [task.id, task]));
   let changed = 0;
   for (const task of valid) {
+    if (isDistributionTestTask(task)) continue;
     if (isDeletedBy(state.deletedTasks, task)) continue;
     const local = byId.get(task.id);
     const status: TaskStatus = task.status === 'doing' || task.status === 'done' || task.status === 'review' ? task.status : 'todo';

@@ -49,7 +49,7 @@ describe('enterprise remote sync merge', () => {
     const remoteTask: EnterpriseTask = {
       id: 'rt-1', title: '同事的任务', prompt: '在远端工作区检查登录', assignee: 'Alice', functionName: '前端', status: 'review', priority: '高', workspaceId: 'ws-remote', updatedAt: T0 + 6000,
     };
-    const deletedBase = removeTask(base, base.tasks[1].id, T0 + 7000);
+    const deletedBase = removeTask(base, base.tasks[0].id, T0 + 7000);
     const merged = applyRemoteSync(deletedBase, {
       tasks: [...remoteTasksFix(remoteTask), deletedBase.cloudTasks[0]],
       workspaces: [remoteWs],
