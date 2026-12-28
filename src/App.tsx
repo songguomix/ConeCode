@@ -9,6 +9,7 @@ import { initRemoteBridge } from './core/remote/bridge';
 import { useFreeStore } from './stores/free.store';
 import { useUpdateStore } from './stores/update.store';
 import { useComputerStore } from './stores/computer.store';
+import { autoSaveEnterpriseWorkspace } from './components/home/enterpriseAutoSave';
 
 export default function App() {
   const fetchProviders = useProviderStore((s) => s.fetchProviders);
@@ -120,6 +121,19 @@ export default function App() {
       window.removeEventListener('unhandledrejection', onUnhandledRejection);
       stopShotResult?.();
     };
+  }, []);
+
+  // The main process briefly intercepts the native close event so the active
+  // workspace can be saved first. Always acknowledge the request, including
+  // when saving fails, so a failed Git operation can never leave the window
+  // stuck in the closing state.
+  useEffect(() => {
+    const register = window.electronAPI.enterprise?.onBeforeClose;
+    const complete = window.electronAPI.enterprise?.autoSaveComplete;
+    if (!register || !complete) return undefined;
+    return register(() => {
+      void autoSaveEnterpriseWorkspace().catch(() => {}).finally(() => complete());
+    });
   }, []);
 
   useEffect(() => useBackgroundStore.getState().init(backgroundReady.current), []);

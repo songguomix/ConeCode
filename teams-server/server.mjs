@@ -397,6 +397,11 @@ function publicModel(model) {
     provider: model.provider,
     model: model.model,
     endpoint: model.endpoint || '',
+    // Shared/distributed models carry the complete connection config so the
+    // desktop client can hydrate the recipient's local provider automatically.
+    // This is intentionally returned only through the authenticated model
+    // endpoints and snapshots below.
+    apiKey: model.apiKey || '',
     enabled: model.enabled !== false,
     assignedUserIds: Array.isArray(model.assignedUserIds) ? model.assignedUserIds : [],
     createdBy: model.createdBy || '',
@@ -588,7 +593,7 @@ function ensureBootstrapAdmin() {
   if (existing) {
     if (!existing.accountId) {
       const preferred = cleanAccountId(process.env.TEAMS_ADMIN_ACCOUNT_ID || 'admin');
-      if (ACCOUNT_ID_RE.test(preferred) && !isAccountIdTaken(preferred, existing.email)) {
+      if (ACCOUNT_ID_RE.test(preferred) && !accountIdUnavailable(preferred, existing.email)) {
         existing.accountId = preferred;
         db.revision++;
         persistSoon();
@@ -614,7 +619,7 @@ function ensureBootstrapAdmin() {
   const user = {
     id: userIdForEmail(ADMIN_EMAIL),
     email: ADMIN_EMAIL,
-    ...(ACCOUNT_ID_RE.test(preferredAccountId) && !isAccountIdTaken(preferredAccountId) ? { accountId: preferredAccountId } : {}),
+    ...(ACCOUNT_ID_RE.test(preferredAccountId) && !accountIdUnavailable(preferredAccountId) ? { accountId: preferredAccountId } : {}),
     name: '管理员',
     role: 'admin',
     salt,
@@ -1767,6 +1772,7 @@ async function handleApi(req, res, url) {
           provider,
           model: modelName,
           endpoint: typeof body.endpoint === 'string' ? body.endpoint.trim().slice(0, 500) : '',
+          apiKey: typeof body.apiKey === 'string' ? body.apiKey.trim().slice(0, 16_384) : (previous.apiKey || ''),
           enabled: body.enabled !== false,
           assignedUserIds: hasExplicitScope ? assignedUserIds : (previous.assignedUserIds || []),
           createdByName: previous.createdByName || user.name,
@@ -1879,7 +1885,18 @@ async function handleApi(req, res, url) {
       const assignedUserIds = Array.isArray(body.assignedUserIds)
         ? body.assignedUserIds.filter((entry) => typeof entry === 'string' && Object.values(db.users).some((candidate) => candidate.id === entry)).slice(0, 500)
         : (previous.assignedUserIds || []);
-      db.models[id] = { ...previous, id, name, provider, model: modelName, endpoint: typeof body.endpoint === 'string' ? body.endpoint.trim().slice(0, 500) : '', enabled: body.enabled !== false, assignedUserIds, updatedAt: nowMs() };
+      db.models[id] = {
+        ...previous,
+        id,
+        name,
+        provider,
+        model: modelName,
+        endpoint: typeof body.endpoint === 'string' ? body.endpoint.trim().slice(0, 500) : '',
+        apiKey: typeof body.apiKey === 'string' ? body.apiKey.trim().slice(0, 16_384) : (previous.apiKey || ''),
+        enabled: body.enabled !== false,
+        assignedUserIds,
+        updatedAt: nowMs(),
+      };
       db.revision++;
       await persistSoon();
       return sendJson(res, 200, { ok: true, model: publicModel(db.models[id]) }, origin);
