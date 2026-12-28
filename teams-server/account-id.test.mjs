@@ -100,6 +100,11 @@ test('account ID: automatically assigned, unique, immutable, and usable for invi
       });
       assert.equal(unknownWithLegacyId.status, 400);
       assert.equal(unknownWithLegacyId.body.code, 'ACCOUNT_NOT_REGISTERED');
+      const unknownPassword = await api('POST', '/api/auth/password', {
+        email: 'unregistered-password@example.com', password: 'test-password-123',
+      });
+      assert.equal(unknownPassword.status, 401);
+      assert.equal(unknownPassword.body.code, 'ACCOUNT_NOT_REGISTERED');
 
       const reserved = await api('POST', '/api/auth/request-code', {
         email: 'reserved@example.com', mode: 'register', accountId: 'legacy_01',
