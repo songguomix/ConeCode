@@ -661,8 +661,8 @@ function ensureLegacyAccountIds() {
   }
 }
 
-ensureLegacyAccountIds();
 ensureBootstrapAdmin();
+ensureLegacyAccountIds();
 
 function createSession(user) {
   const token = crypto.randomBytes(32).toString('hex');
