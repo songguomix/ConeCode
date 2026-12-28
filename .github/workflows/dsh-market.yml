@@ -117,6 +117,28 @@ jobs:
         if: matrix.platform != 'mac'
         shell: bash
         run: npx --no-install electron-builder $BUILDER_TARGET --publish=never
+      - name: Trust macOS release certificate
+        if: matrix.platform == 'mac'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CSC_LINK" ]]; then
+            echo "MAC_CSC_LINK is required for macOS releases; refusing ad-hoc fallback that resets TCC permissions." >&2
+            exit 1
+          fi
+          # The project's persistent ConeCode certificate is self-signed on the
+          # release runner. Trust its certificate before electron-builder imports
+          # the .p12 so codesign accepts the identity instead of reporting
+          # CSSMERR_TP_NOT_TRUSTED.
+          p12="$RUNNER_TEMP/conecode-signing.p12"
+          cert="$RUNNER_TEMP/conecode-signing.pem"
+          node -e 'const fs = require("node:fs"); fs.writeFileSync(process.argv[1], Buffer.from(process.env.CSC_LINK, "base64"));' "$p12"
+          openssl pkcs12 -in "$p12" -clcerts -nokeys -passin "pass:$CSC_KEY_PASSWORD" -out "$cert"
+          security add-trusted-cert -d -r trustRoot -k "$HOME/Library/Keychains/login.keychain-db" "$cert" \
+            || security add-trusted-cert -d -r trustAsRoot -k "$HOME/Library/Keychains/login.keychain-db" "$cert"
       - name: Package and sign macOS installer
         if: matrix.platform == 'mac'
         shell: bash
