@@ -32,6 +32,7 @@ export default function SkillEditor({
   const [scope, setScope] = useState<'global' | 'project'>(editingScope || (rootPath ? 'project' : 'global'));
   const [touched, setTouched] = useState(false);
   const [importError, setImportError] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
 
   const errors = validateDraft(draft);
   const invalid = draftHasErrors(errors);
@@ -62,16 +63,49 @@ export default function SkillEditor({
     );
   }
 
+  const importPath = async (filePath: string) => {
+    const readPackage = window.electronAPI.skill.readPackage;
+    if (readPackage) {
+      const result = await readPackage(filePath);
+      if (!result.ok || !result.draft) throw new Error(result.error || 'invalid skill package');
+      setDraft(result.draft);
+      return;
+    }
+    const raw = await window.electronAPI.fs.readFile(filePath);
+    const imported = raw ? draftFromMarkdown(raw) : null;
+    if (!imported) throw new Error('invalid skill file');
+    setDraft(imported);
+  };
+
   const importFile = async () => {
     setImportError(false);
     try {
-      const paths = await window.electronAPI.dialog.openFile();
+      const paths = await window.electronAPI.dialog.openFile({
+        filters: [{ name: 'Skill package', extensions: ['skill', 'md'] }],
+      });
       const file = paths?.[0];
       if (!file) return;
-      const raw = await window.electronAPI.fs.readFile(file);
-      const imported = raw ? draftFromMarkdown(raw) : null;
-      if (!imported) { setImportError(true); return; }
-      setDraft(imported);
+      await importPath(file);
+    } catch {
+      setImportError(true);
+    }
+  };
+
+  const dropFile = async (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragActive(false);
+    setImportError(false);
+    const file = event.dataTransfer.files?.[0];
+    if (!file) return;
+    try {
+      const filePath = window.electronAPI.getPathForFile?.(file);
+      if (filePath) {
+        await importPath(filePath);
+      } else {
+        const imported = draftFromMarkdown(await file.text());
+        if (!imported) throw new Error('invalid skill file');
+        setDraft(imported);
+      }
     } catch {
       setImportError(true);
     }
@@ -87,7 +121,18 @@ export default function SkillEditor({
   const border = (bad?: string) => (touched && bad ? 'border-[var(--error)]' : 'border-[var(--border)]');
 
   return (
-    <div className="min-w-0 rounded-xl border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[var(--bg-2)] p-3 space-y-2">
+    <div
+      className={`relative min-w-0 rounded-xl border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[var(--bg-2)] p-3 space-y-2 ${dragActive ? 'ring-2 ring-[var(--accent)]' : ''}`}
+      onDragEnter={(event) => { if (event.dataTransfer.types.includes('Files')) setDragActive(true); }}
+      onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragActive(true); } }}
+      onDragLeave={() => setDragActive(false)}
+      onDrop={(event) => void dropFile(event)}
+    >
+      {dragActive && (
+        <div className="pointer-events-none absolute inset-1 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent-soft)_80%,transparent)] text-xs font-semibold text-[var(--accent)]">
+          {t('skillDropHint')}
+        </div>
+      )}
       <div className="flex items-center gap-2">
         <span className="text-xs font-semibold text-[var(--text-primary)]">
           {editingId ? t('skillEdit') : t('skillNew')}

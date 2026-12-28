@@ -25,6 +25,7 @@ import type {
 import type { PreviewPlan, PreviewStatus, PreviewLog } from '../core/preview/preview';
 import type { ComputerFrame, ComputerRequest, ComputerTarget, DisplayGeometry } from '../core/computer/computer';
 import type { ComputerPreviewAPI, ComputerPreviewAppearance, ComputerPreviewStatus } from '../core/computer/preview';
+import type { SkillDraft } from '../core/skills/skills';
 import type {
   CloudUsage, GoogleDriveStatus, Memory2State, MemoryChange, MemoryConflict,
   MemoryQuery, SearchHit, StorageHealth,
@@ -334,7 +335,7 @@ export interface ElectronAPI {
     getVersion: () => Promise<string>;
   };
   account: {
-    beginAuth: () => Promise<{ ok: boolean; token?: string; user?: { id: string; email: string; name: string; role?: string }; error?: string }>;
+    beginAuth: () => Promise<{ ok: boolean; token?: string; user?: { id: string; email: string; name: string; accountId?: string; role?: string }; error?: string }>;
     getToken: () => Promise<string>;
     setToken: (token: string) => Promise<boolean>;
     clearToken: () => Promise<boolean>;
@@ -413,6 +414,7 @@ export interface ElectronAPI {
   };
   skill: {
     list: (rootPath?: string) => Promise<{ global: any[]; project: any[] }>;
+    readPackage?: (filePath: string) => Promise<{ ok: boolean; draft?: SkillDraft; files?: string[]; error?: string }>;
     install: (opts: { id: string; content: string; scope: 'global' | 'project'; rootPath?: string }) => Promise<{ ok: boolean; path?: string; error?: string }>;
     remove: (opts: { id: string; scope: 'global' | 'project'; rootPath?: string }) => Promise<{ ok: boolean; error?: string }>;
   };

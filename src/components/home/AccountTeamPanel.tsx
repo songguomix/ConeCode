@@ -50,6 +50,9 @@ export default function AccountTeamPanel(props: AccountTeamPanelProps) {
   } = props;
   const isRemoteConnected = !!remote.token;
   const selfId = remote.userId || 'local-self';
+  // The account avatar is derived from the remote display name when connected.
+  // The editable local profile remains independent from the cloud account.
+  const accountDisplayName = isRemoteConnected ? (remote.userName || state.profile.name) : state.profile.name;
   const personalWorkspace = state.cloudWorkspaces.find((ws) => ws.isPersonal);
 
   const [section, setSection] = useState<AccountSection>('teams');
@@ -250,10 +253,10 @@ export default function AccountTeamPanel(props: AccountTeamPanelProps) {
       <div className="atm-inner">
         <div className="atm-account-band">
           <div className="atm-account-main">
-            <MemberAvatar name={state.profile.name || '我'} size={48} />
+            <MemberAvatar name={accountDisplayName || '我'} size={48} />
             <div className="atm-account-copy">
               <div className="atm-account-title-row">
-                <h3>{state.profile.name || '我'}</h3>
+                <h3>{accountDisplayName || '我'}</h3>
                 <Badge variant="outline" className="h-6 px-2.5 text-[12px]">{state.profile.role}</Badge>
                 <span className={`atm-status-pill${isRemoteConnected ? ' online' : ''}`}>
                   <i />{isRemoteConnected ? '云端已连接' : '本机模式'}

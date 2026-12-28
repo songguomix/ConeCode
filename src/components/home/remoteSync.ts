@@ -10,6 +10,8 @@ export interface RemoteConfig {
   token: string;
   userName?: string;
   userId?: string;
+  /** Stable account identifier returned by the remote account service. */
+  accountId?: string;
   role?: string;
   encryption?: 'plain' | 'e2e';
   /** Kept in memory only. saveRemoteConfig deliberately strips it. */
@@ -58,6 +60,7 @@ export function loadRemoteConfig(storage: StorageLike | null = defaultStorage())
         token: typeof parsed.token === 'string' ? parsed.token : '',
         ...(typeof parsed.userName === 'string' ? { userName: parsed.userName } : {}),
         ...(typeof parsed.userId === 'string' ? { userId: parsed.userId } : {}),
+        ...(typeof parsed.accountId === 'string' ? { accountId: parsed.accountId } : {}),
         ...(typeof parsed.role === 'string' ? { role: parsed.role } : {}),
         encryption: parsed.encryption === 'e2e' ? 'e2e' : 'plain',
       };
@@ -85,7 +88,31 @@ export interface SyncPayloadResponse extends RemoteSnapshot {
   board?: { revision: number; changed: boolean; refreshedAt: number; pollAfterMs: number };
   error?: string;
   applied?: number;
-  user?: { id: string; email: string; name: string; role?: string };
+  user?: { id: string; email: string; name: string; accountId?: string; role?: string };
+}
+
+/** Merge the account metadata returned by a sync response. Avatar rendering in
+ * the desktop app is derived from userName, so that field is the avatar input.
+ * The remote service currently has no avatar URL or avatarId field.
+ */
+export function applyRemoteAccountMetadata(config: RemoteConfig, user: SyncPayloadResponse['user']): RemoteConfig {
+  if (!user) return config;
+  if (!user.id && !user.email && !user.name && typeof user.accountId !== 'string' && !user.role) return config;
+  const next = {
+    ...config,
+    ...(user.id ? { userId: user.id } : {}),
+    ...(user.email ? { email: user.email } : {}),
+    ...(user.name ? { userName: user.name } : {}),
+    ...(typeof user.accountId === 'string' ? { accountId: user.accountId } : {}),
+    ...(user.role ? { role: user.role } : {}),
+  };
+  return next.userId === config.userId
+    && next.email === config.email
+    && next.userName === config.userName
+    && next.accountId === config.accountId
+    && next.role === config.role
+    ? config
+    : next;
 }
 
 export interface RemoteConnectorRecord {
@@ -154,7 +181,7 @@ type EncryptedSyncResponse = {
   workspaces?: EncryptedWorkspaceWire[];
   deletedIds?: Record<string, number>;
   deletedWorkspaceIds?: Record<string, number>;
-  user?: { id: string; email: string; name: string; role?: string };
+  user?: { id: string; email: string; name: string; accountId?: string; role?: string };
   board?: { revision: number; changed: boolean; refreshedAt: number; pollAfterMs: number };
   error?: string;
 };
@@ -312,11 +339,19 @@ export async function loginRemote(
   const cleanEmail = email.trim().toLowerCase();
   if (!cleanEmail || !password) throw new Error('请输入远端账号邮箱和密码');
   const result = await transport(`${baseUrl}/api/auth/login`, 'POST', '', { email: cleanEmail, password });
-  const data = result.data as { ok?: boolean; token?: unknown; email?: unknown; user?: { id?: string; name?: string; role?: string } } | undefined;
+  const data = result.data as { ok?: boolean; token?: unknown; email?: unknown; user?: { id?: string; email?: string; name?: string; accountId?: string; role?: string } } | undefined;
   if (!result.ok || !data || data.ok !== true || typeof data.token !== 'string') {
     throw new Error(extractErrorMessage(result));
   }
-  return { baseUrl, email: cleanEmail, token: data.token, userName: typeof data.user?.name === 'string' ? data.user.name : undefined, userId: data.user?.id, role: data.user?.role };
+  return {
+    baseUrl,
+    email: typeof data.user?.email === 'string' && data.user.email ? data.user.email : cleanEmail,
+    token: data.token,
+    userName: typeof data.user?.name === 'string' ? data.user.name : undefined,
+    userId: data.user?.id,
+    accountId: typeof data.user?.accountId === 'string' ? data.user.accountId : undefined,
+    role: data.user?.role,
+  };
 }
 
 function parseSyncPayload(result: { ok: boolean; status: number; data?: unknown; error?: string }): SyncPayloadResponse {
@@ -581,14 +616,22 @@ export async function registerRemote(
   const cleanEmail = email.trim().toLowerCase();
   if (!cleanEmail || !name.trim()) throw new Error('请输入姓名、邮箱和密码');
   const result = await transport(`${baseUrl}/api/auth/register`, 'POST', '', { email: cleanEmail, password, name: name.trim() });
-  const data = result.data as { ok?: boolean; token?: unknown; user?: { id?: string; name?: string; role?: string }; error?: string } | undefined;
+  const data = result.data as { ok?: boolean; token?: unknown; user?: { id?: string; email?: string; name?: string; accountId?: string; role?: string }; error?: string } | undefined;
   if (!result.ok || !data || data.ok !== true || typeof data.token !== 'string') {
     throw new Error(extractErrorMessage(result));
   }
-  return { baseUrl, email: cleanEmail, token: data.token, userName: typeof data.user?.name === 'string' ? data.user.name : name.trim(), userId: data.user?.id, role: data.user?.role };
+  return {
+    baseUrl,
+    email: typeof data.user?.email === 'string' && data.user.email ? data.user.email : cleanEmail,
+    token: data.token,
+    userName: typeof data.user?.name === 'string' ? data.user.name : name.trim(),
+    userId: data.user?.id,
+    accountId: typeof data.user?.accountId === 'string' ? data.user.accountId : undefined,
+    role: data.user?.role,
+  };
 }
 
-export async function checkRemoteHealth(baseUrlInput: string, transport: RawTransport = defaultTransport): Promise<{ reachable: boolean; authenticated: boolean; user?: { name: string; email: string } }> {
+export async function checkRemoteHealth(baseUrlInput: string, transport: RawTransport = defaultTransport): Promise<{ reachable: boolean; authenticated: boolean; user?: { name: string; email: string; accountId?: string } }> {
   const baseUrl = normalizeBaseUrl(baseUrlInput);
   const result = await transport(`${baseUrl}/api/auth/me`, 'GET', '');
   return { reachable: result.status !== 0, authenticated: result.status === 200 && !!(result.data as any)?.ok, user: (result.data as any)?.user };

@@ -179,7 +179,7 @@ export interface RemoteSnapshot {
     assignedUserIds?: string[];
     updatedAt?: number;
   }>;
-  user?: { id: string; email: string; name: string; role?: string };
+  user?: { id: string; email: string; name: string; accountId?: string; role?: string };
   deletedIds?: Record<string, number>;
   deletedWorkspaceIds?: Record<string, number>;
   connectors?: Array<{

@@ -78,19 +78,42 @@ describe('enterprise remote sync merge', () => {
       calls.push({ url, method, token, body });
       if (url.endsWith('/api/auth/login')) {
         if ((body as any).password !== 'good-pass') return { ok: false, status: 401, data: { ok: false, error: '邮箱或密码不正确' } };
-        return { ok: true, status: 200, data: { ok: true, token: 'jwt-like-token', email: 'admin@conecode.dev' } };
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            ok: true,
+            token: 'jwt-like-token',
+            email: 'admin@conecode.dev',
+            user: { id: 'u-admin', email: 'admin@conecode.dev', name: '管理员', accountId: 'admin', role: 'admin' },
+          },
+        };
       }
       if (token !== 'jwt-like-token') return { ok: false, status: 401, data: { ok: false, error: '未授权或登录已过期' } };
-      return { ok: true, status: 200, data: { ok: true, revision: 3, tasks: [], workspaces: [], deletedIds: {}, deletedWorkspaceIds: {} } };
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          ok: true,
+          revision: 3,
+          tasks: [],
+          workspaces: [],
+          deletedIds: {},
+          deletedWorkspaceIds: {},
+          user: { id: 'u-admin', email: 'admin@conecode.dev', name: '管理员', accountId: 'admin', role: 'admin' },
+        },
+      };
     };
 
     await expect(loginRemote(DEFAULT_REMOTE_URL, 'admin@conecode.dev', 'bad', mockTransport)).rejects.toThrow('邮箱或密码不正确');
     const cfg = await loginRemote(DEFAULT_REMOTE_URL + '/', 'Admin@ConeCode.dev', 'good-pass', mockTransport);
     expect(cfg.baseUrl).toBe(DEFAULT_REMOTE_URL);
     expect(cfg.email).toBe('admin@conecode.dev');
+    expect(cfg.accountId).toBe('admin');
 
     const pushRes = await pushRemoteSync(cfg, { tasks: [], workspaces: [], deletedIds: {} }, mockTransport);
     expect(pushRes.revision).toBe(3);
+    expect(pushRes.user?.accountId).toBe('admin');
     await pullRemoteSync(cfg, mockTransport);
     expect(calls[2]).toMatchObject({ method: 'POST', token: 'jwt-like-token', url: `${DEFAULT_REMOTE_URL}/api/sync` });
     expect(calls[3]).toMatchObject({ method: 'GET', token: 'jwt-like-token', url: `${DEFAULT_REMOTE_URL}/api/sync` });
@@ -106,8 +129,13 @@ describe('enterprise remote sync merge', () => {
       setItem: (_key: string, value: string) => { storage.value = value; },
     };
     expect(loadRemoteConfig(storage).baseUrl).toBe(DEFAULT_REMOTE_URL);
-    saveRemoteConfig({ baseUrl: DEFAULT_REMOTE_URL, email: 'old@example.com', token: 'secret-token' }, storage);
+    expect(loadRemoteConfig({
+      getItem: () => JSON.stringify({ baseUrl: DEFAULT_REMOTE_URL, email: 'a@b.co', accountId: 'account-1' }),
+      setItem: () => {},
+    }).accountId).toBe('account-1');
+    saveRemoteConfig({ baseUrl: DEFAULT_REMOTE_URL, email: 'old@example.com', accountId: 'old-account', token: 'secret-token' }, storage);
     expect(JSON.parse(storage.value)).not.toHaveProperty('token');
+    expect(JSON.parse(storage.value).accountId).toBe('old-account');
     await expect(pullRemoteSync({ baseUrl: DEFAULT_REMOTE_URL, email: '', token: '' })).rejects.toThrow('尚未登录');
   });
 

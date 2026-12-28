@@ -15,6 +15,7 @@ import {
   pullRemoteSync,
   pushRemoteSync,
   saveRemoteConfig,
+  applyRemoteAccountMetadata,
   type RemoteConfig,
   type RemoteTeamModel,
 } from './remoteSync';
@@ -223,16 +224,14 @@ export function useEnterpriseSession() {
       if (syncRevision !== sessionRevisionRef.current) return false;
       remoteRevisionRef.current = payload.revision || remoteRevisionRef.current;
       if (Array.isArray(payload.models)) setRemoteModels((payload.models as RemoteTeamModel[]).filter((model) => !model.workspaceId));
-      if (payload.user?.id || payload.user?.role) {
-        const nextConfig = {
-          ...cfg,
-          ...(payload.user?.id ? { userId: payload.user.id } : {}),
-          ...(payload.user?.role ? { role: payload.user.role } : {}),
-        };
-        remoteRef.current = nextConfig;
-        saveRemoteConfig(nextConfig);
-        setRawRemote(nextConfig);
-        broadcast({ source: instanceIdRef.current, remote: nextConfig });
+      if (payload.user) {
+        const nextConfig = applyRemoteAccountMetadata(cfg, payload.user);
+        if (nextConfig !== cfg) {
+          remoteRef.current = nextConfig;
+          saveRemoteConfig(nextConfig);
+          setRawRemote(nextConfig);
+          broadcast({ source: instanceIdRef.current, remote: nextConfig });
+        }
       }
       setState((prev) => applyRemoteSync(prev, payload, Date.now(), {
         silent: opts?.silent,
@@ -277,6 +276,7 @@ export function useEnterpriseSession() {
         token: result.token,
         userName: result.user?.name,
         userId: result.user?.id,
+        accountId: result.user?.accountId,
         role: result.user?.role,
       };
       const savedPassphrase = await window.electronAPI.account.getE2EPassphrase?.();

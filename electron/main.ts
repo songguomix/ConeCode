@@ -34,6 +34,7 @@ import {
   type SandboxMode,
 } from '../src/core/exec/sandbox';
 import { parseSkill, isSafeSkillId, SKILL_FILE } from '../src/core/skills/skills';
+import { readSkillPackage } from './skillPackage';
 import { searchFiles, findFiles } from './fssearch';
 import {
   normalizeWebUrl, htmlToText, formatCompactResults,
@@ -2096,6 +2097,20 @@ function registerIPC() {
     global: readSkillsFrom(globalSkillsDir(), 'global'),
     project: rootPath ? readSkillsFrom(projectSkillsDir(rootPath), 'project') : [],
   }));
+
+  // Inspect a dropped .skill archive without executing or unpacking anything
+  // from it. Only its SKILL.md is returned to the renderer for confirmation.
+  ipcMain.handle('skill:readPackage', (_, filePath: string) => {
+    try {
+      if (typeof filePath !== 'string' || !path.isAbsolute(filePath)) {
+        return { ok: false, error: 'Choose a local .skill package.' };
+      }
+      const result = readSkillPackage(filePath);
+      return { ok: true, draft: result.draft, files: result.files };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || String(e) };
+    }
+  });
 
   ipcMain.handle('skill:install', (_, opts: { id: string; content: string; scope: 'global' | 'project'; rootPath?: string }) => {
     try {

@@ -679,6 +679,11 @@ export default function AccountSettingsPanel({ initialTab = 'overview' }: { init
                   <CardDescription className="truncate text-[13px]">
                     {isRemoteConnected ? (remote.email || state.profile.email) : t('accountOfflineDescription')}
                   </CardDescription>
+                  {isRemoteConnected && remote.accountId && (
+                    <CardDescription className="truncate text-[12px]" title={remote.accountId}>
+                      {t('accountIdLabel')}：{remote.accountId}
+                    </CardDescription>
+                  )}
                 </div>
               </div>
               <CardAction className="flex items-center gap-1.5">

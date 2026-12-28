@@ -199,6 +199,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   skill: {
     list: (rootPath?: string) => ipcRenderer.invoke('skill:list', rootPath),
+    readPackage: (filePath: string) => ipcRenderer.invoke('skill:readPackage', filePath),
     install: (opts: any) => ipcRenderer.invoke('skill:install', opts),
     remove: (opts: any) => ipcRenderer.invoke('skill:remove', opts),
   },

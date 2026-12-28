@@ -14,6 +14,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '
 import { Spinner } from '@/components/ui/spinner';
 import { MemberAvatar } from './groupUi';
 import { useLanguageStore } from '../../stores/language.store';
+import { draftFromMarkdown } from '../../core/skills/skills';
 
 interface ModelDraft {
   id?: string;
@@ -96,6 +97,8 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
   const [pendingRemoval, setPendingRemoval] = useState<{ id: string; name: string } | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [localModelSearch, setLocalModelSearch] = useState('');
+  const [skillDropActive, setSkillDropActive] = useState(false);
+  const [skillImportError, setSkillImportError] = useState(false);
 
   const items = kind === 'model' ? models : skills;
   const noun = kind === 'model' ? t('groupResourceSharedModels') : t('groupResourceSharedSkills');
@@ -152,6 +155,31 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
   const setSelectedScope = (ids: string[]) => {
     if (kind === 'model') setModelDraft((d) => ({ ...d, assignedUserIds: ids }));
     else setSkillDraft((d) => ({ ...d, assignedUserIds: ids }));
+  };
+
+  const importDroppedSkill = async (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setSkillDropActive(false);
+    setSkillImportError(false);
+    const file = event.dataTransfer.files?.[0];
+    if (!file) return;
+    try {
+      const filePath = window.electronAPI?.getPathForFile?.(file);
+      const readPackage = window.electronAPI?.skill?.readPackage;
+      let draft: { name: string; description: string; body: string } | null = null;
+      if (filePath && readPackage) {
+        const result = await readPackage(filePath);
+        if (!result.ok || !result.draft) throw new Error(result.error || 'invalid skill package');
+        draft = result.draft;
+      } else {
+        const parsed = draftFromMarkdown(await file.text());
+        if (parsed) draft = parsed;
+      }
+      if (!draft) throw new Error('invalid skill file');
+      setSkillDraft((current) => ({ ...current, name: draft!.name, description: draft!.description, content: draft!.body }));
+    } catch {
+      setSkillImportError(true);
+    }
   };
 
   const confirmRemoval = async () => {
@@ -442,7 +470,18 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                     </label>
                   </>
                 ) : (
-                  <>
+                  <div
+                    className={`relative space-y-5 rounded-xl border border-dashed p-1.5 ${skillDropActive ? 'border-[var(--accent)] bg-[var(--accent-soft)]' : 'border-transparent'}`}
+                    onDragEnter={(event) => { if (Array.from(event.dataTransfer.types).includes('Files')) setSkillDropActive(true); }}
+                    onDragOver={(event) => { if (Array.from(event.dataTransfer.types).includes('Files')) { event.preventDefault(); setSkillDropActive(true); } }}
+                    onDragLeave={() => setSkillDropActive(false)}
+                    onDrop={(event) => void importDroppedSkill(event)}
+                  >
+                    {skillDropActive && (
+                      <div className="pointer-events-none absolute inset-1 z-10 flex items-center justify-center rounded-lg bg-background/85 text-[13px] font-medium text-primary">
+                        {t('skillDropHint')}
+                      </div>
+                    )}
                     <Field>
                       <FieldLabel htmlFor="gs-name">{t('groupResourceSkillName')}</FieldLabel>
                       <Input id="gs-name" className="h-11 text-[15px]" value={skillDraft.name} onChange={(e) => setSkillDraft({ ...skillDraft, name: e.target.value })} placeholder={t('groupResourceSkillNamePlaceholder')} />
@@ -455,7 +494,8 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                       <FieldLabel htmlFor="gs-content">{t('groupResourceSkillContent')}</FieldLabel>
                       <Textarea id="gs-content" className="min-h-44 text-[14px]" value={skillDraft.content} onChange={(e) => setSkillDraft({ ...skillDraft, content: e.target.value })} placeholder={t('groupResourceSkillContentPlaceholder')} />
                     </Field>
-                  </>
+                    {skillImportError && <p className="m-0 text-[12px] text-destructive">{t('skillImportError')}</p>}
+                  </div>
                 )}
 
                 {members.length > 0 && (
