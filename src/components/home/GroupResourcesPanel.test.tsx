@@ -46,7 +46,7 @@ const baseProps = (canManage: boolean) => ({
     { id: 'member-1', name: '成员甲' },
   ],
   models: [model],
-  localModels: [{ providerId: 'openai', providerName: 'OpenAI', modelId: 'gpt-4.1', modelName: 'GPT-4.1' }],
+  localModels: [{ providerId: 'openai', providerType: 'openai', providerName: 'OpenAI', modelId: 'gpt-4.1', modelName: 'GPT-4.1' }],
   skills: [],
   installedSkillNames: [],
   busy: false,
@@ -62,17 +62,17 @@ const baseProps = (canManage: boolean) => ({
 describe('GroupResourcesPanel shared model management entry', () => {
   it('filters local models by provider or model text and groups them by provider', () => {
     const groups = groupLocalModelOptions([
-      { providerId: 'openai', providerName: 'OpenAI', modelId: 'gpt-4.1', modelName: 'GPT-4.1' },
-      { providerId: 'openai', providerName: 'OpenAI', modelId: 'gpt-4o', modelName: 'GPT-4o' },
-      { providerId: 'anthropic', providerName: 'Anthropic', modelId: 'claude-3-7', modelName: 'Claude 3.7' },
+      { providerId: 'openai', providerType: 'openai', providerName: 'OpenAI', modelId: 'gpt-4.1', modelName: 'GPT-4.1' },
+      { providerId: 'openai', providerType: 'openai', providerName: 'OpenAI', modelId: 'gpt-4o', modelName: 'GPT-4o' },
+      { providerId: 'anthropic', providerType: 'anthropic', providerName: 'Anthropic', modelId: 'claude-3-7', modelName: 'Claude 3.7' },
     ], 'anthropic');
     expect(groups).toHaveLength(1);
     expect(groups[0].providerName).toBe('Anthropic');
     expect(groups[0].items.map((item) => item.modelId)).toEqual(['claude-3-7']);
     expect(groupLocalModelOptions([
-      { providerId: 'openai', providerName: 'OpenAI', modelId: 'gpt-4.1', modelName: 'GPT-4.1' },
-      { providerId: 'openai', providerName: 'OpenAI', modelId: 'gpt-4o', modelName: 'GPT-4o' },
-      { providerId: 'anthropic', providerName: 'Anthropic', modelId: 'claude-3-7', modelName: 'Claude 3.7' },
+      { providerId: 'openai', providerType: 'openai', providerName: 'OpenAI', modelId: 'gpt-4.1', modelName: 'GPT-4.1' },
+      { providerId: 'openai', providerType: 'openai', providerName: 'OpenAI', modelId: 'gpt-4o', modelName: 'GPT-4o' },
+      { providerId: 'anthropic', providerType: 'anthropic', providerName: 'Anthropic', modelId: 'claude-3-7', modelName: 'Claude 3.7' },
     ]).map((group) => group.providerId)).toEqual(['openai', 'anthropic']);
   });
 

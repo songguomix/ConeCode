@@ -74,7 +74,7 @@ test('account ID: automatically assigned, unique, immutable, and usable for invi
     assert.ok(code, `captured verification code for ${email}`);
     const verify = await api('POST', '/api/auth/verify-code', { email, code, name });
     assert.equal(verify.status, 200, JSON.stringify(verify.body));
-    assert.match(verify.body.user.accountId, /^[a-z0-9_-]{3,32}$/);
+    assert.match(verify.body.user.accountId, /^\d{10}$/);
     const pwd = await api('POST', '/api/auth/password', { challengeToken: verify.body.challengeToken, password: 'test-password-123' });
     assert.equal(pwd.status, 200, JSON.stringify(pwd.body));
     return pwd.body;
@@ -106,12 +106,18 @@ test('account ID: automatically assigned, unique, immutable, and usable for invi
       assert.equal(unknownPassword.status, 401);
       assert.equal(unknownPassword.body.code, 'ACCOUNT_NOT_REGISTERED');
 
+      const legacyForNewAccount = await api('POST', '/api/auth/request-code', {
+        email: 'legacy-new@example.com', mode: 'register', accountId: 'legacy_01',
+      });
+      assert.equal(legacyForNewAccount.status, 400);
+      assert.equal(legacyForNewAccount.body.code, 'ACCOUNT_ID_INVALID');
+
       const reserved = await api('POST', '/api/auth/request-code', {
-        email: 'reserved@example.com', mode: 'register', accountId: 'legacy_01',
+        email: 'reserved@example.com', mode: 'register', accountId: '1234567890',
       });
       assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
       const collision = await api('POST', '/api/auth/request-code', {
-        email: 'another-reserved@example.com', mode: 'register', accountId: 'LEGACY_01',
+        email: 'another-reserved@example.com', mode: 'register', accountId: '1234567890',
       });
       assert.equal(collision.status, 409);
       assert.equal(collision.body.code, 'ACCOUNT_ID_TAKEN');
@@ -130,7 +136,7 @@ test('account ID: automatically assigned, unique, immutable, and usable for invi
       assert.equal(loginAgain.status, 200, JSON.stringify(loginAgain.body));
       assert.equal(loginAgain.body.user.accountId, aliceId, 'a new login must not replace the existing account ID');
       const attemptedReplacement = await api('POST', '/api/auth/request-code', {
-        email: 'alice@example.com', mode: 'register', accountId: 'replacement_01',
+        email: 'alice@example.com', mode: 'register', accountId: '0987654321',
       });
       assert.equal(attemptedReplacement.status, 409);
       assert.equal(attemptedReplacement.body.code, 'ACCOUNT_ID_LOCKED');

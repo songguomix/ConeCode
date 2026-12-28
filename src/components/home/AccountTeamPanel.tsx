@@ -182,8 +182,8 @@ export default function AccountTeamPanel(props: AccountTeamPanelProps) {
       setInviteError(isRemoteConnected ? '请输入要邀请的成员邮箱或账号 ID' : '请输入成员姓名');
       return;
     }
-    if (isRemoteConnected && !(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || /^[a-z0-9_-]{3,32}$/i.test(value))) {
-      setInviteError('请输入有效邮箱或账号 ID（3–32 位字母、数字、_ 或 -）');
+    if (isRemoteConnected && !(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || /^\d{10}$/.test(value) || /^[a-z0-9_-]{3,32}$/i.test(value))) {
+      setInviteError('请输入有效邮箱或账号 ID');
       return;
     }
     setInviting(true);

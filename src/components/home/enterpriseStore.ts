@@ -101,6 +101,7 @@ export interface GroupSharedModel {
   workspaceId: string;
   name: string;
   provider: string;
+  providerType?: string;
   model: string;
   endpoint?: string;
   apiKey?: string;
@@ -174,6 +175,7 @@ export interface RemoteSnapshot {
     workspaceId?: string;
     name: string;
     provider: string;
+    providerType?: string;
     model: string;
     endpoint?: string;
     apiKey?: string;

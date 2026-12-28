@@ -32,6 +32,13 @@ const passwordChallenges = new Map();
 const oauthStates = new Map();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Account IDs are server-assigned numeric identifiers. Keeping a fixed width
+// makes them easy to read aloud while the large random space avoids collisions.
+const ACCOUNT_ID_LENGTH = 10;
+const NUMERIC_ACCOUNT_ID_RE = new RegExp(`^\\d{${ACCOUNT_ID_LENGTH}}$`);
+// Keep accepting historical IDs so existing users and invite links remain
+// valid. New registrations without an explicit legacy value always receive a
+// numeric ID, and the web client never asks users to choose one.
 const ACCOUNT_ID_RE = /^[a-z0-9_-]{3,32}$/;
 const STATUSES = new Set(['todo', 'doing', 'review', 'done']);
 const PRIORITIES = new Set(['高', '中', '低', 'high', 'medium', 'low']);
@@ -234,27 +241,14 @@ function normalizeOAuthEmail(value) {
   return EMAIL_RE.test(email) && email.length <= 254 ? email : '';
 }
 
-function generatedAccountId(email, name) {
-  // Generated IDs are intentionally non-deterministic. Deriving an ID only from
-  // an email/name makes it easy to guess another user's identifier and caused
-  // old migration paths to produce the same value for similar names. Keep a
-  // readable prefix, then add six cryptographically random digits and always
-  // check both persisted users and pending email-code reservations.
-  const source = String(name || String(email || '').split('@')[0] || 'user')
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 25) || 'user';
+function generatedAccountId(_email, _name) {
+  // IDs are pure random digits. Never derive them from a name or email because
+  // those values are predictable and can expose account relationships.
+  const lowerBound = 10 ** (ACCOUNT_ID_LENGTH - 1);
+  const upperBound = 10 ** ACCOUNT_ID_LENGTH;
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    const suffix = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
-    const candidate = `${source}-${suffix}`.slice(0, 32);
-    if (!accountIdUnavailable(candidate, email)) return candidate;
-  }
-  // The random space is large, but retain a deterministic fallback for a
-  // heavily populated test/development database.
-  for (let suffix = 0; suffix < 1_000_000; suffix += 1) {
-    const candidate = `${source}-${String(suffix).padStart(6, '0')}`.slice(0, 32);
-    if (!accountIdUnavailable(candidate, email)) return candidate;
+    const candidate = crypto.randomInt(lowerBound, upperBound).toString();
+    if (!accountIdUnavailable(candidate, _email)) return candidate;
   }
   throw Object.assign(new Error('暂时无法分配唯一账号 ID，请稍后重试'), { status: 503 });
 }
@@ -398,6 +392,7 @@ function publicModel(model) {
     workspaceId: model.workspaceId || '',
     name: model.name,
     provider: model.provider,
+    providerType: model.providerType || '',
     model: model.model,
     endpoint: model.endpoint || '',
     // Shared/distributed models carry the complete connection config so the
@@ -1189,7 +1184,10 @@ async function handleApi(req, res, url) {
       }, origin);
     }
     if (suppliedAccountId && !ACCOUNT_ID_RE.test(suppliedAccountId)) {
-      return sendJson(res, 400, { ok: false, code: 'ACCOUNT_ID_INVALID', error: '账号 ID 需为 3–32 位小写字母、数字、_ 或 -' }, origin);
+      return sendJson(res, 400, { ok: false, code: 'ACCOUNT_ID_INVALID', error: `账号 ID 需为 ${ACCOUNT_ID_LENGTH} 位数字` }, origin);
+    }
+    if (isRegister && !existingUser && suppliedAccountId && !NUMERIC_ACCOUNT_ID_RE.test(suppliedAccountId)) {
+      return sendJson(res, 400, { ok: false, code: 'ACCOUNT_ID_INVALID', error: `新账号 ID 需为 ${ACCOUNT_ID_LENGTH} 位数字` }, origin);
     }
     if (existingUser?.accountId && suppliedAccountId && suppliedAccountId !== cleanAccountId(existingUser.accountId)) {
       return sendJson(res, 409, { ok: false, code: 'ACCOUNT_ID_LOCKED', error: '该邮箱已绑定账号 ID，不能更换' }, origin);
@@ -1258,7 +1256,7 @@ async function handleApi(req, res, url) {
     }
     if (requestedAccountId) {
       if (!ACCOUNT_ID_RE.test(requestedAccountId)) {
-        return sendJson(res, 400, { ok: false, code: 'ACCOUNT_ID_INVALID', error: '账号 ID 需为 3–32 位小写字母、数字、_ 或 -' }, origin);
+        return sendJson(res, 400, { ok: false, code: 'ACCOUNT_ID_INVALID', error: `账号 ID 需为 ${ACCOUNT_ID_LENGTH} 位数字` }, origin);
       }
       if (accountIdUnavailable(requestedAccountId, email)) {
         return sendJson(res, 409, { ok: false, code: 'ACCOUNT_ID_TAKEN', error: '该账号 ID 已被使用，请重新获取验证码' }, origin);
@@ -1776,6 +1774,7 @@ async function handleApi(req, res, url) {
           workspaceId,
           name,
           provider,
+          providerType: typeof body.providerType === 'string' ? body.providerType.trim().slice(0, 80) : (previous.providerType || ''),
           model: modelName,
           endpoint: typeof body.endpoint === 'string' ? body.endpoint.trim().slice(0, 500) : '',
           apiKey: typeof body.apiKey === 'string' ? body.apiKey.trim().slice(0, 16_384) : (previous.apiKey || ''),
@@ -1896,6 +1895,7 @@ async function handleApi(req, res, url) {
         id,
         name,
         provider,
+        providerType: typeof body.providerType === 'string' ? body.providerType.trim().slice(0, 80) : (previous.providerType || ''),
         model: modelName,
         endpoint: typeof body.endpoint === 'string' ? body.endpoint.trim().slice(0, 500) : '',
         apiKey: typeof body.apiKey === 'string' ? body.apiKey.trim().slice(0, 16_384) : (previous.apiKey || ''),
@@ -2420,7 +2420,7 @@ async function handleApi(req, res, url) {
         return sendJson(res, 400, { ok: false, error: '请输入有效的邮箱地址' }, origin);
       }
       if (requestedMethod === 'accountId' && !ACCOUNT_ID_RE.test(identifier)) {
-        return sendJson(res, 400, { ok: false, error: '请输入有效的账号 ID（3–32 位字母、数字、_ 或 -）' }, origin);
+        return sendJson(res, 400, { ok: false, error: `请输入有效的账号 ID（${ACCOUNT_ID_LENGTH} 位数字）` }, origin);
       }
       // An unauthorised caller must not be able to create a request on behalf
       // of another account.  Managers use /workspaces/invite for invitations.
@@ -2541,7 +2541,7 @@ async function handleApi(req, res, url) {
       return sendJson(res, 400, { ok: false, error: '请输入有效的邮箱地址' }, origin);
     }
     if (!byEmail && !ACCOUNT_ID_RE.test(accountId)) {
-      return sendJson(res, 400, { ok: false, error: '请输入有效的账号 ID（3–32 位字母、数字、_ 或 -）或邮箱' }, origin);
+      return sendJson(res, 400, { ok: false, error: `请输入有效的账号 ID（${ACCOUNT_ID_LENGTH} 位数字）或邮箱` }, origin);
     }
 
     const methodName = byEmail ? 'email' : 'accountId';

@@ -266,6 +266,7 @@ export default function EnterpriseDashboard() {
       .filter((model) => model.supportsText !== false)
       .map((model) => ({
         providerId: provider.id,
+        providerType: provider.type,
         providerName: provider.name,
         modelId: model.id,
         modelName: model.name || model.id,
@@ -1528,7 +1529,7 @@ export default function EnterpriseDashboard() {
     return ok;
   };
 
-  const saveGroupModel = async (draft: { id?: string; name: string; provider: string; model: string; endpoint: string; apiKey: string; enabled: boolean; assignedUserIds: string[] }) => {
+  const saveGroupModel = async (draft: { id?: string; name: string; provider: string; providerType?: string; model: string; endpoint: string; apiKey: string; enabled: boolean; assignedUserIds: string[] }) => {
     if (!activeGroup) return;
     if (remote.token) {
       try {
@@ -1550,6 +1551,7 @@ export default function EnterpriseDashboard() {
       workspaceId: activeGroup.id,
       name: draft.name.trim(),
       provider: draft.provider.trim(),
+      providerType: draft.providerType?.trim() || undefined,
       model: draft.model.trim(),
       endpoint: draft.endpoint.trim(),
       apiKey: draft.apiKey.trim(),

@@ -20,6 +20,7 @@ interface ModelDraft {
   id?: string;
   name: string;
   provider: string;
+  providerType?: string;
   model: string;
   endpoint: string;
   apiKey: string;
@@ -29,6 +30,7 @@ interface ModelDraft {
 
 export interface LocalModelOption {
   providerId: string;
+  providerType: string;
   providerName: string;
   modelId: string;
   modelName: string;
@@ -63,7 +65,7 @@ interface SkillDraft {
   assignedUserIds: string[];
 }
 
-const EMPTY_MODEL: ModelDraft = { name: '', provider: '', model: '', endpoint: '', apiKey: '', enabled: true, assignedUserIds: [] };
+const EMPTY_MODEL: ModelDraft = { name: '', provider: '', providerType: '', model: '', endpoint: '', apiKey: '', enabled: true, assignedUserIds: [] };
 const EMPTY_SKILL: SkillDraft = { name: '', description: '', content: '', assignedUserIds: [] };
 
 interface GroupResourcesPanelProps {
@@ -264,7 +266,7 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                       aria-label={text('groupResourceEditModelAria', { name: model.name })}
                       title={t('groupResourceEdit')}
                       onClick={() => {
-                        setModelDraft({ id: model.id, name: model.name, provider: model.provider, model: model.model, endpoint: model.endpoint || '', apiKey: model.apiKey || '', enabled: model.enabled !== false, assignedUserIds: model.assignedUserIds || [] });
+                        setModelDraft({ id: model.id, name: model.name, provider: model.provider, providerType: model.providerType || '', model: model.model, endpoint: model.endpoint || '', apiKey: model.apiKey || '', enabled: model.enabled !== false, assignedUserIds: model.assignedUserIds || [] });
                         setEditorOpen(true);
                       }}
                     >
@@ -412,6 +414,7 @@ export default function GroupResourcesPanel(props: GroupResourcesPanelProps) {
                             setModelDraft((draft) => ({
                               ...draft,
                               provider: selected.providerId,
+                              providerType: selected.providerType,
                               model: selected.modelId,
                               name: draft.name.trim() || selected.modelName,
                             }));

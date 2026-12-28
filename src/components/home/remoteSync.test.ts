@@ -257,7 +257,8 @@ describe('group remote api client', () => {
       workspaceId: 'group-a',
       id: 'gm-1',
       name: '代码评审模型',
-      provider: 'openai',
+      provider: 'provider-local-id',
+      providerType: 'openai',
       model: 'gpt-review',
       enabled: false,
       assignedUserIds: ['u-bob', 'u-carol'],
@@ -265,6 +266,6 @@ describe('group remote api client', () => {
     expect(result.model.enabled).toBe(false);
     expect(result.model.assignedUserIds).toEqual(['u-bob', 'u-carol']);
     expect(calls[0]).toMatchObject({ url: 'https://account.example.com/api/groups/models' });
-    expect(calls[0].body).toMatchObject({ workspaceId: 'group-a', enabled: false, assignedUserIds: ['u-bob', 'u-carol'] });
+    expect(calls[0].body).toMatchObject({ workspaceId: 'group-a', providerType: 'openai', enabled: false, assignedUserIds: ['u-bob', 'u-carol'] });
   });
 });

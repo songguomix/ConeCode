@@ -154,10 +154,11 @@ test('organization groups: self-service creation, chat, group models/skills, per
       assert.equal(badScope.status, 400, 'non-member-only scope must not degrade into everyone');
 
       const created = await api('alice', 'POST', '/api/groups/models', {
-        workspaceId: groupId(), name: '群评审模型', provider: 'openai', model: 'gpt-review', endpoint: 'https://gateway.example/v1', apiKey: 'sk-group-secret', assignedUserIds: ['u-bob', 'u-carol'],
+        workspaceId: groupId(), name: '群评审模型', provider: 'provider-local-id', providerType: 'openai', model: 'gpt-review', endpoint: 'https://gateway.example/v1', apiKey: 'sk-group-secret', assignedUserIds: ['u-bob', 'u-carol'],
       });
       assert.equal(created.status, 200);
       assert.deepEqual(created.body.model.assignedUserIds, ['u-bob'], 'non-member ids are stripped while valid ones stay');
+      assert.equal(created.body.model.providerType, 'openai');
       assert.equal(created.body.model.apiKey, 'sk-group-secret');
       const modelId = created.body.model.id;
 

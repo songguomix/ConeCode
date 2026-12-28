@@ -119,4 +119,24 @@ describe('Model selector popup layout and empty card', () => {
     expect(visible[0].model).toBe(local);
     expect(visible[1].model).toBeNull();
   });
+
+  it('matches multiple hydrated providers by the shared provider key and model', () => {
+    const first = makeModel('gpt-4.1', 'provider-1', 'GPT 4.1');
+    const second = makeModel('gpt-4o', 'provider-2', 'GPT 4o');
+    const shared = (model: string): GroupSharedModel => ({
+      id: model, workspaceId: 'group-a', name: model, provider: 'openai', model,
+      enabled: true, assignedUserIds: [], updatedAt: 1,
+    });
+    const resolved = resolveSharedModels(
+      [shared(first.id), shared(second.id)],
+      new Map([['provider-1', [first]], ['provider-2', [second]]]),
+      [
+        { id: 'provider-1', name: 'GPT 4.1', defaultModel: first.id, sharedProviderKey: 'openai' },
+        { id: 'provider-2', name: 'GPT 4o', defaultModel: second.id, sharedProviderKey: 'openai' },
+      ],
+      'self',
+      '',
+    );
+    expect(resolved.map((item) => item.model?.providerId)).toEqual(['provider-1', 'provider-2']);
+  });
 });

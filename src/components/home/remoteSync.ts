@@ -131,6 +131,7 @@ export interface RemoteTeamModel {
   workspaceId?: string;
   name: string;
   provider: string;
+  providerType?: string;
   model: string;
   endpoint?: string;
   apiKey?: string;
@@ -888,7 +889,7 @@ export async function listRemoteGroupModels(
 
 export async function saveRemoteGroupModel(
   config: RemoteConfig,
-  model: { workspaceId: string; id?: string; name: string; provider: string; model: string; endpoint?: string; apiKey?: string; enabled?: boolean; assignedUserIds?: string[] },
+  model: { workspaceId: string; id?: string; name: string; provider: string; providerType?: string; model: string; endpoint?: string; apiKey?: string; enabled?: boolean; assignedUserIds?: string[] },
   transport: RawTransport = defaultTransport,
 ): Promise<{ model: GroupSharedModel; message?: GroupMessage }> {
   if (!config.token) throw new Error('尚未登录远端账号');

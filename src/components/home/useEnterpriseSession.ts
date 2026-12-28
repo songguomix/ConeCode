@@ -105,9 +105,14 @@ async function hydrateDistributedModelsToProviders(models: RemoteTeamModel[]): P
       const sharedModelId = model.workspaceId ? `${model.workspaceId}:${model.id}` : model.id;
       seen.add(sharedModelId);
       const endpoint = typeof model.endpoint === 'string' ? model.endpoint.trim() : '';
-      const type = providerTypeForSharedModel(model.provider || '');
-      const baseUrl = endpoint || SHARED_PROVIDER_DEFAULT_URLS[type] || '';
       const existing = providers.find((provider) => provider.sharedModelId === sharedModelId);
+      // Group resources may carry the sender's provider UUID. Preserve the
+      // original adapter type when that provider already exists locally.
+      const inferredType = providerTypeForSharedModel(model.providerType || model.provider || '');
+      const type = inferredType === 'custom' && existing?.type && existing.type !== 'conecode-free'
+        ? existing.type
+        : inferredType;
+      const baseUrl = endpoint || SHARED_PROVIDER_DEFAULT_URLS[type] || '';
       // Custom providers have no safe default endpoint. Keep metadata-only
       // shared resources out of the local provider list until a URL is shared.
       if (!baseUrl && !existing) continue;
