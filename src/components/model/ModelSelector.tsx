@@ -32,7 +32,7 @@ export interface SharedModelItem {
 export function resolveSharedModels(
   sharedModels: GroupSharedModel[],
   models: Map<string, AIModel[]>,
-  providers: { id: string; name: string }[],
+  providers: { id: string; name: string; sharedProviderKey?: string }[],
   userId: string,
   search: string,
 ): SharedModelItem[] {
@@ -46,7 +46,8 @@ export function resolveSharedModels(
     })
     .map((shared) => {
       const provider = providers.find((item) => item.id === shared.provider
-        || item.name.toLowerCase() === shared.provider.trim().toLowerCase());
+        || item.name.toLowerCase() === shared.provider.trim().toLowerCase()
+        || item.sharedProviderKey?.toLowerCase() === shared.provider.trim().toLowerCase());
       const providerId = provider?.id || shared.provider;
       const model = (models.get(providerId) || []).find((item) => item.id === shared.model || item.name === shared.name) || null;
       return { shared, model, providerName: provider?.name || shared.provider };

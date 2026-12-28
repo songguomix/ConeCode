@@ -7,6 +7,8 @@ export interface ProviderConfig {
   id: string;
   /** Stable marker for a provider hydrated from a remotely shared model. */
   sharedModelId?: string;
+  /** Original provider key used by a group resource, when one was shared. */
+  sharedProviderKey?: string;
   name: string;
   type: ProviderType;
   baseUrl: string;

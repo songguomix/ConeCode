@@ -1378,6 +1378,14 @@ function registerIPC() {
         keys[id] = config.apiKey;
         writeJSON('apikeys.json', keys);
         providerRegistry.register({ ...provider, apiKey: config.apiKey });
+      } else if (config?.sharedModelId && config.apiKey === '') {
+        // Shared model synchronization uses an empty key to explicitly clear
+        // a credential. Manual provider edits keep the historical blank-means
+        // untouched behavior below.
+        const keys = readJSON<Record<string, string>>('apikeys.json', {});
+        delete keys[id];
+        writeJSON('apikeys.json', keys);
+        providerRegistry.register({ ...provider, apiKey: '' });
       } else {
         // Blank key field means "untouched" (the edit form always sends the
         // field): keep the stored key instead of wiping it, but still

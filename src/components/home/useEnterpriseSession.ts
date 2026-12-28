@@ -69,8 +69,29 @@ function providerTypeForSharedModel(provider: string): ProviderType {
   return SHARED_PROVIDER_TYPES.has(normalized) ? normalized : 'custom';
 }
 
+function visibleModelsForRemoteUser(
+  models: RemoteTeamModel[],
+  payload: { workspaces?: Array<{ id: string; ownerId?: string; adminIds?: string[] }>; user?: { id?: string; role?: string } },
+  config: RemoteConfig,
+): RemoteTeamModel[] {
+  const userId = payload.user?.id || config.userId || '';
+  const role = payload.user?.role || config.role || '';
+  const workspaces = new Map((payload.workspaces || []).map((workspace) => [workspace.id, workspace]));
+  return models.filter((model) => {
+    const assigned = Array.isArray(model.assignedUserIds) ? model.assignedUserIds : [];
+    if (!model.workspaceId) return model.enabled !== false && (!assigned.length || (!!userId && assigned.includes(userId)));
+    const workspace = workspaces.get(model.workspaceId);
+    if (!workspace) return false;
+    const manager = role === 'admin' || workspace.ownerId === userId || workspace.adminIds?.includes(userId);
+    if (manager) return true;
+    return model.enabled !== false && (!assigned.length || (!!userId && assigned.includes(userId)));
+  });
+}
+
 /** Hydrate visible distributed models into the local provider vault. */
-export async function syncDistributedModelsToProviders(models: RemoteTeamModel[]): Promise<void> {
+let distributedProviderSyncQueue: Promise<void> = Promise.resolve();
+
+async function hydrateDistributedModelsToProviders(models: RemoteTeamModel[]): Promise<void> {
   if (typeof window === 'undefined') return;
   const providerApi = window.electronAPI?.provider;
   if (!providerApi?.list || !providerApi.create || !providerApi.update) return;
@@ -87,6 +108,9 @@ export async function syncDistributedModelsToProviders(models: RemoteTeamModel[]
       const type = providerTypeForSharedModel(model.provider || '');
       const baseUrl = endpoint || SHARED_PROVIDER_DEFAULT_URLS[type] || '';
       const existing = providers.find((provider) => provider.sharedModelId === sharedModelId);
+      // Custom providers have no safe default endpoint. Keep metadata-only
+      // shared resources out of the local provider list until a URL is shared.
+      if (!baseUrl && !existing) continue;
       const config = {
         name: model.name?.trim() || model.provider?.trim() || model.model,
         type,
@@ -94,8 +118,9 @@ export async function syncDistributedModelsToProviders(models: RemoteTeamModel[]
         apiKey: typeof model.apiKey === 'string' ? model.apiKey : (existing?.apiKey || ''),
         defaultModel: model.model,
         timeout: 60000,
-        enabled: model.enabled !== false,
+        enabled: model.enabled !== false && !!baseUrl,
         sharedModelId,
+        sharedProviderKey: model.provider?.trim() || undefined,
       };
       if (existing) {
         const updated = await providerApi.update(existing.id, config);
@@ -120,6 +145,14 @@ export async function syncDistributedModelsToProviders(models: RemoteTeamModel[]
     // the user out or make an otherwise valid remote sync fail.
     console.warn('Failed to hydrate shared model providers:', error);
   }
+}
+
+/** Serialize hydration and cleanup so an account switch cannot race a new login. */
+export function syncDistributedModelsToProviders(models: RemoteTeamModel[]): Promise<void> {
+  distributedProviderSyncQueue = distributedProviderSyncQueue
+    .catch(() => {})
+    .then(() => hydrateDistributedModelsToProviders(models));
+  return distributedProviderSyncQueue;
 }
 
 function broadcast(detail: SessionBroadcast): void {
@@ -299,7 +332,7 @@ export function useEnterpriseSession() {
       if (Array.isArray(payload.models)) {
         const remoteModelsPayload = payload.models as RemoteTeamModel[];
         setRemoteModels(remoteModelsPayload.filter((model) => !model.workspaceId));
-        await syncDistributedModelsToProviders(remoteModelsPayload);
+        await syncDistributedModelsToProviders(visibleModelsForRemoteUser(remoteModelsPayload, payload, cfg));
       }
       if (payload.user) {
         const nextConfig = applyRemoteAccountMetadata(cfg, payload.user);
@@ -324,6 +357,7 @@ export function useEnterpriseSession() {
       const message = error instanceof Error ? error.message : '云端同步失败';
       if (message.includes('重新连接') || message.includes('邮箱或密码')) {
         const cleared: RemoteConfig = { ...cfg, token: '' };
+        void syncDistributedModelsToProviders([]);
         void window.electronAPI?.account?.clearToken?.();
         saveRemoteConfig(cleared);
         remoteRef.current = cleared;
@@ -372,6 +406,9 @@ export function useEnterpriseSession() {
       let previousOwner = '';
       try { previousOwner = window.localStorage.getItem(OWNER_KEY) || ''; window.localStorage.setItem(OWNER_KEY, cfg.email); } catch {}
       if (previousOwner && previousOwner !== cfg.email) {
+        // Shared provider records contain credentials from the previous
+        // account. Remove them before the new account starts syncing.
+        void syncDistributedModelsToProviders([]);
         // Never carry the previous account's local profile, members or tasks
         // into another account session.
         setState((prev) => ({
@@ -412,6 +449,7 @@ export function useEnterpriseSession() {
 
   const disconnectRemote = useCallback((): void => {
     sessionRevisionRef.current += 1;
+    void syncDistributedModelsToProviders([]);
     setState((current) => clearAccountScopedEnterpriseState(current));
     const cleared: RemoteConfig = { ...remoteRef.current, token: '' };
     void window.electronAPI?.account?.clearToken?.();
