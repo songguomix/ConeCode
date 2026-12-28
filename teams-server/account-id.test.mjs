@@ -95,6 +95,11 @@ test('account ID: automatically assigned, unique, immutable, and usable for invi
       assert.equal(unknown.body.code, 'ACCOUNT_NOT_REGISTERED');
       assert.equal(unknown.body.action, 'register');
       assert.match(unknown.body.error, /注册/);
+      const unknownWithLegacyId = await api('POST', '/api/auth/request-code', {
+        email: 'unregistered-with-id@example.com', mode: 'login', accountId: 'bad id!',
+      });
+      assert.equal(unknownWithLegacyId.status, 400);
+      assert.equal(unknownWithLegacyId.body.code, 'ACCOUNT_NOT_REGISTERED');
 
       const reserved = await api('POST', '/api/auth/request-code', {
         email: 'reserved@example.com', mode: 'register', accountId: 'legacy_01',

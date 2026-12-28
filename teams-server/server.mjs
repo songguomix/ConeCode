@@ -1180,9 +1180,6 @@ async function handleApi(req, res, url) {
     const suppliedAccountId = cleanAccountId(body.accountId);
     let accountId = suppliedAccountId;
 
-    if (suppliedAccountId && !ACCOUNT_ID_RE.test(suppliedAccountId)) {
-      return sendJson(res, 400, { ok: false, code: 'ACCOUNT_ID_INVALID', error: '账号 ID 需为 3–32 位小写字母、数字、_ 或 -' }, origin);
-    }
     if (!isRegister && !existingUser) {
       return sendJson(res, 400, {
         ok: false,
@@ -1190,6 +1187,9 @@ async function handleApi(req, res, url) {
         action: 'register',
         error: '该邮箱尚未注册，请切换到「注册账号」完成注册',
       }, origin);
+    }
+    if (suppliedAccountId && !ACCOUNT_ID_RE.test(suppliedAccountId)) {
+      return sendJson(res, 400, { ok: false, code: 'ACCOUNT_ID_INVALID', error: '账号 ID 需为 3–32 位小写字母、数字、_ 或 -' }, origin);
     }
     if (existingUser?.accountId && suppliedAccountId && suppliedAccountId !== cleanAccountId(existingUser.accountId)) {
       return sendJson(res, 409, { ok: false, code: 'ACCOUNT_ID_LOCKED', error: '该邮箱已绑定账号 ID，不能更换' }, origin);
